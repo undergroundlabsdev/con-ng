@@ -1,0 +1,77 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# A one-shot mark that makes the next start stay in RAM (the copy of the system that comes
+# with the kernel), as the word x15.rescue on the kernel command line does. It is how a new
+# root filesystem is installed without kexec: mark, restart through the boot loader, write
+# partition 5 from RAM, restart.
+#
+#   ram-once set DEVICE     put the mark on the partition
+#   ram-once check DEVICE   exit 0 if it is there, 1 if not
+#   ram-once clear DEVICE   take it away (zeros)
+#
+# The mark is the first bytes of the partition's last 4096-byte block, far beyond the end
+# of the root filesystem image, so the filesystem is not touched. /usr/lib/con-ng/choose-root
+# looks for it at each start and clears it at once: it works one time.
+#
+# "set" makes sure of that before it writes: the partition must hold an ext2 filesystem
+# (as the root filesystem image is) that ends before the last block. An image grown to the
+# partition's whole size, or a partition holding something else, is refused. con-update
+# for its part never writes an image into that block.
+#
+# Exit status: 0 done (or, for check, set); 1 not set or failed; 2 wrong usage.
+mark=SLC16-RAM-ONCE
+block=4096
+
+[ $# -eq 2 ] || { echo "usage: ram-once set|check|clear DEVICE" >&2; exit 2; }
+cmd=$1 dev=$2
+case "$cmd" in set | check | clear) ;; *) echo "usage: ram-once set|check|clear DEVICE" >&2; exit 2 ;; esac
+[ -e "$dev" ] || { echo "ram-once: no $dev" >&2; exit 1; }
+
+# The size in bytes: of a block device, or (for tests) of a plain file.
+size=$(blockdev --getsize64 "$dev" 2> /dev/null) || size=$(wc -c < "$dev" 2> /dev/null)
+case "$size" in '' | *[!0-9]*) echo "ram-once: cannot tell the size of $dev" >&2; exit 1 ;; esac
+# A partition of ours is far larger; this only keeps the arithmetic honest.
+[ "$size" -ge $((4 * block)) ] || { echo "ram-once: $dev is too small" >&2; exit 1; }
+last=$((size / block - 1))
+
+# The partition may be read-only in the kernel: bank 1's always are (/init), and the system
+# may run from bank 1. writeblock: the one-block write from standard input, with the flag
+# lifted for it only and put back after.
+SYS=${CON_NG_SYSFS:-/sys}
+ro=$(cat "$SYS/class/block/${dev##*/}/ro" 2> /dev/null)
+writeblock() {
+    [ "$ro" = 1 ] && blockdev --setrw "$dev" > /dev/null 2>&1
+    dd of="$dev" bs=$block seek=$last count=1 conv=notrunc 2> /dev/null
+    rc=$?
+    [ "$ro" = 1 ] && blockdev --setro "$dev" > /dev/null 2>&1
+    return $rc
+}
+
+case "$cmd" in
+check)
+    got=$(dd if="$dev" bs=$block skip=$last count=1 2> /dev/null | head -c ${#mark})
+    [ "$got" = "$mark" ]
+    ;;
+set)
+    # The ext2 superblock is at byte 1024: its magic number at +56, the count of blocks at
+    # +4, the block size (as a power of two above 1024) at +24; all little-endian.
+    hx() { hexdump -v -s "$1" -n "$2" -e '1/1 "%02x"' "$dev" 2> /dev/null; }
+    [ "$(hx 1080 2)" = 53ef ] || { echo "ram-once: $dev holds no ext2 filesystem; the mark would mean nothing there" >&2; exit 1; }
+    b3=$(hx 1031 1) b2=$(hx 1030 1) b1=$(hx 1029 1) b0=$(hx 1028 1) lg=$(hx 1048 1)
+    case "$b3$b2$b1$b0$lg" in *[!0-9a-f]* | "") echo "ram-once: cannot read the filesystem's size on $dev" >&2; exit 1 ;; esac
+    [ ${#b3} -eq 2 ] && [ ${#lg} -eq 2 ] || { echo "ram-once: cannot read the filesystem's size on $dev" >&2; exit 1; }
+    fs=$(( (0x$b3 << 24 | 0x$b2 << 16 | 0x$b1 << 8 | 0x$b0) * (1024 << 0x$lg) ))
+    [ "$fs" -le $((last * block)) ] || {
+        echo "ram-once: the filesystem on $dev ($fs bytes) reaches the partition's last block; the mark is not written into a filesystem" >&2
+        exit 1
+    }
+    { printf '%s' "$mark"; head -c $((block - ${#mark})) /dev/zero; } | writeblock || exit 1
+    sync
+    sh "$0" check "$dev"
+    ;;
+clear)
+    head -c $block /dev/zero | writeblock || exit 1
+    sync
+    ! sh "$0" check "$dev"
+    ;;
+esac

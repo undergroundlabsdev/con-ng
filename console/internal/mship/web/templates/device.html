@@ -1,0 +1,107 @@
+{{template "head" .Title}}
+<body class="admin">
+{{template "top" .}}
+<main>
+{{$d := .D}}
+<nav class="path" aria-label="Path">{{range $i, $c := $d.Path}}{{if $i}} <span class="sep">›</span> {{end}}<a href="/b/{{$c.ID}}">{{$c.Name}}</a>{{end}} <span class="sep">›</span> {{$d.Tile.Name}}</nav>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<h2>{{$d.Tile.Name}} <span class="lamp{{if $d.Tile.Online}} on{{end}}"></span></h2>
+<table class="kv">
+<tr><th>Link</th><td>{{$d.Tile.State}}{{if and $d.Tile.Online $d.Since}} (since {{stamp $d.Since}}){{end}}{{if $d.Tile.Internet}} <span class="inet">via Internet</span>{{end}}</td></tr>
+{{with $d.From}}<tr><th>Address</th><td>{{.}}</td></tr>{{end}}
+<tr><th>Alerts</th><td>{{if .Open}}<a href="/alerts" class="alertcount bad">{{.Open}} open</a>{{else}}<span class="dim">none open</span>{{end}} · <a href="/d/{{$d.Tile.ID}}/events">events</a></td></tr>
+<tr><th>Enrolment code</th><td>{{$d.Code}}</td></tr>
+{{if $d.DB.Control}}<tr><th>Unit database</th><td>version {{$d.DB.Version}}, by the control message, without a hash (this unit's version)</td></tr>
+<tr><th>Tag database</th><td>not sent: this unit's version shows no tags</td></tr>
+{{else}}<tr><th>Unit database</th><td>version {{$d.DB.Version}}, hash <span class="mono">{{$d.DB.Short}}</span></td></tr>
+<tr><th>Tag database</th><td>version {{$d.Tags.Version}}, hash <span class="mono">{{$d.Tags.Short}}</span></td></tr>
+{{end}}
+</table>
+
+<h3>Ports</h3>
+{{/* The page is drawn without waiting on the unit: device.js draws the list from
+   /api/d/{id}/ports at once, then 5 s after each answer. */}}
+<section id="ports" data-device="{{$d.Tile.ID}}" aria-label="Ports">
+<p class="dim asking"{{if not .Asking}} hidden{{end}}>Asking the unit for its ports…</p>
+<p class="dim why"{{if not .Offer.Why}} hidden{{end}}>{{.Offer.Why}}</p>
+<p class="error" role="alert" hidden></p>
+</section>
+
+<h3>Port tags</h3>
+<section id="porttags" aria-label="Port tags">
+{{if .PortTags}}
+<table class="ports porttags">
+<thead><tr><th class="num">Port</th><th>Tags</th>{{if .Admin}}<th></th>{{end}}</tr></thead>
+<tbody>
+{{range .PortTags}}<tr><td class="num">{{.N}}</td><td>{{range .Tags}}<span class="tagchip" style="background:{{.Color}};color:{{.Ink}}"{{with .Comment}} title="{{.}}"{{end}}>{{.Name}}</span> {{else}}<span class="dim">none</span>{{end}}</td>{{if $.Admin}}<td class="open"><a class="button small" href="/d/{{$d.Tile.ID}}/tags?port={{.N}}">tags</a></td>{{end}}</tr>
+{{end}}</tbody>
+</table>
+{{else}}<p class="dim">No port carries a tag.</p>{{end}}
+{{if .Admin}}<form class="newform" method="get" action="/d/{{$d.Tile.ID}}/tags">
+<label>Port <input type="number" name="port" min="1" max="{{.MaxPort}}" required></label>
+<button type="submit">Choose its tags</button>
+</form>{{end}}
+</section>
+
+<h3>The unit{{if not $d.Tile.Online}} (as it last told){{end}}</h3>
+{{with $d.Hello}}
+<table class="kv">
+<tr><th>Model</th><td>{{.Unit.Model}} (id {{.Unit.ModelID}})</td></tr>
+<tr><th>Ports</th><td>{{.Unit.Ports}}</td></tr>
+<tr><th>Hardware revision</th><td>{{.Unit.HardwareRevision}}</td></tr>
+<tr><th>FPGA</th><td>{{.Unit.FPGA}}</td></tr>
+<tr><th>Version</th><td>{{.Unit.Version}}</td></tr>
+<tr><th>Bank</th><td>{{.Unit.Bank}}</td></tr>
+<tr><th>Boot id</th><td class="mono">{{.Unit.BootID}}</td></tr>
+<tr><th>Its own name</th><td>{{.Unit.Name}}</td></tr>
+<tr><th>Link protocol</th><td>{{.Link}}</td></tr>
+<tr><th>Can</th><td>{{range $i, $c := .Can}}{{if $i}}, {{end}}{{$c}}{{else}}<span class="dim">nothing listed</span>{{end}}</td></tr>
+<tr><th>Policy</th><td>{{range $k, $v := $d.Policy}}<div>{{$k}}: {{$v}}</div>{{end}}{{with $d.PolicyNote}}<div class="dim">{{.}}</div>{{end}}</td></tr>
+</table>
+{{else}}<p class="dim">The unit has not linked since mothership started.</p>{{end}}
+
+<h3>Health</h3>
+{{with $d.Health}}
+<table class="kv">
+<tr><th>Received</th><td>{{stamp $d.HealthAt}} ({{$d.Tile.Health}})</td></tr>
+<tr><th>Uptime</th><td>{{dur .Uptime}}</td></tr>
+<tr><th>Memory available</th><td>{{.MemAvailableKB}} KB</td></tr>
+<tr><th>Temperature</th><td>{{temp .TempC}}</td></tr>
+<tr><th>Card</th><td>{{.Card}}</td></tr>
+<tr><th>Log card</th><td>{{.LogCard}}</td></tr>
+<tr><th>Bank</th><td>{{.Bank}}</td></tr>
+<tr><th>Its links</th><td>{{range .Links}}<div>{{.Mothership}}: {{if .Connected}}connected since {{stamp .Since}}{{else}}not connected{{if .Error}} ({{.Error}}){{end}}{{end}}</div>{{else}}<span class="dim">none</span>{{end}}</td></tr>
+</table>
+{{else}}<p class="dim">No health report yet.</p>{{end}}
+
+{{if .Admin}}
+<h3>Rename</h3>
+<form class="newform" method="post" action="/d/{{$d.Tile.ID}}/rename">
+<p class="dim">The name is mothership's label for the device: its certificate and link go on as they are, and the unit's own host name stays its own. A unit joining again with a new code gives the new name.</p>
+<label>Name <input name="name" value="{{$d.Tile.Name}}" autocomplete="off" pattern="[a-z_][a-z0-9_\-]{0,31}" required></label>
+<button type="submit">Rename</button>
+</form>
+<h3>Branch</h3>
+<form class="newform" method="post" action="/d/{{$d.Tile.ID}}/move">
+<p class="dim">The unit and all its ports stand in this branch.</p>
+<label>Branch <select name="branch">{{range .Targets}}<option value="{{.ID}}"{{if eq .ID $.Current}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<button type="submit">Move</button>
+</form>
+<h3>New join code</h3>
+<form class="newform" method="post" action="/d/{{$d.Tile.ID}}/newcode">
+<p class="dim">For a unit that cannot link any more (offline past its certificate's end, say) or that is to join again: the device stays, with its name and branch; its certificate stops being accepted at once, and its link is ended. A new enrolment code is shown once; on the unit, join again with it (leave first if its certificate is still valid).</p>
+<label class="check"><input type="checkbox" name="confirm" value="yes" required> Withdraw the certificate of {{$d.Tile.Name}}</label>
+<button class="danger" type="submit">New join code</button>
+</form>
+<h3>Remove</h3>
+<form class="newform" method="post" action="/d/{{$d.Tile.ID}}/remove">
+<p class="dim">The unit's certificate stops being accepted at once, and its link is ended. To link it again, add it again and enrol it with a new code.</p>
+<label class="check"><input type="checkbox" name="confirm" value="yes" required> Remove {{$d.Tile.Name}}</label>
+<button class="danger" type="submit">Remove</button>
+</form>
+{{end}}
+</main>
+<script src="/static/device.js"></script>
+</body>
+</html>
+

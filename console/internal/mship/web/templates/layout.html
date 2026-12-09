@@ -1,0 +1,24 @@
+{{/* The parts every page of mothership shares. "head" takes the page's title; "top" the
+   page's data with .Me (a viewer: the user's name, and whether one of Root's admins). The
+   Branches link opens the front page's tree: there home.js makes it a button (role, state,
+   Space) that slides the tree down; other pages follow the link. Tags, Users and Groups need Root's admins (their pages say so).
+   Alerts is the Alerts page, with the number of open alerts the person may see (red above 0). */}}
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mothership · {{.}}</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/mship.css">
+</head>{{end}}
+
+{{define "top"}}<header>
+<a class="brand" href="/"><img src="/static/logo.svg" alt="" width="24" height="24">mothership</a>
+<nav class="mnav"><a id="branchesbtn" class="treebtn" href="/?tree=">🌳 Branches ▾</a> <a href="/devices">Devices</a> <a href="/c">Constellations</a> <a id="alertsbtn" class="alertsbtn{{if .Me.Alerts}} bad{{end}}" href="/alerts" data-user="{{.Me.ID}}">Alerts <span class="count">{{.Me.Alerts}}</span></a>{{if .Me.RootAdmin}} <a href="/tags">Tags</a> <a href="/users">Users</a> <a href="/groups">Groups</a>{{end}}</nav>
+<form class="user" method="post" action="/logout"><span class="who">{{.Me}}</span> <a class="small" href="/totp">TOTP</a> <button class="plain small" type="submit">Log out</button></form>
+</header>
+{{/* Every page asks for the alerts' summary every 30 s (alerts.js, with mlogic.js's pure
+   parts): the Alerts count above, and the browser notification for those who turned it on. */}}<script src="/static/mlogic.js"></script>
+<script src="/static/alerts.js" defer></script>{{end}}

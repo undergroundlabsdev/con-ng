@@ -1,0 +1,5 @@
+# Root may not log in on any terminal, the unit's console port included (owner,
+# 2026-12-03): administrators log in there with their own password and become root with
+# doas. BusyBox login takes a missing or empty file as "every terminal", so the line
+# below names none.
+no-terminal

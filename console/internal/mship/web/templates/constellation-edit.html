@@ -1,0 +1,36 @@
+{{template "head" "Constellation"}}
+<body class="admin">
+{{template "top" .}}
+<main>
+{{$f := .Form}}
+{{if .ID}}<nav class="path" aria-label="Path"><a href="/c">Constellations</a> <span class="sep">›</span> <a href="/c/{{.ID}}">{{$f.Name}}</a></nav>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<h2>{{if .ID}}The constellation{{else}}New constellation{{end}}</h2>
+<form class="newform" method="post" action="{{if .ID}}/c/{{.ID}}/edit{{else}}/c/new{{end}}">
+<label>Name <input name="name" value="{{$f.Name}}" maxlength="100" autocomplete="off" required></label>
+<label>Note <textarea name="note" rows="3" maxlength="2000">{{$f.Note}}</textarea></label>
+<label>Colour <input type="color" name="color" value="{{$f.Color}}"></label>
+<label class="check"><input type="checkbox" name="pinned" value="on"{{if $f.Pinned}} checked{{end}}> Pinned: shown in the strip wherever one is</label>
+<label>Within <select name="scope">{{range .Scopes}}<option value="{{.ID}}"{{if eq .ID $f.Scope}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<p class="dim">It shows in the tree under this branch (Root's for anywhere), and, if pinned, in the strip too; only people who may see the branch see it.</p>
+<fieldset><legend>Ports carrying</legend>
+<label class="check"><input type="radio" name="match" value="any"{{if eq $f.Match "any"}} checked{{end}}> any of the tags ticked</label>
+<label class="check"><input type="radio" name="match" value="all"{{if eq $f.Match "all"}} checked{{end}}> all of the tags ticked</label>
+</fieldset>
+<fieldset class="tagpick"><legend>Tags</legend>
+{{range .Tags}}<label class="check"><input type="checkbox" name="tag" value="{{.ID}}"{{if .On}} checked{{end}}> <span class="tagchip" style="background:{{.Color}};color:{{.Ink}}"{{with .Comment}} title="{{.}}"{{end}}>{{.Name}}</span></label>
+{{else}}<p class="dim">There are no tags yet: mothership's administrators make them on the Tags page.</p>{{end}}
+</fieldset>
+<button type="submit">{{if .ID}}Save{{else}}Make the constellation{{end}}</button>
+</form>
+{{if .ID}}
+<h3>Delete the constellation</h3>
+<form class="newform" method="post" action="/c/{{.ID}}/delete">
+<p class="dim">The ports and their tags stay as they are.</p>
+<label class="check"><input type="checkbox" name="confirm" value="yes" required> Delete {{$f.Name}}</label>
+<button class="danger" type="submit">Delete</button>
+</form>
+{{end}}
+</main>
+</body>
+</html>

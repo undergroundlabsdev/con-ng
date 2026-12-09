@@ -1,0 +1,5 @@
+[
+  {"unit": "slc16", "name": "core-sw1", "n": 1, "want": "slc16 – core-sw1 (1)"},
+  {"unit": "slc16", "name": "", "n": 3, "want": "slc16 – port 3 (3)"},
+  {"unit": "rack 2 <b>", "name": "fw – a", "n": 48, "want": "rack 2 <b> – fw – a (48)"}
+]

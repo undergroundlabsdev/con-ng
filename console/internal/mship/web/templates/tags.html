@@ -1,0 +1,46 @@
+{{template "head" "Tags"}}
+<body class="admin">
+{{template "top" .}}
+<main>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<h2>Tags</h2>
+<p class="dim">Ports carry tags (at most {{.MaxOnPort}} a port), set on the device's page by the administrators of its branch. Every unit receives the tags with its database; a renamed or recoloured tag stays on its ports. {{len .Tags}} of {{.Max}} tags.</p>
+{{if .Tags}}
+<table class="users">
+<tr><th>Tag</th><th>Comment</th><th>Used</th><th>Change</th></tr>
+{{range .Tags}}
+<tr>
+<td><span class="tagchip" style="background:{{.Color}};color:{{.Ink}}">{{.Name}}</span></td>
+<td>{{with .Comment}}{{.}}{{else}}<span class="dim">none</span>{{end}}</td>
+<td>{{.Ports}} {{if eq .Ports 1}}port{{else}}ports{{end}}, {{.Constellations}} {{if eq .Constellations 1}}constellation{{else}}constellations{{end}}</td>
+<td>
+<details><summary>Edit</summary>
+<form method="post" action="/tags/{{.ID}}/edit">
+<label>Name <input name="name" value="{{.Name}}" autocomplete="off" required></label>
+<label>Colour <input type="color" name="color" value="{{.Color}}"></label>
+<label>Comment <input name="comment" value="{{.Comment}}" autocomplete="off"></label>
+<button class="small" type="submit">Save</button>
+</form></details>
+<details><summary>Delete</summary>
+<form method="post" action="/tags/{{.ID}}/delete">
+<p class="dim">The tag is taken off every port and out of every constellation's rule.</p>
+<label class="check"><input type="checkbox" name="confirm" value="yes" required> Delete {{.Name}}: it is on {{.Ports}} {{if eq .Ports 1}}port{{else}}ports{{end}} and in {{.Constellations}} {{if eq .Constellations 1}}constellation{{else}}constellations{{end}}.</label>
+<button class="small danger" type="submit">Delete</button>
+</form></details>
+</td>
+</tr>
+{{end}}
+</table>
+{{else}}<p class="dim">No tags yet.</p>{{end}}
+<h3>New tag</h3>
+{{with .New}}
+<form class="newform" method="post" action="/tags">
+<label>Name (at most 64 characters) <input name="name" value="{{.Name}}" autocomplete="off" required></label>
+<label>Colour <input type="color" name="color" value="{{.Color}}"></label>
+<label>Comment (optional, at most 128 characters) <input name="comment" value="{{.Comment}}" autocomplete="off"></label>
+<button type="submit">Make the tag</button>
+</form>
+{{end}}
+</main>
+</body>
+</html>

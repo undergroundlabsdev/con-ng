@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"con-ng/console/internal/auth"
+)
+
+// A watcher: the port is listed (as "watch"), its terminal opens and shows the device, but
+// nothing typed and no break reaches it; ports beyond are not there at all.
+func TestWatcherWeb(t *testing.T) {
+	f := setup(t)
+	if err := f.srv.Users.Create("wanda", "wanda's password", auth.RoleUser, []int{}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.srv.Users.SetAccess("wanda", []int{2}, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.loginAs(t, "wanda", "wanda's password")
+	_, body := f.get(t, "/api/ports")
+	var ports []portJSON
+	json.Unmarshal([]byte(body), &ports)
+	if len(ports) != 1 || ports[0].N != 2 || ports[0].Access != "watch" {
+		t.Fatalf("ports: %s", body)
+	}
+	if resp, _ := f.get(t, "/port/2"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("the pop-out: %d", resp.StatusCode)
+	}
+	c, ctx, err := f.dial(t, 2, f.ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	c.Write(ctx, websocket.MessageBinary, []byte("show version\r"))
+	c.Write(ctx, websocket.MessageText, []byte("break"))
+	f.sims[1].Emit("from the device\r\n")
+	wsUntil(t, ctx, c, "from the device")
+	time.Sleep(50 * time.Millisecond)
+	if w := f.sims[1].Written(); len(w) != 0 || f.sims[1].Breaks() != 0 {
+		t.Fatalf("a watcher reached the device: %q, %d breaks", w, f.sims[1].Breaks())
+	}
+	if p := f.hubs[1].Presence(); len(p) != 1 || p[0].Via != "web, watching" {
+		t.Fatalf("presence %+v", p)
+	}
+	if _, _, err := f.dial(t, 3, f.ts.URL); err == nil {
+		t.Fatal("port 3 opened")
+	}
+	if resp, _ := f.send(t, "POST", "/api/ports/2/findspeed", ""); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("a watcher found the speed: %d", resp.StatusCode)
+	}
+}
+
+// A port manager: changes the port, disconnects on it and finds its speed; on another
+// port, none of that; network and users stay the administrators'.
+func TestPortManager(t *testing.T) {
+	f := setup(t)
+	f.srv.SpeedWait = 20 * time.Millisecond
+	if err := f.srv.Users.Create("mo", "mo's long password", auth.RoleUser, []int{1}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.srv.Users.SetAccess("mo", nil, []int{5}); err != nil {
+		t.Fatal(err)
+	}
+	f.loginAs(t, "mo", "mo's long password")
+	_, body := f.get(t, "/api/ports")
+	var ports []portJSON
+	json.Unmarshal([]byte(body), &ports)
+	if len(ports) != 2 || ports[0].Access != "use" || ports[1].N != 5 || ports[1].Access != "manage" {
+		t.Fatalf("ports: %s", body)
+	}
+	cfg := `{"name":"sw5","line":{"baud":19200,"data_bits":8,"parity":"N","stop_bits":1}}`
+	if resp, body := f.send(t, "PUT", "/api/ports/5", cfg); resp.StatusCode != http.StatusOK {
+		t.Fatalf("its own port: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := f.send(t, "PUT", "/api/ports/1", cfg); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("a port it only uses: %d", resp.StatusCode)
+	}
+	if resp, _ := f.send(t, "POST", "/api/ports/5/findspeed", ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("find speed: %d", resp.StatusCode)
+	}
+	if resp, _ := f.send(t, "POST", "/api/ports/1/findspeed", ""); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("find speed elsewhere: %d", resp.StatusCode)
+	}
+	if resp, _ := f.get(t, "/api/users"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("users: %d", resp.StatusCode)
+	}
+	if resp, _ := f.get(t, "/api/network"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("network: %d", resp.StatusCode)
+	}
+	_ = strings.Contains
+}
+
+// The users API takes and shows the watch and manage lists.
+func TestUsersAPIAccessLists(t *testing.T) {
+	f := setup(t)
+	f.login(t)
+	resp, body := f.send(t, "POST", "/api/users", `{"name":"vic","password":"vic's long password","role":"user","ports":[],"watch":[3,4],"manage":[6]}`)
+	if resp.StatusCode != http.StatusCreated || !strings.Contains(body, `"watch":[3,4]`) || !strings.Contains(body, `"manage":[6]`) {
+		t.Fatalf("create: %d %s", resp.StatusCode, body)
+	}
+	resp, body = f.send(t, "PUT", "/api/users/vic", `{"watch":[],"manage":[1,2]}`)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"watch":[]`) || !strings.Contains(body, `"manage":[1,2]`) {
+		t.Fatalf("change: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := f.send(t, "PUT", "/api/users/vic", `{"watch":[99]}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("port 99: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestPopOutKnowsWatcher(t *testing.T) {
+	f := setup(t)
+	if err := f.srv.Users.Create("wanda", "wanda's password", auth.RoleUser, []int{}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.Users.SetAccess("wanda", []int{2}, nil)
+	f.loginAs(t, "wanda", "wanda's password")
+	if _, body := f.get(t, "/port/2"); !strings.Contains(body, `data-access="watch"`) {
+		t.Fatalf("%s", body)
+	}
+}

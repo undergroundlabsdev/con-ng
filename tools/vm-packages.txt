@@ -1,0 +1,22 @@
+build-essential
+git
+make
+bc
+bison
+flex
+libssl-dev
+libncurses-dev
+libelf-dev
+unzip
+rsync
+cpio
+wget
+curl
+file
+python3
+xz-utils
+u-boot-tools
+qemu-user qemu-system-mips
+binutils-mipsel-linux-gnu
+ccache
+gnupg

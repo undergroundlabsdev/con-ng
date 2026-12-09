@@ -1,0 +1,35 @@
+{{template "head" .Title}}
+<body class="admin">
+{{template "top" .}}
+<main>
+<h2>Alerts</h2>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{if .Notice}}<p class="ok" role="status">{{.Notice}}</p>{{end}}
+{{/* alerts.js makes this button turn the browser's notifications on and off: it asks the
+   browser's permission when turned on, and keeps the choice in this browser only. */}}
+<p class="notify"><button type="button" id="notifybtn" class="small" hidden>Notify me in this browser</button> <span id="notifynote" class="dim" role="status"></span></p>
+{{if .None}}<p class="dim">mothership keeps no events.</p>
+{{else if .Groups}}
+{{range .Groups}}
+<section class="alertgroup" aria-label="{{.Label}}">
+<h3><span class="alertcount bad">{{.Count}}</span> {{.Label}}{{with .History}} <a class="small" href="{{.}}">events</a>{{end}}</h3>
+<table class="ports alerts">
+<thead><tr><th>Time</th><th>Alert</th></tr></thead>
+<tbody>
+{{range .Alerts}}<tr><td class="when">{{stamp .Time}}</td><td>{{.Text}}{{if .Held}} <span class="dim">(being acknowledged on the unit)</span>{{end}}</td></tr>
+{{end}}{{if .Dropped}}<tr><td></td><td class="dim">and {{.Dropped}} older, no longer kept (50 are kept a port)</td></tr>
+{{end}}</tbody>
+</table>
+{{if .Held}}<p class="dim">{{.Held}} being acknowledged on the unit: closed here when it says so, or in a minute.</p>{{end}}
+{{if and .CanAck .IDs}}<form class="ackform" method="post" action="/alerts/ack">
+<input type="hidden" name="device" value="{{.Device}}">
+<input type="hidden" name="port" value="{{.Port}}">
+<input type="hidden" name="ids" value="{{.IDs}}">
+<button type="submit">Acknowledge</button>
+</form>{{else if not .CanAck}}<p class="dim">{{.Why}}</p>{{end}}
+</section>
+{{end}}
+{{else}}<p class="dim">No alert waits.</p>{{end}}
+</main>
+</body>
+</html>

@@ -1,0 +1,13 @@
+source "$BR2_EXTERNAL_CON_NG_PATH/package/openssh-lean/Config.in"
+source "$BR2_EXTERNAL_CON_NG_PATH/package/con-ng-fpga/Config.in"
+source "$BR2_EXTERNAL_CON_NG_PATH/package/con-ng-porttest/Config.in"
+source "$BR2_EXTERNAL_CON_NG_PATH/package/con-ng-console/Config.in"
+source "$BR2_EXTERNAL_CON_NG_PATH/package/con-ng-pam/Config.in"
+
+config BR2_CON_NG_PUBLIC_RELEASE
+	bool "a public release"
+	help
+	  Images to publish: without the stock FPGA design file (Lantronix's,
+	  not to be distributed: the installer puts each unit's own copy in)
+	  and without the development SSH key for root. Off for the owner's
+	  own unit, whose images carry both.

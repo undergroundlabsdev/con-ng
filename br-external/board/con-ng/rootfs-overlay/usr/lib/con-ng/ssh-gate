@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The gate in front of the device ports' SSH servers: ssh-gate N, for device port N. inetd
+# runs it for each connection to a device port's SSH (the listeners are made from the port
+# settings: /run/con-ng/inetd.conf), with the connection as its input and output. It counts
+# the established connections to the device ports' SSH, this one included, and starts the
+# SSH server only while there are at most MAX (32). Each connection waiting to log in holds
+# about 0.5 MB (two processes, measured on the unit), so the ports' SSH can never take more
+# than about 16 MB, however many connections a script opens; inetd alone has no such limit.
+# Past the limit the connection is closed and the log says so (tag ssh-gate).
+# The SSH server is given "con-attach N" as the only thing a login may run.
+# The TCP ports counted are those in the gate's list (/run/con-ng/ssh-ports, made with the
+# listeners), else 3001-3016. A table it cannot read lets the connection through: the gate
+# must not stop SSH by itself.
+# The surroundings come from variables so that tests/test_ssh_gate.sh can replace them.
+max=${CON_NG_SSH_MAX:-32}
+sshd=${CON_NG_SSHD:-/usr/sbin/sshd}
+net=${CON_NG_PROC_NET:-/proc/net}
+list=${CON_NG_SSH_PORTS:-/run/con-ng/ssh-ports}
+# The switch for passwords (the web UI's Users panel), written with the accounts: "yes", or
+# keys only. The password hashes stay in the accounts either way (the serial console and
+# doas use them), so it is the SSH server that is told.
+pwswitch=${CON_NG_SSH_PASSWORDS:-/run/con-ng/accounts/ssh-passwords}
+
+case "${1:-}" in '' | *[!0-9]*) logger -t ssh-gate "no device port given ('${1:-}')"; exit 1 ;; esac
+port=$1
+
+# The TCP ports, in hex as the tables show them: the list, else 3001 (0BB9) to 3016 (0BC8).
+ports=$(cat "$list" 2> /dev/null | tr '\n' ' ')
+# Local port in the list (or the default range), state 01 (established), IPv4 and IPv6.
+n=$(cat "$net/tcp" "$net/tcp6" 2>/dev/null |
+    awk -v list=" $ports " '$4 == "01" {
+        k = split($2, a, ":"); p = a[k]
+        if (list ~ /^ *$/) { if (p >= "0BB9" && p <= "0BC8") c++ } else if (index(list, " " p " ")) c++
+    } END { print c + 0 }')
+if [ "$n" -gt "$max" ]; then
+    logger -t ssh-gate "refused a connection to the device ports' SSH: $n open, at most $max"
+    exit 0
+fi
+pw=PasswordAuthentication=no
+[ "$(cat "$pwswitch" 2> /dev/null)" = yes ] && pw=PasswordAuthentication=yes
+exec "$sshd" -i -f /etc/ssh/sshd_config_ports -o "$pw" -o "ForceCommand /usr/bin/con-attach $port"

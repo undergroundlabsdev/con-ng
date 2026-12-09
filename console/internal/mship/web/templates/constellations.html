@@ -1,0 +1,23 @@
+{{template "head" "Constellations"}}
+<body class="admin">
+{{template "top" .}}
+<main>
+<h2>Constellations</h2>
+<p class="dim">A constellation gathers the ports that carry any (or all) of its tags, on any device or within a branch. It grants nothing: each person sees only the ports of the devices their branches let them see.</p>
+{{if .MayMake}}<p><a class="button small" href="/c/new">New constellation</a></p>{{end}}
+{{if .List}}
+<table class="users">
+<tr><th>Constellation</th><th>Ports carrying</th><th>Where</th><th>Ports</th></tr>
+{{range .List}}
+<tr>
+<td><span class="cswatch" style="background:{{.Tile.Color}}"></span><a href="/c/{{.Tile.ID}}">{{.Tile.Name}}</a>{{if .Pin}} <span class="dim">pinned</span>{{end}}</td>
+<td class="rule">{{if .Rule}}{{.Match}} of {{range .Rule}}<span class="tagchip" style="background:{{.Color}};color:{{.Ink}}"{{with .Comment}} title="{{.}}"{{end}}>{{.Name}}</span> {{end}}{{else}}<span class="dim">no tags</span>{{end}}</td>
+<td>{{.Where}}</td>
+<td>{{.Tile.Count}}</td>
+</tr>
+{{end}}
+</table>
+{{else}}<p class="dim">No constellation to show.</p>{{end}}
+</main>
+</body>
+</html>

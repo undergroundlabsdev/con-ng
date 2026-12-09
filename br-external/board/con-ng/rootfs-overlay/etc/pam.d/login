@@ -1,0 +1,8 @@
+# The serial console's login (BusyBox login uses PAM whenever linux-pam is there, and then
+# leaves /etc/securetty to PAM): root only on the terminals /etc/securetty names, which is
+# none (owner, 2026-12-03: root never logs in at the console port); everyone else with their
+# own password, as before. This is the last way in: keep it plain.
+auth     required pam_securetty.so
+auth     required pam_unix.so
+account  required pam_unix.so
+session  required pam_unix.so

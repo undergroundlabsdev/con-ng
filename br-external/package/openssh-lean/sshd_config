@@ -1,0 +1,40 @@
+# con-ng: the whole configuration of the SSH server. Keys, and the administrators' passwords
+# when the SSH passwords switch (web UI, Users) is on; one choice of each
+# algorithm except the key exchange, where plain Curve25519 serves a client that lacks the
+# post-quantum hybrid. The cipher is AES-256 in counter mode with an HMAC-SHA2-256 check:
+# the owner ruled the stream cipher this build would otherwise prefer out (2026-12-02), and
+# check A10 fails if its name appears anywhere in this file. No forwarding of any kind, one
+# session per connection. tests/test_artifacts.sh check A10 compares these lines.
+Port 22
+HostKey /etc/ssh/ssh_host_ed25519_key
+PidFile /var/run/sshd.pid
+PermitRootLogin prohibit-password
+# console-sync writes "PasswordAuthentication yes" or "no" there from the switch and has
+# sshd read it again; the first value given wins, so with no such file it is "no" below.
+Include /run/con-ng/sshd-passwords.conf
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+# Passwords through PAM: pam_slc asks the console service (TACACS+, RADIUS or the unit's
+# own passwords; the account's own hash if the service is not running).
+UsePAM yes
+PubkeyAcceptedAlgorithms ssh-ed25519
+HostKeyAlgorithms ssh-ed25519
+# The Crypto panel's choice (web UI; console-sync writes it from crypto.json, checked by
+# sshd -t first). Given first, it wins; without it, the defaults below.
+Include /run/con-ng/sshd-crypto.conf
+KexAlgorithms mlkem768x25519-sha256,curve25519-sha256
+Ciphers aes256-ctr
+MACs hmac-sha2-256-etm@openssh.com
+DisableForwarding yes
+PermitTunnel no
+MaxSessions 1
+# The unit's own SSH is root's and the administrators' (the group wheel, which may become
+# root, the superuser, with doas): an administrator's keys are those the web UI's Users
+# panel holds, in the accounts; root takes keys only. Ordinary console users have system accounts
+# for SSH to the device ports (sshd_config_ports) and must not log in here.
+AuthorizedKeysFile .ssh/authorized_keys /run/con-ng/accounts/keys/%u
+AllowGroups root wheel
+# The login notice (set in the web UI; console-sync keeps root's copy) before the password,
+# and not again after it (/etc/motd is the same text, for the console port).
+Banner /run/con-ng/notice
+PrintMotd no

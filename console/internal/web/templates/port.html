@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>con-ng · port {{.N}} · {{.Name}}</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/term/vendor/xterm.css">
+<script src="/static/theme.js"></script>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/term/term.css">
+<script src="/static/term/vendor/xterm.js" defer></script>
+<script src="/static/term/vendor/addon-fit.js" defer></script>
+<script src="/static/term/logic.js" defer></script>
+<script src="/static/term/keys.js" defer></script>
+<script src="/static/term/termtools.js" defer></script>
+<script src="/static/term/terminal.js" defer></script>
+</head>
+<body class="term">
+<header>
+<span><a class="brand" href="/"><img src="/static/logo.svg" alt="" width="24" height="24">con-ng</a> <span class="crumb">› port {{.N}} · {{.Name}} · {{.Settings}}</span>{{range .Tags}} <span class="tagchip" style="background:{{.Color}};color:{{.Ink}}"{{with .Comment}} title="{{.}}"{{end}}>{{.Name}}</span>{{end}}</span>
+<span class="right"><span id="others" class="who"></span> <span id="status" class="status">connecting…</span></span>
+</header>
+<main>
+<div id="terminal" data-ws="/ws/port/{{.N}}" data-port="{{.N}}" data-user="{{.User}}" data-access="{{.Access}}" data-name="{{.Name}}"
+ data-buttons="break watch view keys" data-who="/api/ports" data-login="/login"></div>
+</main>
+<footer>
+<button type="button" id="break">Send break</button>
+<button type="button" id="watch" title="Watch only: what you type is not sent (click again to type)">👁 Watch</button>
+<span id="paste" class="dim" hidden></span>
+<button type="button" id="view" title="Text size and colours">View ▾</button>
+<button type="button" id="keys" title="Keys and sequences for the device: SysRq, the installer's windows, F-keys, control keys, any sequence">Keys ▾</button>
+<a class="button" href="/">Disconnect</a>
+</footer>
+</body>
+</html>

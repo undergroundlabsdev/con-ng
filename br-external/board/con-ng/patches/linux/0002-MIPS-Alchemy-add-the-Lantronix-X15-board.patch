@@ -1,0 +1,67 @@
+MIPS: Alchemy: add the Lantronix X15 board
+
+The X15 is the Au1500 main board of the Lantronix SLC8/16/32/48 console
+servers. This adds only the machine type and the build entries. The board
+code itself (board-x15.c, x15-cmdline.c, x15-tlb.c) is kept as plain source files in the
+con-ng project (br-external/board/con-ng/linux-overlay) and copied into the
+tree after patching.
+
+HAVE_PATA_PLATFORM is selected because the internal CompactFlash card is a
+pata_platform device; HAVE_PCI because the external PC-card slot sits behind a
+TI PCI1520 CardBus bridge on the Au1500's PCI bus.
+
+---
+--- a/arch/mips/alchemy/Kconfig
++++ b/arch/mips/alchemy/Kconfig
+@@ -34,4 +34,27 @@
+ 	select SYS_SUPPORTS_LITTLE_ENDIAN
+ 	select SYS_HAS_EARLY_PRINTK
+ 
++config MIPS_X15
++	bool "Lantronix X15 board (SLC console servers)"
++	select HAVE_PATA_PLATFORM
++	select HAVE_PCI
++	select SYS_SUPPORTS_LITTLE_ENDIAN
++	select SYS_HAS_EARLY_PRINTK
++
+ endchoice
++
++if MIPS_X15
++
++config X15_FPGA
++	bool "X15: the I/O boards' FPGAs (JTAG loader and serial ports)"
++	default y
++
++config X15_BOOTREC
++	bool "X15: the boot loader's boot record (I2C EEPROM at 0x57)"
++	depends on I2C
++	default y
++
++config X15_HANDOVER
++	def_bool KEXEC_CORE
++
++endif
+--- a/arch/mips/alchemy/Makefile
++++ b/arch/mips/alchemy/Makefile
+@@ -2,3 +2,7 @@
+ obj-$(CONFIG_MIPS_GPR) += board-gpr.o
+ obj-$(CONFIG_MIPS_MTX1) += board-mtx1.o
+ obj-$(CONFIG_MIPS_XXS1500) += board-xxs1500.o
++obj-$(CONFIG_MIPS_X15) += board-x15.o x15-cmdline.o x15-tlb.o x15-devices.o x15-panel.o x15-panel-core.o x15-info.o x15-info-core.o
++obj-$(CONFIG_X15_HANDOVER) += x15-handover.o
++obj-$(CONFIG_X15_BOOTREC) += x15-bootrec.o x15-bootrec-core.o
++obj-$(CONFIG_X15_FPGA) += x15-jtag.o x15-jtag-core.o x15-serial.o x15-serial-core.o
+--- a/arch/mips/alchemy/Platform
++++ b/arch/mips/alchemy/Platform
+@@ -27,6 +27,11 @@
+ #
+ load-$(CONFIG_MIPS_GPR)		+= 0xffffffff80100000
+ 
++#
++# Lantronix X15 (SLC console servers)
++#
++load-$(CONFIG_MIPS_X15)		+= 0xffffffff80100000
++
+ # boards can specify their own <gpio.h> in one of their include dirs.
+ # If they do, placing this line here at the end will make sure the
+ # compiler picks the board one.	 If they don't, it will make sure

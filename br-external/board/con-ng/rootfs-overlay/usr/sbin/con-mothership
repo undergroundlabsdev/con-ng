@@ -1,0 +1,53 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Join this unit to a mothership, or leave it, as root on the unit (an administrator:
+# doas con-mothership ...):
+#
+#   con-mothership join ADDRESS NAME - FINGERPRINT [--internet]
+#                                                       enrol (the values mothership gives for a new unit, or a new join code for a device joining again);
+#                                                       "-" asks for the code (it is read from standard input)
+#   con-mothership internet on|off                      this unit reaches mothership over the Internet, or not
+#   con-mothership address HOST[:PORT]                  mothership is at a new address (an IPv6 one in brackets, [fd00::1]:7022; the
+#                                                       port defaults to 7022): the link is made again there, without joining again;
+#                                                       needs the unit to have linked once, so that it knows mothership's ID
+#   con-mothership leave                                forget mothership: its address, CA, this unit's key and certificate
+#   con-mothership status                               the state of the enrolment and of the links, as JSON
+#   con-mothership policy                               what mothership may do on this unit: each value, set or the default
+#   con-mothership policy KEY VALUE                     set one: ports none|watch|use|manage, shell|updates|restore|admin off|on;
+#                                                       "default" unsets it
+#
+# The code may be given in place of "-", but it is then on the command line, which every
+# account on the unit can read while the join runs: "-" keeps it off (the web UI joins so).
+#
+# "Over the Internet" (--internet at join, or internet on|off later) is the unit's own
+# setting, kept with its enrolment: the running con-uplink takes it at its next look (10 s).
+#
+# The policy is the unit's own too (mothership cannot change it), kept with the console
+# service's settings (and in their backup) whether the unit is enrolled or not; con-uplink
+# reads it at its next look and sends it in its hello. An unset value follows the default:
+# ports use, shell on (off while the unit reaches mothership over the Internet), the others off.
+#
+# The unit's link to mothership (con-uplink) runs only while the unit is enrolled and the
+# console service runs: after a join or a leave it is started or stopped to match
+# (console-sync would within seconds too). con-uplink gives up root for the console service's account before it writes
+# anything, so the files are that account's.
+#
+# Every command needs root: the files are the service's account's alone, and con-uplink
+# becomes that account. Without root it says so and does nothing.
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+CONSOLED=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+UPLINK=${CON_NG_UPLINK:-/usr/bin/con-uplink}
+S70=${CON_NG_S70:-/etc/init.d/S70console}
+PROC=${CON_NG_PROC:-/proc}
+case "${1:-}" in
+join | internet | address | leave | status | policy) ;;
+*) echo "usage: con-mothership join ADDRESS NAME - FINGERPRINT [--internet] (the code on standard input) | internet on|off | address HOST[:PORT] | leave | status | policy [KEY VALUE]" >&2; exit 2 ;;
+esac
+# root: the effective user id, as the kernel has it (no other program needed)
+euid=
+while read -r key _ effective _; do [ "$key" = Uid: ] && euid=$effective; done < "$PROC/self/status"
+[ "$euid" = 0 ] || { echo "con-mothership: this needs root: run it with doas (doas con-mothership $1 ...)" >&2; exit 1; }
+[ -d "$STATE" ] || { echo "con-mothership: the console service's state is not mounted (see the log, tag console)" >&2; exit 1; }
+case "$1" in policy) shift; exec "$CONSOLED" -state "$STATE" policy "$@" ;; esac
+"$UPLINK" -state "$STATE" -user consoled "$@" || exit $?
+case "$1" in join | leave) exec "$S70" uplink ;; esac

@@ -1,0 +1,28 @@
+{{template "head" .Title}}
+<body class="admin">
+{{template "top" .}}
+<main>
+<nav class="path" aria-label="Path">{{range $i, $c := .Path}}{{if $i}} <span class="sep">›</span> {{end}}<a href="/b/{{$c.ID}}">{{$c.Name}}</a>{{end}} <span class="sep">›</span> <a href="/d/{{.Device.ID}}">{{.Device.Name}}</a> <span class="sep">›</span> events</nav>
+<h2>Events of {{.Device.Name}}</h2>
+<form class="eventsearch" method="get" action="/d/{{.Device.ID}}/events">
+<label>Text <input type="search" name="q" value="{{.Form.Q}}" maxlength="200" autocomplete="off"></label>
+<label>Kind <select name="kind"><option value="">any</option>{{range .Kinds}}<option value="{{.}}"{{if eq . $.Form.Kind}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>From <input type="date" name="from" value="{{.Form.From}}" placeholder="YYYY-MM-DD"></label>
+<label>To <input type="date" name="to" value="{{.Form.To}}" placeholder="YYYY-MM-DD"></label>
+<button type="submit">Search</button>
+<span class="dim">Days in UTC; mothership keeps 90 days.</span>
+</form>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{if .Note}}<p class="dim">{{.Note}}</p>{{end}}
+{{if .Lines}}
+<table class="ports events">
+<thead><tr><th>Time</th><th>Kind</th><th>Port</th><th>User</th><th>Text</th></tr></thead>
+<tbody>
+{{range .Lines}}<tr{{if .Alert}} class="bad"{{end}}><td class="when">{{clock .Time}}{{if .Unit}} (unit {{.Unit}}){{end}}</td><td>{{.Kind}}</td><td>{{.Port}}</td><td>{{.User}}</td><td>{{.Text}}</td></tr>
+{{end}}</tbody>
+</table>
+{{if .Older}}<p><a class="older" href="{{.Older}}">Older events</a></p>{{end}}
+{{else if not .Error}}<p class="dim">{{if .Paged}}No older events.{{else}}No events to show.{{end}}</p>{{end}}
+</main>
+</body>
+</html>

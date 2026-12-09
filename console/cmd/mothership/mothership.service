@@ -1,0 +1,45 @@
+# mothership: the con-ng units' central web UI (port 443) and their links (port 7022).
+#
+# Install (as root), with the binary from `make mothership-build`:
+#   install -m 0755 out/mothership/mothership /usr/local/bin/mothership
+#   useradd --system --home-dir /var/lib/mothership --shell /usr/sbin/nologin mothership
+#   install -d -m 0700 -o mothership -g mothership /var/lib/mothership
+#   sudo -u mothership mothership -state /var/lib/mothership -name HOST init
+#   install -m 0644 mothership.service /etc/systemd/system/ && systemctl enable --now mothership
+#   sudo -u mothership mothership -state /var/lib/mothership useradd NAME -admin
+# HOST is the name or address the units reach this machine by. The commands other than
+# init are done by the running service, through its control socket in the state directory.
+
+[Unit]
+Description=mothership, the con-ng units' central web UI and link
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=mothership
+Group=mothership
+StateDirectory=mothership
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/bin/mothership -state /var/lib/mothership
+Restart=on-failure
+RestartSec=5s
+
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

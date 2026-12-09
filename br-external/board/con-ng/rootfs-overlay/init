@@ -1,0 +1,77 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# First program of the con-ng system. It runs from the copy of the system that is built into
+# the kernel image (RAM). Its jobs, in order:
+#
+#  1. make bank 1 of the card (partitions 1 and 3: the stock firmware on the old layout, the
+#     "last known good" copy of this system on the new one) read-only in the kernel, before
+#     anything else can touch the card (con-update and ram-once lift it for their writes);
+#  2. decide whether to carry on from partition 5 or stay in RAM (/usr/lib/con-ng/choose-root);
+#  3. record the outcome in /dev/con-ng-root-mode and start the real init.
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export PATH
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2> /dev/null
+exec 0< /dev/console 1> /dev/console 2>&1
+
+# The card is found a moment after the drivers start; partition 5 is the last to appear.
+i=0
+while [ ! -e /dev/sda5 ] && [ "$i" -lt 10 ]; do
+    sleep 1
+    i=$((i + 1))
+done
+
+if [ -e /dev/sda ]; then
+    protected=yes
+    for p in sda1 sda3; do
+        if [ -e "/dev/$p" ]; then
+            blockdev --setro "/dev/$p"
+            [ "$(cat "/sys/class/block/$p/ro" 2> /dev/null)" = 1 ] || protected=no
+        fi
+    done
+    if [ "$protected" = yes ]; then
+        echo "init: bank 1 is read-only"
+    else
+        echo "init: WARNING: bank 1 could NOT be made read-only"
+    fi
+else
+    echo "init: no card"
+fi
+
+mode=$(CON_NG_WAIT=0 /usr/lib/con-ng/choose-root)
+[ -n "$mode" ] || mode=ram:unreadable
+
+if [ "$mode" = card ]; then
+    new=/mnt/card
+    # choose-root has run a program from the card. Here: the places the mounts move to, and
+    # each move. Once switch_root has started there is no way back (it deletes this copy of
+    # the system), so everything that can be checked is checked before it.
+    ready=no
+    if [ -x "$new/sbin/init" ] && [ -d "$new/dev" ] && [ -d "$new/proc" ] && [ -d "$new/sys" ]; then
+        echo card > /dev/con-ng-root-mode
+        if mount --move /dev "$new/dev"; then
+            if mount --move /proc "$new/proc"; then
+                if mount --move /sys "$new/sys"; then
+                    ready=yes
+                else
+                    mount --move "$new/proc" /proc
+                    mount --move "$new/dev" /dev
+                fi
+            else
+                mount --move "$new/dev" /dev
+            fi
+        fi
+    fi
+    if [ "$ready" = yes ]; then
+        echo "init: root filesystem: card" > "$new/dev/console"
+        exec switch_root "$new" /sbin/init "$@"
+    fi
+    umount "$new" 2> /dev/null
+    mode=ram:unusable
+fi
+
+echo "init: root filesystem: $mode"
+echo "$mode" > /dev/con-ng-root-mode
+exec /sbin/init "$@"

@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Give the FPGA its design (/usr/lib/con-ng/fpga-load). It takes most of a minute, so it
+# comes after the SSH server (S50): the unit can be reached while it runs. It runs in the
+# foreground all the same, so whatever starts later finds the serial ports' chip ready.
+# The result goes to the console, the log and /run/slc-fpga.status; a failure does not
+# stop the start.
+case "$1" in
+start)
+    line=$(/usr/lib/con-ng/fpga-load 2>&1)
+    echo "$line" > /dev/console
+    logger -t fpga "$line"
+    echo "$line" > /run/slc-fpga.status
+    ;;
+stop) ;;
+*) echo "Usage: $0 {start|stop}"; exit 1 ;;
+esac

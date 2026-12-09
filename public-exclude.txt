@@ -1,0 +1,58 @@
+# Paths of this repository that are not in the public export (tools/export-public.sh).
+# One path per line; a trailing / means a directory and everything under it. Comments
+# (from #) and blank lines are ignored.
+
+# Private working files (card images, copies of the stock firmware, the build VM's settings):
+# not in git anyway; listed so that the export refuses them should one ever be added.
+local/
+
+# Lantronix's FPGA design for the I/O board (an Altera Jam file from the stock firmware).
+# Their copyrighted work: never published. Public images are built without it
+# (BR2_CON_NG_PUBLIC_RELEASE, which `make config` chooses when the file is not in the tree;
+# check A33 of tests/test_artifacts.sh). Each unit's own copy is taken from its stock bank by
+# the installer (con-ng-slc-installer), which writes it into both banks
+# (/usr/share/con-ng/fpga/) and onto the state partition (fpga/); /usr/lib/con-ng/fpga-load
+# looks in both places.
+br-external/board/con-ng/rootfs-overlay/usr/share/con-ng/fpga/multi1_rev1.jam
+
+# The developer's own SSH public key for root on development images. Published, it would
+# let that one person into every unit built from the public tree. Public releases are built
+# without it (post-build.sh); a builder who wants one adds their own.
+br-external/board/con-ng/rootfs-overlay/root/.ssh/authorized_keys
+
+# Research prompts and results about the stock firmware and hardware (reverse engineering
+# of Lantronix's binaries): internal, and detail of Lantronix's internals that users do not need.
+docs/handoffs/
+
+# Notes on the stock firmware's internals (its file system, programs, scripts and boot).
+docs/slc16-firmware-analysis.md
+
+# A draft letter from the owner to Lantronix: personal, nothing for users.
+docs/gpl-source-request.md
+
+# Development logs of each phase and slice (hardware sessions, lab addresses, card
+# handling): what was tried and found on one unit during development, nothing for users.
+# What still matters is in the code, the tests, the design specs and docs/user-guide.md.
+docs/phase0-result.md
+docs/phase1-result.md
+docs/phase2-result.md
+docs/phase3-result.md
+docs/phase4-result.md
+docs/console-slice2-result.md
+docs/console-slice3-result.md
+docs/console-slice3a-result.md
+
+# Task-by-task implementation plans: working notes of the development (build VM, lab
+# sessions, branch and commit rules). The design specs beside them (docs/superpowers/specs/)
+# are published; they explain the design.
+docs/superpowers/plans/
+
+# Tools for reading the stock kernel binary (disassembly, symbol recovery): for studying
+# Lantronix's firmware, not for building or using con-ng.
+tools/dis.sh
+tools/kallsyms_extract.py
+
+# Imaging of the developer's own card through one particular USB reader, and early bring-up
+# experiments pinned to old development builds.
+tools/image-card.sh
+tools/bringup/

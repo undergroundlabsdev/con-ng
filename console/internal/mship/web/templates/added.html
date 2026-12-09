@@ -1,0 +1,19 @@
+{{if .Again}}{{template "head" "new join code"}}{{else}}{{template "head" "device added"}}{{end}}
+<body class="admin">
+{{template "top" .}}
+<main>
+<h2>{{if .Again}}{{.Name}} in {{.Where}} has a new enrolment code{{else}}{{.Name}} is added in {{.Where}}{{end}}</h2>
+<p class="warn">The enrolment code is shown only now. It is good for 24 hours and for one use; five wrong tries spend it.</p>
+<p>On the unit, as an administrator, type:</p>
+<pre class="join">{{.Join}}</pre>
+<p class="dim">Or in the unit's web UI: Settings, Mothership, with these values. The unit shows the CA's fingerprint: check that it is this one.</p>
+<table class="kv">
+<tr><th>Link address</th><td class="mono">{{.Address}}</td></tr>
+<tr><th>Name</th><td class="mono">{{.Name}}</td></tr>
+<tr><th>Enrolment code</th><td class="mono">{{.Code}}</td></tr>
+<tr><th>CA fingerprint</th><td class="mono">{{.Fingerprint}}</td></tr>
+</table>
+<p><a href="/d/{{.ID}}">The device's page</a> · <a href="/b/{{.Branch}}">Back to the branch</a></p>
+</main>
+</body>
+</html>

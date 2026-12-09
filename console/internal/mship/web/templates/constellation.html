@@ -1,0 +1,23 @@
+{{template "head" .C.Name}}
+<body class="admin">
+{{template "top" .}}
+<main>
+<nav class="path" aria-label="Path">{{range $i, $c := .Path}}{{if $i}} <span class="sep">›</span> {{end}}<a href="/b/{{$c.ID}}">{{$c.Name}}</a>{{end}} <span class="sep">›</span> {{.C.Name}}{{if .Manage}} <a class="button small manage" href="/c/{{.C.ID}}/edit">Manage</a>{{end}}</nav>
+<h2><span class="cswatch" style="background:{{.Tile.Color}}"></span>{{.C.Name}}</h2>
+{{with .Note}}<p class="note">{{.}}</p>{{end}}
+{{if .Rule}}<p class="rule">Ports carrying {{.C.Match}} of {{range .Rule}}<span class="tagchip" style="background:{{.Color}};color:{{.Ink}}"{{with .Comment}} title="{{.}}"{{end}}>{{.Name}}</span> {{end}}{{.Where}}: {{.Tile.Count}}.</p>
+{{else}}<p class="rule">This constellation has no tags (they were deleted), so it gathers no ports.</p>{{end}}
+<p class="dim">A constellation grants nothing: only the ports of devices you may see are listed, each with its state as its unit gives it now.</p>
+<section id="cports" aria-label="Ports">
+{{if .Ports}}
+<table class="ports">
+<thead><tr><th>Device</th><th>Branch</th><th class="num">Port</th><th>Name</th><th>Tags</th><th>State</th><th>Alerts</th><th></th></tr></thead>
+<tbody>
+{{range .Ports}}<tr id="p-{{.DeviceID}}-{{.N}}"><td><a href="/d/{{.DeviceID}}">{{.Device}}</a></td><td>{{.Branch}}</td><td class="num">{{.N}}</td><td>{{.Name}}</td><td>{{range .Tags}}<span class="tagchip" style="background:{{.Color}};color:{{.Ink}}"{{with .Comment}} title="{{.}}"{{end}}>{{.Name}}</span> {{end}}</td><td>{{.State}}</td><td>{{.Alerts}}</td><td class="open">{{if .Link}}<a class="button small" href="/?open={{.DeviceID}}:{{.N}}">{{.Link}}</a>{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+{{else if .Rule}}<p class="dim">No port you may see carries these tags.</p>{{end}}
+</section>
+</main>
+</body>
+</html>

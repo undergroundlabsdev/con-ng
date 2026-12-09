@@ -1,0 +1,23 @@
+net: amd: let the Alchemy Ethernet driver be selected without PCI
+
+MIPS_AU1X00_ENET (the on-chip MACs of Alchemy Au1xxx SoCs) sits inside the
+NET_VENDOR_AMD menu, which is only offered when a bus such as PCI, ISA or
+PCMCIA is enabled. An Alchemy board built without those buses therefore
+loses its only Ethernet driver. Offer the menu on MIPS_ALCHEMY as well.
+
+Needed by the con-ng build, which turns PCI and PCCARD off to keep the kernel
+small enough for its 8.3 MB kernel partition.
+
+---
+--- a/drivers/net/ethernet/amd/Kconfig
++++ b/drivers/net/ethernet/amd/Kconfig
+@@ -8,7 +8,8 @@
+ 	default y
+ 	depends on DIO || MACH_DECSTATION || MVME147 || ATARI || SUN3 || \
+ 		   SUN3X || SBUS || PCI || ZORRO || (ISA && ISA_DMA_API) || \
+-		   ISA || EISA || PCMCIA || ARM64
++		   ISA || EISA || PCMCIA || ARM64 || \
++		   MIPS_ALCHEMY
+ 	help
+ 	  If you have a network (Ethernet) chipset belonging to this class,
+ 	  say Y.

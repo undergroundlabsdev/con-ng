@@ -1,0 +1,116 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Start the SSH server (openssh-lean). The unit's host key lives on the state (with_state)
+# and each bank's root filesystem carries a copy, which con-update also carries over and
+# /init copies to RAM when the copy in RAM was asked for. Without the state (it cannot be
+# mounted) a key is made in place, or, on a read-only root filesystem, in /run for this
+# start.
+# A key that is there but cannot be used (empty, cut off, readable by others) is not
+# trusted: the server then starts with a key made for this start, so the unit stays
+# reachable, and says so on the console.
+KEY=${CON_NG_HOSTKEY:-/etc/ssh/ssh_host_ed25519_key}
+RUNDIR=${CON_NG_RUNDIR:-/run/ssh}
+# The unit's own key, kept on the state (a system the con-ng installer put on the card has
+# none in its image, and its root filesystem is read-only): made there once, and put on each
+# bank's root filesystem at that bank's first start, so the unit answers with one key.
+STATEFS=${CON_NG_STATEFS:-/usr/lib/con-ng/console-state}
+STATEKEY=${CON_NG_STATEKEY:-/var/lib/con-ng/ssh/ssh_host_ed25519_key}
+REMOUNT=${CON_NG_REMOUNT:-remount_root}
+MOUNTS=${CON_NG_MOUNTS:-/proc/mounts}
+SYSBLOCK=${CON_NG_SYSBLOCK:-/sys/class/block}
+# remount_root rw|ro. Bank 1's partition is also read-only in the kernel (/init makes the last
+# known good copy so): that flag is lifted for the write and set again afterwards, as
+# con-update and ram-once do.
+rootdev= wasro=
+remount_root() {
+    case "$1" in
+    rw)
+        rootdev=$(awk '$2 == "/" && $1 ~ /^\/dev\// { d = $1 } END { print d }' "$MOUNTS" 2> /dev/null)
+        wasro=$(cat "$SYSBLOCK/${rootdev##*/}/ro" 2> /dev/null)
+        [ "$wasro" = 1 ] && blockdev --setrw "$rootdev"
+        mount -o remount,rw / && return 0
+        [ "$wasro" = 1 ] && blockdev --setro "$rootdev"
+        return 1 ;;
+    ro)
+        mount -o remount,ro /
+        [ "$wasro" = 1 ] && blockdev --setro "$rootdev"
+        return 0 ;;
+    esac
+}
+SSHD=${CON_NG_SSHD:-/usr/sbin/sshd}
+PIDFILE=/var/run/sshd.pid
+
+usable() { [ -s "$1" ] && ssh-keygen -y -f "$1" > /dev/null 2>&1; }
+
+# put_root: the state's key onto this bank's root filesystem in place of its copy (the file
+# replaced whole), the root filesystem made writable for it if it is not.
+put_root() {
+    put() {
+        (umask 077 && cat "$STATEKEY" > "$KEY.new") && chmod 600 "$KEY.new" && mv -f "$KEY.new" "$KEY" &&
+            cat "$STATEKEY.pub" > "$KEY.pub" && chmod 644 "$KEY.pub"
+    }
+    if ! put 2> /dev/null; then
+        rm -f "$KEY.new" 2> /dev/null
+        $REMOUNT rw > /dev/null 2>&1 || return 1
+        put || rm -f "$KEY.new"
+        sync
+        $REMOUNT ro > /dev/null 2>&1
+    fi
+    cmp -s "$STATEKEY" "$KEY"
+}
+
+# with_state: the state is the home of the unit's key. It is put on this bank when the
+# bank's copy is missing or differs (a factory reset made a new one; another bank or an
+# update brought another); the bank's key is kept there when the state has none yet (a card
+# made with the key in its image); with neither, one is made there. A key file on the bank
+# that cannot be used is left alone (the server then starts with one for this start).
+with_state() {
+    "$STATEFS" > /dev/null 2>&1 || return 0
+    dir=${STATEKEY%/*}
+    if usable "$STATEKEY"; then
+        cmp -s "$STATEKEY" "$KEY" && return 0
+        [ -e "$KEY" ] && ! usable "$KEY" && return 0
+        put_root && echo "sshd: the unit's host key put on this bank (from the state)"
+    elif [ ! -e "$STATEKEY" ]; then
+        (umask 077 && mkdir -p "$dir") && chmod 700 "$dir" || return 0
+        if usable "$KEY"; then
+            (umask 077 && cat "$KEY" > "$STATEKEY") && cat "$KEY.pub" > "$STATEKEY.pub" && chmod 600 "$STATEKEY" &&
+                echo "sshd: this bank's host key kept as the unit's (on the state)"
+        elif [ ! -e "$KEY" ]; then
+            ssh-keygen -q -t ed25519 -N "" -f "$STATEKEY" > /dev/null 2>&1 && usable "$STATEKEY" && put_root &&
+                echo "sshd: the unit's host key made (on the state) and put on this bank"
+        fi
+    fi
+    return 0
+}
+
+start() {
+    opts=
+    with_state
+    if ! usable "$KEY"; then
+        # Make one in place only where there is none at all; never overwrite a file.
+        if [ -e "$KEY" ] || ! ssh-keygen -q -t ed25519 -N "" -f "$KEY" > /dev/null 2>&1 || ! usable "$KEY"; then
+            [ ! -e "$KEY" ] || echo "sshd: the host key $KEY cannot be used; using one made for this start"
+            mkdir -p "$RUNDIR"
+            KEY=$RUNDIR/ssh_host_ed25519_key
+            usable "$KEY" || { rm -f "${KEY:?}" "${KEY:?}.pub"; ssh-keygen -q -t ed25519 -N "" -f "$KEY" > /dev/null 2>&1; }
+            opts="-h $KEY"
+        fi
+    fi
+    echo "sshd: host key $(ssh-keygen -lf "$KEY.pub" 2> /dev/null)"
+    printf 'Starting sshd: '
+    # shellcheck disable=SC2086 # opts is empty or two words
+    if "$SSHD" $opts; then echo OK; else echo FAIL; fi
+}
+
+stop() {
+    printf 'Stopping sshd: '
+    if [ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2> /dev/null; then echo OK; else echo "not running"; fi
+}
+
+case "$1" in
+start) start ;;
+stop) stop ;;
+restart | reload) stop; sleep 1; start ;;
+*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac

@@ -1,0 +1,91 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Tell the boot loader that this start was a good one, by setting its boot count to 0
+# (the kernel's x15-bootrec driver does the write). U-Boot counts every start and goes back
+# to the other boot bank on the fourth one in a row that nobody confirmed.
+#
+# A start is good when the SSH server is running, listening, and greets a connection made
+# to it from here: from there the unit can be reached and repaired. The greeting comes from
+# the program that serves a session, so a listener whose sessions cannot start does not
+# count. The network link and address do not count, so that an unplugged cable does not
+# send the unit back to the stock firmware.
+#
+# Prints one line and always exits 0: a problem here must not stop the boot.
+#   boot-confirm: confirmed
+#   boot-confirm: not confirmed: sshd not running | sshd does not answer | no boot record |
+#                                write refused
+#
+# The surroundings come from variables so that tests/test_boot_confirm.sh can replace them.
+confirm=${CON_NG_CONFIRM:-/sys/bus/i2c/devices/0-0057/confirm}
+pidfile=${CON_NG_PIDFILE:-/var/run/sshd.pid}
+limit=${CON_NG_CONFIRM_WAIT:-60}
+proc=${CON_NG_PROC:-/proc}
+listening=${CON_NG_LISTENING:-}
+answer_wait=${CON_NG_ANSWER_WAIT:-5}
+
+port_listening() {
+    if [ -n "$listening" ]; then
+        $listening > /dev/null 2>&1
+    else
+        netstat -ltn 2> /dev/null | grep -q ':22[[:space:]]'
+    fi
+}
+
+sshd_up() {
+    [ -f "$pidfile" ] || return 1
+    pid=$(cat "$pidfile" 2> /dev/null)
+    case "$pid" in
+    '' | *[!0-9]*) return 1 ;;
+    esac
+    [ -d "$proc/$pid" ] && port_listening
+}
+
+# What the server sends first on a connection made from here. BusyBox nc as built for this
+# image takes HOST PORT and no options. A server that accepts the connection and then says
+# nothing must not keep this waiting, so nc is stopped after a few seconds.
+greet() {
+    nc 127.0.0.1 22 < /dev/null 2> /dev/null &
+    nc_pid=$!
+    ( sleep "$answer_wait"; kill "$nc_pid" ) > /dev/null 2>&1 &
+    stopper=$!
+    wait "$nc_pid" 2> /dev/null
+    kill "$stopper" 2> /dev/null
+}
+
+# A working server greets with "SSH-2.0-...".
+answers() {
+    greeting=$(greet | head -c 8)
+    case "$greeting" in
+    SSH-2.0-*) return 0 ;;
+    esac
+    return 1
+}
+
+waited=0
+until sshd_up; do
+    if [ "$waited" -ge "$limit" ]; then
+        echo "boot-confirm: not confirmed: sshd not running"
+        exit 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+done
+
+tries=0
+until answers; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 3 ]; then
+        echo "boot-confirm: not confirmed: sshd does not answer"
+        exit 0
+    fi
+    sleep 1
+done
+
+if [ ! -e "$confirm" ]; then
+    echo "boot-confirm: not confirmed: no boot record"
+elif { echo 1 > "$confirm"; } 2> /dev/null; then
+    echo "boot-confirm: confirmed"
+else
+    echo "boot-confirm: not confirmed: write refused"
+fi
+exit 0

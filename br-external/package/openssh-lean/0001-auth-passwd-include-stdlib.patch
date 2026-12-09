@@ -1,0 +1,17 @@
+From: con-ng project
+Subject: auth-passwd: include stdlib.h for free()
+
+Built without PAM, OpenSSL and the login-record code, nothing else brings
+stdlib.h into auth-passwd.c, and GCC 15 treats the implicit declaration of
+free() as an error.
+
+--- a/auth-passwd.c
++++ b/auth-passwd.c
+@@ -42,6 +42,7 @@
+ 
+ #include <pwd.h>
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ #include <stdarg.h>
+ 

@@ -1,0 +1,89 @@
+{{template "head" .Tab}}
+<body class="admin">
+{{template "top" .}}
+<main>
+<nav class="tabs2"><a href="/users"{{if eq .Tab "users"}} class="on"{{end}}>Users</a> <a href="/groups"{{if eq .Tab "groups"}} class="on"{{end}}>Groups</a></nav>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{$groups := .Groups}}
+{{if eq .Tab "users"}}
+<h2>Users</h2>
+<table class="users">
+<tr><th>Name</th><th>Groups</th><th>TOTP</th><th>Change</th></tr>
+{{range .Users}}{{$u := .}}
+<tr>
+<td class="name">{{.Name}}{{if .Admin}} <span class="badge">administrator</span>{{end}}</td>
+<td>{{range $i, $n := .Names}}{{if $i}}, {{end}}{{$n}}{{else}}<span class="dim">none</span>{{end}}</td>
+<td>{{if .TOTP}}on{{else}}<span class="dim">off</span>{{end}}</td>
+<td>
+<details><summary>Rename</summary>
+<form method="post" action="/users/{{.ID}}/rename">
+<p class="dim">The user's sessions end; the next login is with the new name.</p>
+<label>Name <input name="name" value="{{.Name}}" autocomplete="off" pattern="[a-z_][a-z0-9_\-]{0,31}" required></label>
+<button class="small" type="submit">Rename</button>
+</form></details>
+<details><summary>Groups</summary>
+<form method="post" action="/users/{{.ID}}/groups">
+{{range $groups}}<label class="check"><input type="checkbox" name="groups" value="{{.ID}}"{{if has $u.Groups .ID}} checked{{end}}> {{.Name}}</label>{{end}}
+<button class="small" type="submit">Set the groups</button>
+</form></details>
+<details><summary>Password</summary>
+<form method="post" action="/users/{{.ID}}/password">
+<input type="hidden" name="name" value="{{.Name}}" autocomplete="username">
+<label>New password <input name="password" type="password" autocomplete="new-password" required></label>
+<label>Again <input name="again" type="password" autocomplete="new-password" required></label>
+<button class="small" type="submit">Reset the password</button>
+</form></details>
+{{if .TOTP}}<details><summary>TOTP</summary>
+<form method="post" action="/users/{{.ID}}/totp-reset">
+<p class="dim">Turns the user's TOTP off (a lost phone): the user logs in with the password alone, and can turn TOTP on again.</p>
+<button class="small danger" type="submit">Turn off TOTP</button>
+</form></details>{{end}}
+<details><summary>Delete</summary>
+<form method="post" action="/users/{{.ID}}/delete">
+<label class="check"><input type="checkbox" name="confirm" value="yes" required> Delete {{.Name}}</label>
+<button class="small danger" type="submit">Delete</button>
+</form></details>
+</td>
+</tr>
+{{end}}
+</table>
+<h3>New user</h3>
+<form class="newform" method="post" action="/users">
+<label>Name <input name="name" autocomplete="off" pattern="[a-z_][a-z0-9_\-]{0,31}" required></label>
+<label>Password <input name="password" type="password" autocomplete="new-password" required></label>
+<label>Again <input name="again" type="password" autocomplete="new-password" required></label>
+<fieldset><legend>Groups</legend>
+{{range $groups}}<label class="check"><input type="checkbox" name="groups" value="{{.ID}}"> {{.Name}}</label>{{end}}
+</fieldset>
+<button type="submit">Create the user</button>
+<p class="dim">TOTP is optional: each user turns it on or off from the TOTP link at the top.</p>
+</form>
+{{else}}
+<h2>Groups</h2>
+<table class="users">
+<tr><th>Name</th><th>Members</th><th>Used by</th><th>Change</th></tr>
+{{range $groups}}
+<tr>
+<td class="name">{{.Name}}</td>
+<td>{{.Members}}</td>
+<td>{{range $i, $b := .UsedBy}}{{if $i}}, {{end}}{{$b}}{{else}}<span class="dim">no branch</span>{{end}}</td>
+<td>
+<details><summary>Rename</summary>
+<form method="post" action="/groups/{{.ID}}/rename">
+<label>Name <input name="name" value="{{.Name}}" maxlength="100" required></label>
+<button class="small" type="submit">Rename</button>
+</form></details>
+{{if not .UsedBy}}<form method="post" action="/groups/{{.ID}}/delete"><button class="small danger" type="submit">Delete</button></form>{{end}}
+</td>
+</tr>
+{{end}}
+</table>
+<h3>New group</h3>
+<form class="newform" method="post" action="/groups">
+<label>Name <input name="name" maxlength="100" required></label>
+<button type="submit">Create the group</button>
+</form>
+{{end}}
+</main>
+</body>
+</html>

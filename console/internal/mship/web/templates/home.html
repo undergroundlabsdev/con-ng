@@ -1,0 +1,45 @@
+{{template "head" .Title}}
+<body class="admin home">
+{{template "top" .}}
+{{/* The terminal windows' styles (webterm's), after app.css: links a body may hold. */}}<link rel="stylesheet" href="/static/term/vendor/xterm.css">
+<link rel="stylesheet" href="/static/term/term.css">
+{{/* The tree the Branches button slides down: home.js draws it from /api/tree. */}}
+<div class="treewrap"><nav id="tree" class="tree" aria-label="Branches" data-root="{{.H.Root.ID}}" data-root-name="{{.H.Root.Name}}" data-show="{{if .H.Show}}1{{end}}" data-open="{{.H.Open}}">
+<input id="treeq" type="search" placeholder="🔍 filter: unit, port, tag…" aria-label="Filter the ports by unit, port name or number, or tag" autocomplete="off" spellcheck="false">
+<p id="treenote" class="tnote" role="status" hidden></p>
+<p id="treemsg" class="warn" role="alert" hidden></p>
+<ul id="treelist" class="treelist" role="tree" aria-label="Branches"></ul>
+</nav></div>
+<main>
+<p id="linkwarn" class="warn" role="status"{{if not .H.Warning}} hidden{{end}}>{{.H.Warning}}</p>
+{{/* The bookmarks as home.js draws them again from /api/bookmarks: keep the two alike. */}}
+<section id="strip" class="mstrip" aria-label="Your bookmarked ports and the pinned constellations">
+<div class="row"><div id="marks" class="marks">{{range .H.Marks}}{{template "marktile" .}}{{else}}<p class="dim empty">No bookmarked ports yet: ☆ a port in the Branches tree to keep it here.</p>{{end}}</div><div id="pinnedc" class="pinnedc">{{range .H.Pinned}}{{template "ctile" .}}{{end}}</div></div>
+</section>
+</main>
+{{/* The terminal windows, as on the unit's own page: windows.js opens them here. */}}
+<section id="wins" class="wins" aria-label="Terminal windows" data-user="{{.Me.ID}}">
+<div class="bar">
+<div id="tabs" class="tabs" role="tablist" aria-label="Open ports"></div>
+<div class="views" role="group" aria-label="View">
+<button type="button" class="view" data-view="1" title="One port">▣</button>
+<button type="button" class="view" data-view="2" title="Two side by side">◫</button>
+<button type="button" class="view" data-view="2v" title="Two, top and bottom">⊟</button>
+<button type="button" class="view" data-view="4" title="Four">⊞</button>
+</div>
+</div>
+<div id="panes" class="panes view-1"><p class="hint" id="hint">Open a port from the Branches tree or a bookmark: its terminal shows here.</p></div>
+</section>
+<script src="/static/term/vendor/xterm.js"></script>
+<script src="/static/term/vendor/addon-fit.js"></script>
+<script src="/static/term/logic.js"></script>
+<script src="/static/term/keys.js"></script>
+<script src="/static/term/termtools.js"></script>
+<script src="/static/home.js"></script>
+<script src="/static/windows.js"></script>
+</body>
+</html>
+{{/* A bookmarked port: a link when it can be opened now (its unit answered with access), else not. */}}
+{{define "marktile"}}{{if .Access}}<a class="mtile port {{if .Online}}up{{else}}down{{end}}{{if .Alert}} bad{{end}}" href="/d/{{.Device}}/p/{{.Port}}" data-device="{{.Device}}" data-port="{{.Port}}">{{template "markbody" .}}</a>{{else}}<div class="mtile port closed {{if .Online}}up{{else}}down{{end}}{{if .Alert}} bad{{end}}" data-device="{{.Device}}" data-port="{{.Port}}" title="This port cannot be opened now.">{{template "markbody" .}}</div>{{end}}{{end}}
+{{define "markbody"}}<span class="name">{{.Label}}</span><span class="state">{{.State}}</span>{{if .Tags}}<span class="tags">{{range .Tags}}<span class="tagchip" style="background:{{.Color}};color:{{.Ink}}">{{.Name}}</span>{{end}}</span>{{end}}{{end}}
+{{define "ctile"}}<a class="mtile constellation{{if .Bad}} bad{{end}}" href="/c/{{.ID}}" style="--c: {{.Color}}"><span class="name">{{.Name}}</span><span class="count">{{.Count}}</span></a>{{end}}

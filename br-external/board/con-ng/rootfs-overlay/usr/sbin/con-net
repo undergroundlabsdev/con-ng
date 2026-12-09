@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The unit's network settings, as root on the unit:
+#
+#   con-net show                                   what is set, and what it goes back to
+#   con-net dhcp eth0|eth1                         take the address by DHCP
+#   con-net static eth0|eth1 ADDRESS/PREFIX [GW]   a fixed address, such as 192.0.2.10/24
+#   con-net off eth0|eth1                          not used (one socket stays on)
+#   con-net dns [IP...]                            DNS servers when no socket uses DHCP
+#   con-net ntp [SERVER...]                        time servers (none: those DHCP offers)
+#   con-net syslog [SERVER[:PORT]]                 where the log and its alerts are sent too
+#   con-net hostname NAME
+#   con-net rollback MINUTES                       how long a change waits to be confirmed: 2, 4, 6, 8 or 10
+#   con-net confirm                                keep the change (else it is rolled back)
+#
+# eth0 is the top socket. A change is applied within seconds and undone after the rollback time
+# (2 minutes unless set; the confirmed settings' time) unless confirmed, here or in the web UI; a restart before confirming also undoes it.
+[ -d /var/lib/con-ng/console ] || { echo "con-net: the console service's state is not mounted (see the log, tag console)" >&2; exit 1; }
+exec /usr/sbin/con-consoled -state /var/lib/con-ng/console net "$@"

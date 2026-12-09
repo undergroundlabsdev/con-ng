@@ -1,0 +1,539 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Root's half of the console service, started by S70console. The service runs as its own
+# account and may not write the system's account files; this looks at its users file every
+# 2 s and, when it changed, writes the users out as system accounts (con-consoled
+# accounts, which checks every entry: names, uids from 2000, the group console), so that
+# SSH to the device ports follows a change made in the web UI within seconds. It also lays
+# the accounts over /etc/accounts if that was not done at start. When the port settings
+# change, it makes inetd's SSH listeners again from them (con-consoled listeners, which
+# checks them whole) and has inetd reload them: SSH to a port follows its settings too.
+#
+# The network: when the wanted settings (network.json, written by the service or by
+# con-net, with a trial id) change, they are applied and put on trial for the rollback time
+# (2, 4, 6, 8 or 10 minutes: the one in the good settings, rollback_minutes; 2 with none)
+# (/run/con-ng/net-trial: "ID DEADLINE", which the service reads). Confirmed in time (the
+# trial's id in network.confirm), they become the good settings (network.good.json); not
+# confirmed, the good ones are applied again and written back as the wanted ones. With no
+# good settings yet, the good ones are the image's defaults. "console-sync boot" applies the
+# good settings once at start and drops a change that was never confirmed.
+# The link to mothership: con-uplink runs while the unit is enrolled (mothership.json in the
+# service's state). A join or a leave from the web UI is the service's, which cannot start
+# or stop it: when the enrolment comes or goes (and once at the loop's start), S70console's
+# uplink makes con-uplink match it, as it does after con-mothership join or leave.
+# The links: a socket that takes DHCP and gets its link back after it was down asks for its
+# address again at once (see links).
+# The log card: pulled without con-logcard eject, it is let go within a round (the service
+# stopped, the mount dropped, the service started again without it, and logged once); a ready
+# card put in while none is mounted is mounted by the service's start (see logcard).
+# A refused write-out is logged once (tag console) and tried again at the next change.
+# The surroundings come from variables so that tests/test_console_sync.sh can replace them;
+# CON_NG_SYNC_ONCE does one round.
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+RUN=${CON_NG_RUN:-/run/con-ng}
+PORTS=${CON_NG_PORTS:-/dev/ttyM%d}
+seen=$RUN/console-sync.users # the users file as last written out (its checksum)
+seenr=$RUN/console-sync.root  # root's field in shadow as last written out
+seenp=$RUN/console-sync.ports # the port settings as last made into listeners
+seenn=$RUN/console-sync.net   # the wanted network settings as last looked at
+NET=$RUN/net                  # the files the network runs on now
+TRIAL=$RUN/net-trial
+GOOD=${CON_NG_NET_GOOD:-/var/lib/con-ng/network.good.json}
+V6CONF=${CON_NG_IPV6_CONF:-/proc/sys/net/ipv6/conf}
+IMAGE_NET=${CON_NG_NET_IMAGE:-/etc/network/interfaces}
+RESOLV=${CON_NG_RESOLV:-/run/resolv.conf}
+SSHD_PID=${CON_NG_SSHD_PID:-/var/run/sshd.pid}
+SSHD=${CON_NG_SSHD:-/usr/sbin/sshd}
+SSHD_RUNKEY=${CON_NG_SSHD_RUNKEY:-/run/ssh/ssh_host_ed25519_key}
+PROC=${CON_NG_PROC:-/proc}
+KILL=${CON_NG_KILL:-kill}
+SYSNET=${CON_NG_SYSNET:-/sys/class/net}
+DHCP_PIDS=${CON_NG_DHCP_PIDS:-/var/run} # udhcpc.IFACE.pid, as ifup starts it
+CARD=${CON_NG_CARD_MNT:-/mnt}            # the log card, when mounted (con-logcard)
+SETTLE=${CON_NG_SETTLE:-60}              # seconds the settings rest before they are copied
+S70CONSOLE=${CON_NG_S70CONSOLE:-/etc/init.d/S70console}
+LOGCARD=${CON_NG_LOGCARD:-/usr/sbin/con-logcard}
+MOUNTS=${CON_NG_MOUNTS:-/proc/mounts}
+SYSBLOCK=${CON_NG_SYSBLOCK:-/sys/block}
+seenc=$RUN/console-sync.card # the card last acted on: "gone DEVICE" or "tried DEVICE"
+seenu=$RUN/console-sync.uplink # "enrolled" or "not", as con-uplink was last made to match
+# now: seconds on the uptime clock, which stepping the wall clock (NTP) cannot move: the
+# network trial's deadline is kept on it.
+now() { if [ -n "${CON_NG_NOW:-}" ]; then echo "$CON_NG_NOW"; else cut -d. -f1 /proc/uptime; fi; }
+
+# plain FILE: a plain file, not a link. Every file of the service's directory is checked so
+# before root reads it: a pipe or a link to something that blocks must not stop this loop.
+plain() { [ -f "$1" ] && [ ! -L "$1" ]; }
+
+round() {
+    users
+    port22
+    ssh_crypto
+    login_notice
+    settings_copy
+    listeners
+    network
+    links
+    ntp
+    uplink
+    logcard
+}
+
+# logcard_cycle: the service stopped (it writes to the card and holds its files open), the
+# mount dropped if there is one (lazily: a card that was pulled cannot be flushed), the service
+# started again, which mounts a ready card (S70console's step 4) and logs to it; the service
+# is told why in CON_NG_START_REASON (it puts it in its start event). It is the
+# service's own stop and start, as con-logcard eject does it; run apart from this loop (the
+# stop ends this loop between rounds and waits for it) except in a test round.
+logcard_cycle() {
+    why="a log card was put in"
+    [ "$1" = release ] && why="the log card was released"
+    if [ -n "${CON_NG_SYNC_ONCE:-}" ]; then
+        "$S70CONSOLE" stop > /dev/null 2>&1
+        [ "$1" = release ] && umount -l "$CARD" 2> /dev/null
+        CON_NG_START_REASON="$why" "$S70CONSOLE" start > /dev/null 2>&1
+    else
+        (
+            "$S70CONSOLE" stop > /dev/null 2>&1
+            [ "$1" = release ] && umount -l "$CARD" 2> /dev/null
+            CON_NG_START_REASON="$why" "$S70CONSOLE" start > /dev/null 2>&1
+        ) > /dev/null 2>&1 < /dev/null &
+    fi
+}
+
+# logcard: a log card pulled without con-logcard eject stays mounted, the kernel complains of
+# I/O errors every few seconds and the port logs stop until a restart: when the mounted card's
+# device is gone (its block device or its /dev node), the card is let go and that is logged
+# once. With none mounted, a card that is ready for logs (con-logcard ready: only the label
+# con-ng-logs or an old one, never any other card) is mounted by starting the service again
+# (the same step as at start, which checks the card first), logged once. A card acted on is
+# remembered ($seenc) until it is gone or the other way, so that a card that cannot be
+# unmounted or mounted is not tried every 2 s.
+logcard() {
+    if mountpoint -q "$CARD" 2> /dev/null; then
+        dev=$(awk -v m="$CARD" '$2 == m { d = $1 } END { print d }' "$MOUNTS" 2> /dev/null)
+        case "$dev" in /*) ;; *) return 0 ;; esac
+        if [ -e "$dev" ] && [ -e "$SYSBLOCK/${dev##*/}" ]; then
+            rm -f "$seenc"
+            return 0
+        fi
+        [ "$(cat "$seenc" 2> /dev/null)" = "gone $dev" ] && return 0
+        echo "gone $dev" > "$seenc"
+        logger -t console "the log card $dev was removed without eject; released"
+        logcard_cycle release
+        return 0
+    fi
+    dev=$("$LOGCARD" ready 2> /dev/null < /dev/null)
+    if [ -z "$dev" ]; then
+        rm -f "$seenc"
+        return 0
+    fi
+    [ "$(cat "$seenc" 2> /dev/null)" = "tried $dev" ] && return 0
+    echo "tried $dev" > "$seenc"
+    logger -t console "a ready card $dev is in: the console service starts again to log to it"
+    logcard_cycle mount
+}
+
+# uplink: when the enrolment came or went since the last round, S70console uplink starts
+# or stops con-uplink to match (it finds them by their command lines; it waits for any
+# other run of its own, con-mothership's).
+uplink() {
+    e=not
+    [ -f "$STATE/mothership.json" ] && e=enrolled
+    [ "$e" = "$(cat "$seenu" 2> /dev/null)" ] && return 0
+    echo "$e" > "$seenu"
+    "$S70CONSOLE" uplink > /dev/null 2>&1 < /dev/null
+    return 0
+}
+
+# ntp: ntpd on the time servers set in the network settings, else those DHCP offered
+# (udhcpc's hook writes $RUN/ntp-dhcp.IFACE); started again when they change or it died;
+# none, none runs. ntpd calls this script on its events: a step or a periodic update
+# writes the hardware clock, so that the next start begins at the right time.
+ntp() {
+    servers=$(cat "$NET/ntp" 2> /dev/null)
+    [ -n "$servers" ] || servers=$(cat "$RUN"/ntp-dhcp.* 2> /dev/null)
+    servers=$(echo $servers)
+    pid=$(cat "$RUN/ntpd.pid" 2> /dev/null)
+    if [ "$servers" = "$(cat "$RUN/ntp.servers" 2> /dev/null)" ]; then
+        [ -z "$servers" ] && return 0
+        [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null && return 0
+    fi
+    [ -n "$pid" ] && kill "$pid" 2> /dev/null
+    rm -f "$RUN/ntpd.pid"
+    echo "$servers" > "$RUN/ntp.servers"
+    [ -n "$servers" ] || return 0
+    args=""
+    for s in $servers; do args="$args -p $s"; done
+    # shellcheck disable=SC2086
+    ntpd -n $args -S "$0" > /dev/null 2>&1 < /dev/null &
+    echo $! > "$RUN/ntpd.pid"
+}
+
+# stanza FILE IFACE: a socket's lines in an interfaces file (nothing if it is not there).
+stanza() { awk -v i="$2" '/^(auto|iface) / { on = ($2 == i) } on && NF' "$1" 2> /dev/null; }
+
+# net_apply SETTINGS: make the files from the settings (checked whole) and, for each socket
+# whose lines changed, take it down as it runs now and bring it up as set. A socket whose
+# settings did not change is not touched (a new host name alone restarts nothing).
+net_apply() {
+    rm -rf "$RUN/net.new"
+    mkdir -p "$RUN/net.new"
+    if ! why=$("$BIN" -state "$STATE" network-files "$1" "$RUN/net.new" 2>&1); then
+        logger -t console "the network settings were not applied: $why"
+        return 1
+    fi
+    cur=$NET/interfaces
+    [ -f "$cur" ] || cur=$IMAGE_NET
+    rm -rf "$RUN/net.old"
+    cp "$cur" "$RUN/net.old.interfaces"
+    changed=""
+    for i in eth0 eth1; do
+        [ "$(stanza "$RUN/net.old.interfaces" $i)" = "$(stanza "$RUN/net.new/interfaces" $i)" ] && continue
+        changed="$changed $i"
+        [ -n "$(stanza "$RUN/net.old.interfaces" $i)" ] && ifdown -i "$RUN/net.old.interfaces" $i
+    done
+    rm -rf "$NET"
+    mv "$RUN/net.new" "$NET"
+    # IPv6 on or off before the sockets come up: an address cannot be added while it is off.
+    ipv6_apply "$NET/ipv6"
+    for i in $changed; do
+        [ -n "$(stanza "$NET/interfaces" $i)" ] && ifup -i "$NET/interfaces" $i
+    done
+    hostname -F "$NET/hostname"
+    # Made only when no socket takes DHCP (the DHCP client writes it then); empty is copied too.
+    [ -f "$NET/resolv.conf" ] && cp "$NET/resolv.conf" "$RESOLV"
+    ipv6_apply "$NET/ipv6" # again: autoconf off after ifup, so no SLAAC address slips in
+    syslog_apply "$NET/syslog"
+    return 0
+}
+
+# syslog_apply FILE: syslogd sends the log to the server in FILE too ("host:port"; empty:
+# none). It is started again, as S01syslogd starts it, only when that changes.
+syslog_apply() {
+    target=$(cat "$1" 2> /dev/null)
+    [ "$target" = "$(cat "$RUN/syslog.target" 2> /dev/null)" ] && return 0 # none recorded: S01syslogd started it plainly
+    echo "$target" > "$RUN/syslog.target"
+    start-stop-daemon --stop --pidfile /var/run/syslogd.pid --exec /sbin/syslogd > /dev/null 2>&1
+    sleep 0.2 2> /dev/null
+    if [ -n "$target" ]; then
+        start-stop-daemon --start --background --make-pidfile --pidfile /var/run/syslogd.pid --exec /sbin/syslogd -- -n -L -R "$target"
+    else
+        start-stop-daemon --start --background --make-pidfile --pidfile /var/run/syslogd.pid --exec /sbin/syslogd -- -n
+    fi
+}
+
+# ipv6_apply LIST: each socket's IPv6 mode ("eth0 auto", "eth0 static [ra]", "eth0 off")
+# set in the kernel: off disables it; auto takes addresses and routes from router
+# advertisements; static keeps the fixed address only, and routes from advertisements
+# only when no gateway is set (ra).
+ipv6_apply() {
+    [ -f "$1" ] || return 0
+    while read -r i mode ra; do
+        d=$V6CONF/$i
+        [ -d "$d" ] || continue
+        case "$mode" in
+        off) echo 1 > "$d/disable_ipv6" ;;
+        auto) echo 0 > "$d/disable_ipv6"; echo 1 > "$d/autoconf"; echo 1 > "$d/accept_ra" ;;
+        static)
+            echo 0 > "$d/disable_ipv6"; echo 0 > "$d/autoconf"
+            if [ "$ra" = ra ]; then echo 1 > "$d/accept_ra"; else echo 0 > "$d/accept_ra"; fi ;;
+        esac
+    done < "$1"
+}
+
+# links: when a socket that takes its address by DHCP gets its link back after it was down
+# (its cable moved to another network, say), its DHCP client lets the lease go and asks
+# again at once (SIGUSR2, then SIGUSR1); else it would keep the old address until the lease
+# ran out. A link that cannot be read (the socket is down) counts neither way; the client
+# is signalled only if its pid file names a running udhcpc.
+links() {
+    cur=$NET/interfaces
+    [ -f "$cur" ] || cur=$IMAGE_NET
+    for i in eth0 eth1; do
+        c=$(cat "$SYSNET/$i/carrier" 2> /dev/null) || continue
+        case "$c" in 0 | 1) ;; *) continue ;; esac
+        was=$(cat "$RUN/link.$i" 2> /dev/null)
+        [ "$c" = "$was" ] && continue
+        echo "$c" > "$RUN/link.$i"
+        [ "$c" = 1 ] && [ "$was" = 0 ] || continue
+        stanza "$cur" $i | grep -q "^iface $i inet dhcp" || continue
+        pid=$(head -c 16 "$DHCP_PIDS/udhcpc.$i.pid" 2> /dev/null)
+        case "$pid" in '' | *[!0-9]*) continue ;; esac
+        [ "$(cat "$PROC/$pid/comm" 2> /dev/null)" = udhcpc ] || continue
+        "$KILL" -USR2 "$pid" && "$KILL" -USR1 "$pid" \
+            && logger -t console "$i link up: its DHCP lease let go and asked for again"
+    done
+}
+
+# trial_min: the minutes a change on trial waits to be confirmed: rollback_minutes in the good
+# settings (what was confirmed, never what the change itself sets); 2 when there are none or
+# the value is not one of 2, 4, 6, 8, 10.
+trial_min() {
+    m=$(sed -n 's/.*"rollback_minutes": *\([0-9]*\).*/\1/p' "$GOOD" 2> /dev/null | head -n 1)
+    case "$m" in 2 | 4 | 6 | 8 | 10) echo "$m" ;; *) echo 2 ;; esac
+}
+
+# trial_of FILE: the trial id written in a settings file ("" if none).
+trial_of() { sed -n 's/.*"trial": *"\([0-9A-Za-z]*\)".*/\1/p' "$1" 2> /dev/null | head -n 1; }
+
+# keep_good: the files the network runs on now ($NET), which are the good settings', kept
+# beside them (net-good/, root's, on the state filesystem): the copy of the system in RAM
+# has no console service to make them, and starts the network from these
+# (/etc/init.d/S39ramnet), so that an install from RAM finds the unit at its own address.
+keep_good() {
+    d=$(dirname "$GOOD")/net-good
+    rm -rf "$d.new"
+    mkdir -p "$d.new" && cp "$NET"/* "$d.new"/ 2> /dev/null && rm -rf "$d" && mv "$d.new" "$d" ||
+        logger -t console "the good network settings' files could not be kept for the copy in RAM"
+}
+
+# The network. Root keeps the confirmed settings in its own file ($GOOD, outside the
+# service's directory); it never writes or changes ownership in the service's directory.
+network() {
+    w=$STATE/network.json
+    if [ -f "$TRIAL" ]; then
+        read -r id deadline < "$TRIAL"
+        if plain "$STATE/network.confirm" && [ "$(head -c 64 "$STATE/network.confirm" 2> /dev/null)" = "$id" ]; then
+            # What is kept is what was applied for this trial, root's own copy of it.
+            if [ "$(trial_of "$NET/settings.json")" = "$id" ]; then
+                cp "$NET/settings.json" "$GOOD.new" && mv "$GOOD.new" "$GOOD"
+                keep_good
+                logger -t console "the network change $id was confirmed"
+            fi
+            rm -f "$TRIAL" "$STATE/network.confirm"
+            return 0
+        fi
+        if [ "$(now)" -ge "$deadline" ]; then
+            net_apply "$GOOD" && keep_good
+            rm -f "$TRIAL" "$STATE/network.confirm"
+            logger -t console -p user.warning "ALERT the network change $id was not confirmed in $(trial_min) minutes: undone"
+            return 0
+        fi
+    fi
+    plain "$w" || return 0
+    sum=$(cksum < "$w")
+    [ "$sum" = "$(cat "$seenn" 2> /dev/null)" ] && return 0
+    echo "$sum" > "$seenn"
+    id=$(trial_of "$w")
+    [ -n "$id" ] || return 0
+    [ "$id" = "$(trial_of "$GOOD")" ] && return 0 # confirmed already
+    if net_apply "$w"; then
+        echo "$id $(($(now) + $(trial_min) * 60))" > "$TRIAL"
+        logger -t console "the network change $id is applied, on trial for $(trial_min) minutes"
+    fi
+}
+
+# boot: at start, the good network settings; with none, the image's (left alone after a
+# real start; put back after a restart of the service during a first trial). A change
+# that was never confirmed is dropped.
+boot() {
+    rm -f "$TRIAL" "$STATE/network.confirm" "$STATE/network.good.json"
+    if [ -f "$GOOD" ] || [ -f "$NET/interfaces" ]; then
+        net_apply "$GOOD" && keep_good
+    else
+        rm -rf "$(dirname "$GOOD")/net-good" # no good settings: none for the copy in RAM either
+    fi
+    if plain "$STATE/network.json"; then cksum < "$STATE/network.json" > "$seenn"; else rm -f "$seenn"; fi
+}
+
+listeners() {
+    plain "$STATE/ports.json" || return 0
+    sum=$(cksum < "$STATE/ports.json")
+    [ "$sum" = "$(cat "$seenp" 2> /dev/null)" ] && return 0
+    echo "$sum" > "$seenp"
+    if why=$("$BIN" -state "$STATE" -ports "$PORTS" listeners "$RUN/inetd.conf" "$RUN/ssh-ports" 2>&1); then
+        killall -HUP inetd 2> /dev/null
+    else
+        logger -t console "the SSH listeners were not made from the port settings: $why"
+    fi
+}
+
+# rootfield: root's password field in the accounts written out. Root's password is long,
+# random and told to nobody (con-consoled keeps its hash in /var/lib/con-ng/root.hash):
+# administrators become root with doas. If someone changes it (doas passwd root), the
+# accounts are written out again within a round, which puts it back.
+rootfield() { sed -n 's/^root:\([^:]*\):.*/\1/p' "$RUN/accounts/shadow" 2> /dev/null; }
+
+# port22: the unit's own SSH takes the administrators' passwords when the SSH passwords
+# switch is on (the accounts are written with it). sshd_config includes the line written
+# here; sshd, the one in the pid file (never the device ports' sshd -i), is told to read
+# its configuration again when it changes. Root never takes a password there
+# (PermitRootLogin prohibit-password), ordinary users never log in there (AllowGroups).
+port22() {
+    line="PasswordAuthentication no"
+    [ "$(head -c 8 "$RUN/accounts/ssh-passwords" 2> /dev/null)" = yes ] && line="PasswordAuthentication yes"
+    [ "$line" = "$(cat "$RUN/sshd-passwords.conf" 2> /dev/null)" ] && return 0
+    echo "$line" > "$RUN/sshd-passwords.conf.new" && mv "$RUN/sshd-passwords.conf.new" "$RUN/sshd-passwords.conf"
+    pid=$(cat "$SSHD_PID" 2> /dev/null)
+    [ -n "$pid" ] && kill -HUP "$pid" 2> /dev/null
+    return 0
+}
+
+# ssh_crypto: the SSH servers' key exchanges, ciphers and MACs, as the Crypto panel chose
+# them (crypto.json): the program writes the lines (crypto-sshd; the defaults if the file is
+# damaged) when the file looks changed. Both SSH servers include them before their own
+# lines, and the first value given wins. sshd checks its whole configuration with them
+# first (sshd -t): lines it refuses are taken back rather than leave port 22 unable to
+# start. The port 22 sshd is told to read it again; the device ports' sshd (one per
+# connection) takes the lines at the next connection.
+ssh_crypto() {
+    stamp=$(ls -lni "$STATE/crypto.json" 2> /dev/null)
+    [ -f "$RUN/sshd-crypto.conf" ] && [ "$stamp" = "$(cat "$RUN/sshd-crypto.stamp" 2> /dev/null)" ] && return 0
+    old=$(cat "$RUN/sshd-crypto.conf" 2> /dev/null)
+    if ! msg=$("$BIN" -state "$STATE" crypto-sshd "$RUN/sshd-crypto.conf" 2>&1); then
+        [ -n "$msg" ] && logger -t console "SSH crypto lines: $msg"
+        [ -f "$RUN/sshd-crypto.conf" ] || : > "$RUN/sshd-crypto.conf" # tried again when the choice changes
+        echo "$stamp" > "$RUN/sshd-crypto.stamp"
+        return 0
+    fi
+    [ -n "$msg" ] && logger -t console "$msg"
+    echo "$stamp" > "$RUN/sshd-crypto.stamp"
+    [ "$old" = "$(cat "$RUN/sshd-crypto.conf" 2> /dev/null)" ] && return 0
+    # Checked with the host key sshd runs with (S50sshd may have made one for this start).
+    hk=
+    [ -f "$SSHD_RUNKEY" ] && [ ! -r /etc/ssh/ssh_host_ed25519_key -o ! -s /etc/ssh/ssh_host_ed25519_key ] && hk="-h $SSHD_RUNKEY"
+    # shellcheck disable=SC2086 # hk is empty or two words
+    if ! "$SSHD" -t -f /etc/ssh/sshd_config $hk > /dev/null 2>&1; then
+        logger -t console "sshd refused the crypto settings' SSH lines: the ones before are kept"
+        printf '%s' "${old:+$old
+}" > "$RUN/sshd-crypto.conf" # empty if there were none: sshd's own lines, and no retry every round
+        return 0
+    fi
+    pid=$(cat "$SSHD_PID" 2> /dev/null)
+    [ -n "$pid" ] && kill -HUP "$pid" 2> /dev/null
+    return 0
+}
+
+# login_notice: the login notice the administrators set in the web UI (the service's
+# notice.txt) as root's own file, $RUN/notice: SSH sends it before the password (Banner,
+# port 22 and the device ports) and the console port's login prints it after (/etc/motd is
+# a link to it). The program makes the copy (notice-copy): it reads only a plain file with
+# one name (never a link, a hard link to one of root's files, or a pipe that would block)
+# and checks the text again (printable ASCII, tabs, newlines; at most 2 KB). Done when the
+# file looks changed: not a program started every 2 s. "ls -lni" (inode, type, links, size,
+# time) opens nothing; BusyBox here has no stat. The web UI writes a new file (inode) for
+# every change.
+login_notice() {
+    stamp=$(ls -lni "$STATE/notice.txt" 2> /dev/null)
+    [ -f "$RUN/notice" ] && [ "$stamp" = "$(cat "$RUN/notice.stamp" 2> /dev/null)" ] && return 0
+    echo "$stamp" > "$RUN/notice.stamp"
+    "$BIN" -state "$STATE" notice-copy "$RUN/notice" > /dev/null 2>&1 || logger -t console "the login notice could not be copied"
+    return 0
+}
+
+# accounts_now: "NAME UID wheel|-" for each console user (uid 2000 and up) in the
+# accounts as written out.
+accounts_now() {
+    w=$(sed -n 's/^wheel:[^:]*:[^:]*://p' "$RUN/accounts/group" 2> /dev/null)
+    awk -F: -v w=",$w," '$3 >= 2000 { print $1, $3, (index(w, "," $1 ",") ? "wheel" : "-") }' "$RUN/accounts/passwd" 2> /dev/null
+}
+
+# end_sessions UID NAME WHY: every process running as UID (real or effective) ends. A shell
+# opened before keeps the groups it was started with, wheel among them (and so doas): a
+# user removed, or an administrator who is one no longer, must not keep it.
+end_sessions() {
+    n=0
+    for p in "$PROC"/[0-9]*; do
+        ids=$(awk '/^Uid:/ { print $2, $3; exit }' "$p/status" 2> /dev/null)
+        case " $ids " in
+        *" $1 "*) "$KILL" -KILL "${p##*/}" 2> /dev/null && n=$((n + 1)) ;;
+        esac
+    done
+    [ "$n" -gt 0 ] && logger -t console "$2 $3: $n of their processes ended"
+    return 0
+}
+
+# lost BEFORE: end the sessions of those in BEFORE (accounts_now as it was) who are gone
+# from the accounts, or were in wheel and are not now.
+lost() {
+    after=$(accounts_now)
+    echo "$1" | while read -r name uid w; do
+        [ -n "$name" ] || continue
+        now=$(echo "$after" | awk -v n="$name" '$1 == n { print $3; exit }')
+        if [ -z "$now" ]; then
+            end_sessions "$uid" "$name" "removed"
+        elif [ "$w" = wheel ] && [ "$now" != wheel ]; then
+            end_sessions "$uid" "$name" "no longer an administrator (or a password to change)"
+        fi
+    done
+}
+
+# settings_copy: while a log card is mounted, a copy of the settings on it (con-ng-settings/,
+# root's and private: password hashes, the web certificate's key) once they have rested a
+# minute after a change (a burst of changes makes one copy, and a round is not held up by
+# the copy, which takes the program about a second); the newest 20 kept. What was copied last is told by the files' ls -lni (opens nothing),
+# kept on the card, so that a restart makes no copy of the same settings. con-settings
+# lists them and restores one. Never through a link (a card made elsewhere could hold one).
+settings_copy() {
+    mountpoint -q "$CARD" 2> /dev/null && [ -d "$CARD/con-ng-logs" ] || return 0
+    d=$CARD/con-ng-settings
+    [ -L "$d" ] && return 0
+    stamp=$(for f in users.json ports.json network.json notice.txt tls-key.pem tls-cert.pem crypto.json aaa.json aaa-ca.pem aaa-client.pem mothership-policy.json; do
+        ls -lni "$STATE/$f" 2> /dev/null
+    done)
+    [ "$stamp" = "$(cat "$d/.copied" 2> /dev/null)" ] && return 0
+    if [ "$stamp" != "$(cat "$RUN/settings.pending" 2> /dev/null)" ]; then
+        echo "$stamp" > "$RUN/settings.pending"
+        now > "$RUN/settings.since"
+        return 0
+    fi
+    [ $(($(now) - $(cat "$RUN/settings.since" 2> /dev/null || now))) -ge "$SETTLE" ] || return 0
+    mkdir -p "$d" && chmod 700 "$d" || return 0
+    if "$BIN" -state "$STATE" settings-backup "$d/settings-$(date +%Y%m%d-%H%M%S).tar.gz" > /dev/null 2>&1; then
+        echo "$stamp" > "$d/.copied"
+        ls -1 "$d"/settings-*.tar.gz 2> /dev/null | sort -r | tail -n +21 | while read -r old; do rm -f "$old"; done
+    else
+        logger -t console "the settings could not be copied to the log card"
+    fi
+}
+
+users() {
+    plain "$STATE/users.json" || return 0
+    sum=$(cksum < "$STATE/users.json")
+    if [ "$sum" = "$(cat "$seen" 2> /dev/null)" ]; then
+        [ "$(rootfield)" = "$(cat "$seenr" 2> /dev/null)" ] && return 0
+        logger -t console "root's password was changed: put back (become root with doas instead)"
+    fi
+    echo "$sum" > "$seen"
+    before=$(accounts_now)
+    if why=$("$BIN" -state "$STATE" -accounts-out "$RUN/accounts" accounts 2>&1); then
+        [ -z "$why" ] || logger -t console "$why"
+        lost "$before"
+    else
+        logger -t console "the users were not written out as system accounts: $why"
+    fi
+    # Whatever was written (always with root's password) replaces the image's own accounts.
+    [ -s "$RUN/accounts/shadow" ] && { mountpoint -q /etc/accounts || mount --bind "$RUN/accounts" /etc/accounts; }
+    # Whatever happened, root's line as it is now is the one to keep: a failed write is not
+    # tried again every round.
+    rootfield > "$seenr"
+}
+
+case "${1:-}" in
+step | periodic) hwclock -w -u; exit 0 ;;
+stratum | unsync) exit 0 ;;
+esac
+if [ "${1:-}" = boot ]; then
+    boot
+    exit 0
+fi
+if [ -n "${CON_NG_SYNC_ONCE:-}" ]; then
+    round
+    exit 0
+fi
+# Stopped (S70console stop), it ends between rounds: never between taking a socket down and
+# bringing it up again.
+stopping=""
+trap 'stopping=yes' TERM
+# A card ready at start was mounted (or refused) by that start: only a later one is news.
+dev=$("$LOGCARD" ready 2> /dev/null < /dev/null)
+if [ -n "$dev" ] && ! mountpoint -q "$CARD" 2> /dev/null; then echo "tried $dev" > "$seenc"; else rm -f "$seenc"; fi
+rm -f "$seenu" # the first round makes con-uplink match the enrolment, whatever was seen before
+while :; do
+    round
+    [ -z "$stopping" ] || exit 0
+    sleep 2
+    [ -z "$stopping" ] || exit 0
+done

@@ -1,0 +1,12 @@
+config BR2_PACKAGE_OPENSSH_LEAN
+	bool "openssh-lean"
+	depends on BR2_USE_MMU # fork()
+	depends on !BR2_PACKAGE_OPENSSH
+	depends on BR2_PACKAGE_LINUX_PAM
+	help
+	  The OpenSSH server built without OpenSSL or zlib, with PAM, for the
+	  con-ng: sshd, its two helper programs and ssh-keygen, with a
+	  narrow sshd_config. Only Ed25519 keys work with it.
+
+	  Measured for MIPS32 on 2026-12-02: 2.3 MB on disk, 446 KB
+	  packed with xz.

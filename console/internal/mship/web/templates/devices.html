@@ -1,0 +1,26 @@
+{{template "head" .Title}}
+<body class="admin">
+{{template "top" .}}
+<main>
+<h2>Devices</h2>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{if .Rows}}
+<table class="ports devices">
+<thead><tr><th>Name</th><th>Model</th><th>Version</th><th>Bank</th><th>Link</th><th>Health</th><th>Alerts</th><th>Branch</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr><td><a href="/d/{{.ID}}">{{.Name}}</a></td><td>{{.Model}}</td><td>{{.Version}}</td><td>{{if .Version}}{{.Bank}}{{end}}</td><td>{{.State}}{{if .Internet}} <span class="inet">via Internet</span>{{end}}</td><td>{{.Health}}</td><td>{{if .Alerts}}<a href="/alerts" class="alertcount bad">{{.AlertsText}}</a>{{else}}<span class="dim">none</span>{{end}}</td><td>{{.Branch}}</td></tr>
+{{end}}</tbody>
+</table>
+{{else}}<p class="dim">No devices to show.</p>{{end}}
+{{if .Targets}}
+<h3>Add a unit</h3>
+<form class="newform" method="post" action="/devices">
+<label>Name (the unit's, as it will join) <input name="name" autocomplete="off" pattern="[a-z_][a-z0-9_\-]{0,31}" required></label>
+<label>Branch <select name="branch">{{range .Targets}}<option value="{{.ID}}"{{if eq .ID $.Chosen}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<button type="submit">Add the unit</button>
+<p class="dim">The next page shows the enrolment code, once.</p>
+</form>
+{{end}}
+</main>
+</body>
+</html>

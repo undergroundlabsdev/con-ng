@@ -1,0 +1,59 @@
+{{template "head" .Title}}
+<body class="admin">
+{{template "top" .}}
+<main>
+<nav class="path" aria-label="Path"><a href="/">Branches</a> <span class="sep">›</span> <a href="/d/{{.Device.ID}}">{{.Device.Name}}</a> <span class="sep">›</span> port {{.N}}</nav>
+<h2>{{.Label}} <span class="dim">on {{.Device.Name}}{{with .State}}, {{.}}{{end}}</span></h2>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{if .Notice}}<p class="ok" role="status">{{.Notice}}</p>{{end}}
+{{if and .ReadOnly (not .Bare)}}<p class="dim">The settings are shown, not to be changed here: {{.Why}}.</p>{{end}}
+{{with .Found}}<div role="status">
+<p>Best speed: {{.Best}}. Find speed saves nothing: set the speed below and save it.</p>
+<table class="kv"><tr><th>Speed</th><th>Bytes</th><th>Readable</th><th>Sample</th></tr>
+{{range .Probes}}<tr><td>{{.Baud}}</td><td>{{.Bytes}}</td><td>{{.Readable}}</td><td class="mono">{{.Sample}}</td></tr>{{end}}</table>
+</div>{{end}}
+
+{{if or (not .Bare) .Form.Baud}}<h3>Settings</h3>
+<form class="newform" method="post" action="/d/{{.Device.ID}}/p/{{.N}}/settings" autocomplete="off">
+<fieldset{{if .ReadOnly}} disabled{{end}}>
+<label>Name <span class="dim">(the device's host name)</span> <input name="name" value="{{.Form.Name}}" maxlength="32" spellcheck="false" placeholder="port {{.N}}"></label>
+<label class="check"><input type="checkbox" name="on" value="yes"{{if .Form.On}} checked{{end}}> Port on</label>
+<label>Speed <select name="baud">{{range $b := .Bauds}}<option value="{{$b}}"{{if eq $.Form.Baud $b}} selected{{end}}>{{$b}}</option>{{end}}</select></label>
+<label>Data <select name="data_bits"><option value="8"{{if eq .Form.DataBits "8"}} selected{{end}}>8</option><option value="7"{{if eq .Form.DataBits "7"}} selected{{end}}>7</option></select></label>
+<label>Parity <select name="parity"><option value="N"{{if eq .Form.Parity "N"}} selected{{end}}>none</option><option value="E"{{if eq .Form.Parity "E"}} selected{{end}}>even</option><option value="O"{{if eq .Form.Parity "O"}} selected{{end}}>odd</option></select></label>
+<label>Stop <select name="stop_bits"><option value="1"{{if eq .Form.StopBits "1"}} selected{{end}}>1</option><option value="2"{{if eq .Form.StopBits "2"}} selected{{end}}>2</option></select></label>
+<label>Flow control <select name="flow"><option value="none">none</option><option value="rtscts"{{if .Form.RTSCTS}} selected{{end}}>RTS/CTS</option></select></label>
+<label>Device type <select name="device"><option value="">not said</option>{{range .Types}}<option value="{{.Key}}"{{if eq $.Form.Device .Key}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<label class="check"><input type="checkbox" name="ssh" value="yes"{{if .Form.SSH}} checked{{end}}> SSH to this port</label>
+<label>TCP port <span class="dim">(empty: 3000 + the port's number)</span> <input name="ssh_port" type="number" min="1" max="65535" value="{{.Form.SSHPort}}"></label>
+<label>End sessions idle for <span class="dim">(minutes without typing; 0: never)</span> <input name="idle" type="number" min="0" max="1440" value="{{.Form.Idle}}"></label>
+<label class="check"><input type="checkbox" name="log" value="yes"{{if .Form.Log}} checked{{end}}> Keep a log of this port</label>
+<label>Alert texts <span class="dim">(one a line, up to 16; an alert is raised when a line from the device holds one, case ignored)</span>
+<textarea name="alerts" rows="5" spellcheck="false">{{.Form.Alerts}}</textarea></label>
+</fieldset>
+{{if not .ReadOnly}}<button type="submit">Save</button>{{end}}
+</form>{{end}}
+
+{{if and (not .ReadOnly) (not .Bare)}}
+<h3>Who is on</h3>
+{{range .Sessions}}<form class="newform" method="post" action="/d/{{$.Device.ID}}/p/{{$.N}}/disconnect">
+<input type="hidden" name="session" value="{{.ID}}">
+<span>{{.User}} ({{.Via}})</span> <button class="danger small" type="submit">Disconnect</button>
+</form>{{else}}<p class="dim">Nobody.</p>{{end}}
+
+<h3>Speed</h3>
+<form class="newform" method="post" action="/d/{{.Device.ID}}/p/{{.N}}/findspeed">
+<p class="dim">Tries the speeds on the port (several seconds; the people on it see the trials) and shows what reads as text. Nothing is saved.</p>
+<button type="submit">Find speed</button>
+</form>
+
+<h3>Alerts</h3>
+<form class="newform" method="post" action="/d/{{.Device.ID}}/p/{{.N}}/ack">
+{{if .Alerts}}<p>{{.Alerts}} not acknowledged{{with .LastAlert}}; the last: {{.}}{{end}}</p>
+<input type="hidden" name="seen" value="{{.Alerts}}">
+<button type="submit">Acknowledge alerts</button>{{else}}<p class="dim">No alert waits.</p>{{end}}
+</form>
+{{end}}
+</main>
+</body>
+</html>

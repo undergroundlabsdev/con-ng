@@ -1,0 +1,260 @@
+/* A copy of the con-ng unit web UI's style (console/internal/web/static/app.css), for mothership's pages: the
+   same look. Everything is local: no fonts or images from elsewhere. mship.css adds mothership's own; a
+   terminal's page adds webterm's term.css after it, as the unit's does. */
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1c2330; --dim: #6b7585; --line: #d9dee6;
+  --accent: #1f5fbf; --accent-ink: #ffffff; --ok: #2e9e5b; --off: #c3c9d3; --bad: #b3261e;
+  --off-a: #f6efe0; --off-b: #fbf7ee; --bad-bg: #fbeeed; --idle: #98a1ae; --chip: #eceff3; --panes-bg: #c9ced6;
+  --input-bg: #ffffff; --sel: #eef4fd; --warn-bg: #fdf0d5; --warn-ink: #5c3d00; --warn-line: #e8cf98; --danger-line: #e6b8b4;
+}
+/* Dark: chosen (the header's theme button), or the system's when on Auto. */
+:root[data-theme="dark"] {
+  --bg: #11151c; --panel: #1a1f29; --ink: #dde2ea; --dim: #8f99a9; --line: #2e3646;
+  --accent: #4a8af0; --accent-ink: #ffffff; --ok: #3fb872; --off: #4a5262; --bad: #e0594f;
+  --off-a: #22262e; --off-b: #1c2028; --bad-bg: #3a1f1f; --idle: #6b7585; --chip: #242a35; --panes-bg: #0b0e13;
+  --input-bg: #11151c; --sel: #1f2c44; --warn-bg: #3a2e12; --warn-ink: #f0d28a; --warn-line: #5c4a1c; --danger-line: #6e3632;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11151c; --panel: #1a1f29; --ink: #dde2ea; --dim: #8f99a9; --line: #2e3646;
+    --accent: #4a8af0; --accent-ink: #ffffff; --ok: #3fb872; --off: #4a5262; --bad: #e0594f;
+    --off-a: #22262e; --off-b: #1c2028; --bad-bg: #3a1f1f; --idle: #6b7585; --chip: #242a35; --panes-bg: #0b0e13;
+    --input-bg: #11151c; --sel: #1f2c44; --warn-bg: #3a2e12; --warn-ink: #f0d28a; --warn-line: #5c4a1c; --danger-line: #6e3632;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; } /* over any display rule of a class */
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+  padding: .6rem 1.2rem; background: var(--panel); border-bottom: 1px solid var(--line); }
+header form { margin: 0; }
+.brand { font-weight: 700; letter-spacing: .04em; color: var(--ink); text-decoration: none; }
+.crumb, .who { color: var(--dim); }
+main { padding: 1.2rem; max-width: 70rem; margin: 0 auto; }
+button, .button { font: inherit; display: inline-block; padding: .35rem .9rem; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); text-decoration: none; }
+button.plain { background: none; color: var(--accent); border-color: var(--line); }
+button:focus-visible, .button:focus-visible, input:focus-visible { outline: 3px solid #9cc0f5; outline-offset: 1px; }
+select, textarea, input { background: var(--input-bg); color: var(--ink); }
+
+table.ports { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+table.ports th, table.ports td { padding: .5rem .8rem; text-align: left; border-bottom: 1px solid var(--line); }
+table.ports th { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); }
+table.ports tr:last-child td { border-bottom: 0; }
+table.ports .num { width: 3.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+table.ports .line { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; }
+table.ports .open { text-align: right; }
+table.ports tr.down .line { color: var(--bad); }
+.none { color: var(--dim); }
+.lamp { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; background: var(--off); vertical-align: middle; }
+.lamp.on { background: var(--ok); }
+
+body.login { display: grid; place-items: center; background: #1b2230; }
+body.login main { width: 20rem; padding: 2rem; background: var(--panel); border: 1px solid #2c3546; border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .45); text-align: center; }
+body.login form { margin: 0 auto; }
+body.login .logo { display: block; margin: 0 auto .4rem; }
+body.login h1 { margin: 0 0 1.2rem; letter-spacing: .06em; }
+body.login label { display: block; margin-bottom: .9rem; color: var(--dim); font-size: .9rem; }
+body.login input { display: block; width: 100%; margin-top: .25rem; padding: .5rem .6rem; font: inherit;
+  border: 1px solid var(--line); border-radius: 6px; color: var(--ink); }
+body.login button { width: 100%; padding: .55rem; }
+.error { color: var(--bad); margin: 0 0 1rem; }
+
+
+a.plain { color: var(--accent); margin-right: .4rem; }
+body.login .note { margin: 0 0 1rem; color: var(--ink); }
+/* The login notice (legal text): wrapped to the box, the form under it. */
+body.login main:has(.notice) { width: min(38rem, 94vw); }
+body.login main:has(.notice) form { max-width: 20rem; margin: 0 auto; }
+body.login .notice { margin: 0 0 1.4rem; padding: .7rem .8rem; white-space: pre-wrap; font-size: .8rem; text-align: left;
+  color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+body.login .back { margin: 1rem 0 0; text-align: center; font-size: .9rem; }
+
+/* --- The console page: strip, tabs, panes, settings panel. --- */
+:root { --amber: #c98a00; --via-web: #1f5fbf; --via-ssh: #7a3fb5; --term: #10141b; }
+body.console { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+body.console header { flex: none; padding: .4rem 1rem; }
+header form.user { display: flex; align-items: center; gap: .5rem; }
+button.small, a.small { padding: .1rem .45rem; font-size: .85rem; line-height: 1.3; }
+.dim { color: var(--dim); }
+
+/* 16 tiles in a row on a very wide screen, 8 (two rows) on most, 4 on a phone: a tile must
+   have room for a host name. */
+.strip { flex: none; display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: .3rem;
+  padding: .4rem 1rem; background: var(--panel); border-bottom: 1px solid var(--line); }
+@media (max-width: 1800px) { .strip { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .strip { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.strip .noports { margin: .2rem 0; color: var(--bad); }
+.tile { position: relative; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.tile .open { all: unset; box-sizing: border-box; display: grid; width: 100%; cursor: pointer;
+  grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: .35rem;
+  padding: .2rem .4rem .2rem; border-radius: 6px; }
+.tile .open:focus-visible { outline: 3px solid #9cc0f5; }
+.tile .num { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--dim); font-size: .8rem; }
+.tile .mark { justify-self: end; font-size: .9rem; line-height: 1; }
+.tile .label { grid-column: 1 / -1; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .dots { grid-column: 1 / -1; display: flex; gap: 3px; height: 7px; margin-top: 2px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--via-web); }
+.dot.via-ssh { background: var(--via-ssh); }
+.tile .gear { position: absolute; top: 0; right: 1rem; padding: 0 .2rem; border: 0; background: none;
+  color: var(--dim); font-size: .85rem; opacity: 0; cursor: pointer; }
+.tile:hover .gear, .tile .gear:focus-visible, .tile.is-editing .gear { opacity: 1; }
+@media (hover: none) { .tile .gear { opacity: 1; } }
+.tile.is-open { border-color: var(--accent); }
+.tile.is-editing { box-shadow: 0 0 0 2px var(--amber); }
+.tile.st-off { background: repeating-linear-gradient(135deg, var(--off-a) 0 6px, var(--off-b) 6px 12px); }
+.tile.st-off .label { color: var(--dim); }
+.tile.st-bad { border-color: var(--bad); background: var(--bad-bg); }
+.st-up { color: var(--ok); } .st-idle { color: var(--off); } .st-bad { color: var(--bad); } .st-off { color: var(--amber); }
+.tile.st-up .mark { color: var(--ok); } .tile.st-idle .mark { color: var(--idle); }
+.tile.st-bad .mark { color: var(--bad); } .tile.st-off .mark { color: var(--amber); font-weight: 700; }
+.tile .label, .tile .num { color: var(--ink); }
+.tile .label.unnamed, .tlabel.unnamed, .plabel.unnamed { color: var(--dim); font-style: italic; font-weight: 400; }
+.tile.act { animation: act .6s ease-out; }
+@keyframes act { from { box-shadow: 0 0 0 2px #7fc79c; } to { box-shadow: 0 0 0 2px transparent; } }
+
+.bar { flex: none; display: flex; justify-content: space-between; align-items: end; gap: 1rem;
+  padding: .3rem 1rem 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+.tabs { display: flex; gap: .2rem; overflow-x: auto; min-height: 1.9rem; }
+.tab { font: inherit; font-size: .85rem; display: flex; align-items: center; gap: .35rem; white-space: nowrap;
+  padding: .25rem .5rem; border: 1px solid var(--line); border-bottom: 0; border-radius: 6px 6px 0 0;
+  background: var(--chip); color: var(--dim); cursor: pointer; }
+.tab.shown { background: var(--panel); color: var(--ink); }
+.tab.focus { box-shadow: inset 0 2px 0 var(--accent); }
+.tclose { color: var(--dim); padding: 0 .15rem; border-radius: 3px; }
+.tclose:hover { background: var(--line); color: var(--ink); }
+.views { display: flex; gap: .15rem; padding-bottom: .25rem; }
+.view { font: inherit; padding: .05rem .4rem; border: 1px solid var(--line); border-radius: 4px; background: none;
+  color: var(--dim); cursor: pointer; font-size: 1rem; line-height: 1.2; }
+.view.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.panes { flex: 1; min-height: 0; display: grid; gap: 4px; padding: 4px; background: var(--panes-bg); max-width: none; margin: 0; }
+.panes.view-1 { grid-template: 1fr / 1fr; }
+.panes.view-2 { grid-template: 1fr / 1fr 1fr; }
+.panes.view-2v { grid-template: 1fr 1fr / 1fr; }
+.panes.view-4 { grid-template: 1fr 1fr / 1fr 1fr; }
+.panes .hint { grid-column: 1 / -1; align-self: center; justify-self: center; color: var(--dim); }
+.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--term);
+  border: 1px solid #2a3140; border-radius: 4px; overflow: hidden; }
+.pane[hidden] { display: none; }
+.pane.focus { border-color: var(--accent); }
+.ptitle { flex: none; display: flex; align-items: center; gap: .5rem; padding: .2rem .5rem; background: #1b2130;
+  color: #d7dce5; font-size: .85rem; white-space: nowrap; overflow: hidden; }
+.plabel { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.pline, .pwho { color: #8d97a8; overflow: hidden; text-overflow: ellipsis; }
+.pbtns { margin-left: auto; display: flex; gap: .2rem; }
+.ptitle button.plain, .ptitle a.plain { color: #c4cad6; border-color: #384055; background: none; }
+.ptitle .status { font: inherit; font-size: .75rem; border: 0; cursor: default; }
+.ptitle .status.gone { cursor: pointer; }
+.pterm { flex: 1; min-height: 0; padding: 2px 4px; }
+
+.panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(24rem, 100%); z-index: 10; overflow-y: auto;
+  background: var(--panel); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0, 0, 0, .15); padding: 1rem 1.2rem; }
+.panel[hidden] { display: none; }
+.panel h2 { margin: 0 0 1rem; font-size: 1.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel label { display: block; margin-bottom: .8rem; color: var(--dim); font-size: .85rem; }
+.panel input:not([type=checkbox]), .panel select { display: block; width: 100%; margin-top: .2rem; padding: .4rem .5rem;
+  font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; background: var(--input-bg); }
+.panel input[name=name] { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.panel label.check { display: flex; align-items: center; gap: .5rem; color: var(--ink); font-size: .95rem; }
+.panel .row { display: grid; grid-template-columns: 2fr 1fr 1.4fr 1fr; gap: .5rem; }
+.panel .actions { display: flex; gap: .5rem; margin-top: 1rem; }
+.panel .note { color: var(--dim); }
+
+/* --- The users panel. --- */
+.panel.wide { width: min(40rem, 100%); }
+.panel .phead { display: flex; justify-content: space-between; align-items: center; margin-bottom: .6rem; }
+.panel .phead h2 { margin: 0; }
+.panel h3 { margin: 1.2rem 0 .8rem; font-size: 1rem; }
+table.users { width: 100%; border-collapse: collapse; font-size: .9rem; }
+table.users th, table.users td { text-align: left; padding: .35rem .4rem; border-bottom: 1px solid var(--line); }
+table.users th { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); }
+table.users td.name { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+table.users tr.sel td { background: var(--sel); }
+table.users .badge { font-size: .72rem; padding: .05rem .4rem; border-radius: 999px; background: var(--warn-bg); color: var(--warn-ink); margin-left: .3rem; }
+.panel fieldset { border: 1px solid var(--line); border-radius: 6px; padding: .4rem .7rem .7rem; margin: 0 0 .8rem; }
+.panel fieldset legend { color: var(--dim); font-size: .85rem; }
+.panel fieldset[disabled] { opacity: .5; }
+.panel textarea { display: block; width: 100%; margin-top: .2rem; padding: .4rem .5rem; font: .8rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
+.panel .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.panel .actions .grow { flex: 1; }
+button.danger { color: var(--bad); border-color: var(--danger-line); }
+.panel .row.ssh { grid-template-columns: 1fr 1fr; align-items: end; }
+.panel .row.ssh label.check { margin-bottom: 1.2rem; }
+
+/* --- The network panel and the trial banner. --- */
+.trial { flex: none; display: flex; align-items: center; gap: .6rem; padding: .45rem 1rem; background: var(--warn-bg);
+  border-bottom: 1px solid var(--warn-line); color: var(--warn-ink); font-weight: 600; }
+.trial button { padding: .15rem .7rem; }
+
+/* --- A port's log. --- */
+pre.logtext { margin: .4rem 0 0; padding: .6rem; height: calc(100vh - 12rem); overflow: auto; background: var(--term); color: #d7dce5;
+  font: .8rem/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border-radius: 6px; white-space: pre-wrap; word-break: break-all; }
+
+/* The header's status line: between the name and the buttons, quiet; left out on narrow
+   screens. */
+header .status { flex: 1; text-align: center; color: var(--dim); font-size: .85rem; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 760px) { header .status { display: none; } }
+a.button { display: inline-block; padding: .45rem .8rem; border-radius: 6px; background: var(--accent);
+  color: var(--accent-ink); text-decoration: none; }
+
+
+/* Watch only: nothing typed is sent; the terminal says so. */
+.pane.watching .pterm { outline: 2px dashed #c9a227; outline-offset: -2px; }
+.pane .pwho { max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane .pprog { color: #c9a227; }
+.keymenu .sessrow { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .15rem 0; }
+
+/* Alerts: a port's mark until acknowledged. */
+button.alert { border: 1px solid var(--bad); background: var(--bad); color: #fff; border-radius: 999px;
+  padding: 0 .45rem; font-size: .75rem; line-height: 1.3rem; cursor: pointer; }
+.tile button.alert { position: absolute; top: .2rem; right: 1.9rem; }
+.tile { position: relative; }
+.keymenu .alerttext { max-width: 30rem; word-break: break-word; margin-bottom: .2rem; }
+.suggest { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; font-size: .85rem; }
+.suggest #suggest-more button { font-size: .75rem; }
+
+/* The Crypto panel. */
+#crypto .cgroup { display: flex; flex-direction: column; gap: .15rem; margin: .4rem 0; }
+.badge.pq { background: #2e7d4f; color: #fff; border-radius: 4px; padding: 0 .3rem; font-size: .7rem; }
+#crypto ul.warn { color: var(--bad); margin: .5rem 0; padding-left: 1.2rem; }
+
+/* Tabs in the settings panels. */
+.tabbar { display: flex; flex-wrap: wrap; gap: .2rem; border-bottom: 1px solid var(--line); margin: .4rem 0 .7rem; }
+.tabbar button { border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0; background: none;
+  color: var(--dim); padding: .35rem .8rem; margin-bottom: -1px; cursor: pointer; }
+.tabbar button.on { border-color: var(--line); background: var(--panel); color: var(--ink); font-weight: 600; }
+[data-pane] { display: flex; flex-direction: column; gap: .5rem; }
+[data-pane][hidden] { display: none; }
+/* List editors: a row per item with up, down, remove; + add below. */
+.listedit { display: flex; flex-direction: column; gap: .25rem; align-items: flex-start; }
+.listedit .rows { display: flex; flex-direction: column; gap: .25rem; width: 100%; }
+.listedit .lrow { display: flex; gap: .25rem; align-items: center; width: 100%; }
+.listedit .lrow input { flex: 1; min-width: 0; }
+.listedit .lrow button { min-width: 1.9rem; }
+
+.ptitle .tfind { background: #10141b; color: #d7dce5; border-color: #384055; flex: 0 1 6.5rem; width: auto;
+  min-width: 2.5rem; transition: flex-basis .15s; }
+.ptitle .tfind:focus { flex-basis: 11rem; width: auto; } /* over term.css's .tfind:focus, loaded after */
+/* A narrow pane: the buttons go to a second row rather than being cut off. */
+.ptitle { flex-wrap: wrap; row-gap: .25rem; }
+.ptitle .pbtns { flex-wrap: wrap; justify-content: flex-end; row-gap: .25rem; }
+.ptitle .tfind.miss { border-color: #e0594f; }
+.ptitle button.plain.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (prefers-reduced-motion: reduce) { .tfind, .ptitle .tfind { transition: none; } }
+/* The logo beside the name in the header. */
+a.brand img { vertical-align: -5px; margin-right: .35rem; }
+
+/* A tag as a chip: its name on its colour, in black or white, whichever reads on it (the
+   page puts both in the chip's style). */
+.tagchip { display: inline-block; max-width: 100%; padding: .05rem .5rem; border-radius: 999px; font-size: .82rem;
+  line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle;
+  border: 1px solid rgba(0, 0, 0, .15); }

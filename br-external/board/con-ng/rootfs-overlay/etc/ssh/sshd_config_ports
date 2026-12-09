@@ -1,0 +1,42 @@
+# SSH to the device ports. inetd starts "sshd -i -f /etc/ssh/sshd_config_ports" for each
+# connection to TCP port 3001 to 3016 (/etc/inetd.conf). A login runs con-attach and
+# nothing else: it joins the shared session on the device port the connection came in on
+# (3001 is device port 1). The users are the console service's, written out as system
+# accounts in the group console, with their keys in /run/con-ng/accounts/keys.
+# A key login takes well under a second; 15 s to finish one keeps a connection that never
+# logs in short (each holds about 0.5 MB until it goes; usr/lib/con-ng/ssh-gate caps them).
+# The unit's own SSH server on port 22 (sshd_config) is unchanged.
+HostKey /etc/ssh/ssh_host_ed25519_key
+AuthorizedKeysFile /run/con-ng/accounts/keys/%u
+AllowGroups console
+PermitRootLogin no
+# Passwords as well as keys (owner, 2026-12-03: "it's a console server, allow passwords").
+# The web UI's Users panel can turn passwords off: ssh-gate then starts the server with
+# "-o PasswordAuthentication=no" (it reads the switch beside the accounts). A password that
+# must still be changed is "*" in the accounts, which no password matches. The unit's own
+# SSH (port 22) follows the same switch for administrators (console-sync).
+PasswordAuthentication yes
+PermitEmptyPasswords no
+KbdInteractiveAuthentication no
+# Passwords through PAM: pam_slc asks the console service (TACACS+, RADIUS or the unit's
+# own passwords; the account's own hash if the service is not running).
+UsePAM yes
+PubkeyAcceptedAlgorithms ssh-ed25519
+HostKeyAlgorithms ssh-ed25519
+# The Crypto panel's choice (web UI; console-sync writes it from crypto.json, checked by
+# sshd -t first). Given first, it wins; without it, the defaults below.
+Include /run/con-ng/sshd-crypto.conf
+KexAlgorithms mlkem768x25519-sha256,curve25519-sha256
+Ciphers aes256-ctr
+MACs hmac-sha2-256-etm@openssh.com
+DisableForwarding yes
+PermitTunnel no
+PermitUserRC no
+PermitUserEnvironment no
+MaxSessions 1
+MaxAuthTries 3
+LoginGraceTime 15
+ForceCommand /usr/bin/con-attach -ssh
+# The login notice (set in the web UI; console-sync keeps root's copy), before the password.
+Banner /run/con-ng/notice
+PrintMotd no

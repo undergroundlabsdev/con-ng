@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The network settings the con-ng installer brought over from the stock firmware: it leaves
+# them on the state filesystem as import/network.json (con-ng's format). On the first start
+# they become the unit's, before console-sync applies the confirmed settings (S70console):
+# checked by the service's own loader, then root's confirmed copy and the service's own
+# file, the same, so that they are applied at once and not put on trial. Never over settings
+# the unit has already; a file that does not load is set aside (.refused) and the unit
+# starts on the image's settings (eth0 by DHCP).
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+GOOD=${CON_NG_NET_GOOD:-/var/lib/con-ng/network.good.json}
+OWNER=${CON_NG_NET_IMPORT_OWNER:-consoled:console}
+imp=$(dirname "$STATE")/import/network.json
+[ -f "$imp" ] && [ ! -L "$imp" ] || exit 0
+if [ -e "$STATE/network.json" ] || [ -e "$GOOD" ]; then
+    mv -f "$imp" "$imp.ignored"
+    logger -t console "the installer's network settings were not taken: the unit has its own"
+    exit 0
+fi
+tmp=$(mktemp -d) || exit 0
+if ! why=$("$BIN" -state "$STATE" network-files "$imp" "$tmp" 2>&1); then
+    rm -rf "$tmp"
+    mv -f "$imp" "$imp.refused"
+    logger -t console -p user.warning "the installer's network settings do not load ($why): eth0 by DHCP"
+    exit 0
+fi
+rm -rf "$tmp"
+cp "$imp" "$GOOD.new" && chmod 600 "$GOOD.new" && mv -f "$GOOD.new" "$GOOD" &&
+    install -o "${OWNER%%:*}" -g "${OWNER##*:}" -m 0600 "$imp" "$STATE/network.json" &&
+    mv -f "$imp" "$imp.done" &&
+    logger -t console "the network settings of the stock firmware are the unit's (from the installer)"
+exit 0

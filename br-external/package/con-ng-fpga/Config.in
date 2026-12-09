@@ -1,0 +1,7 @@
+config BR2_PACKAGE_CON_NG_FPGA
+	bool "slc-fpga"
+	help
+	  The SLC16's FPGA loader: reads the stock design file from
+	  partition 1 and configures the Cyclone EP1C12 over JTAG on
+	  GPIO2 lines 4 to 7 (through /dev/gpiochipN). One static
+	  program, /usr/sbin/slc-fpga.

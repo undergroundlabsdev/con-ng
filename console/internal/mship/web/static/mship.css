@@ -1,0 +1,150 @@
+/* mothership's own additions to app.css (a copy of the unit's). */
+.mnav { display: flex; gap: 1rem; }
+.mnav a { color: var(--accent); text-decoration: none; }
+body.login .hint { margin: -.4rem 0 .9rem; color: var(--dim); font-size: .8rem; }
+body.login main.wide { width: min(34rem, 94vw); }
+body.login .secret { font: 1.1rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .05em; }
+body.login .uri { font: .75rem/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; text-align: left; }
+.tabs2 { display: flex; gap: .3rem; margin-bottom: 1rem; }
+.tabs2 a { padding: .3rem .8rem; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); text-decoration: none; }
+.tabs2 a.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+body.admin table.users { background: var(--panel); }
+body.admin table.users td { vertical-align: top; }
+body.admin details { margin-bottom: .3rem; }
+body.admin details form { padding: .4rem 0; }
+body.admin label { display: block; margin-bottom: .4rem; color: var(--dim); font-size: .85rem; }
+body.admin label.check { display: flex; align-items: center; gap: .4rem; color: var(--ink); }
+body.admin input:not([type=checkbox]) { display: block; padding: .3rem .45rem; font: inherit; border: 1px solid var(--line); border-radius: 5px; }
+body.admin .newform { max-width: 24rem; }
+body.admin fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 .8rem; }
+/* The path above a page (Root › …), and the strip of tiles: a constellation's colour is the
+   bar on its left. */
+.path { margin-bottom: .8rem; font-size: 1.05rem; }
+.path a { color: var(--accent); text-decoration: none; }
+.path a.button { color: var(--accent-ink); }
+.path .sep { color: var(--dim); }
+.path .manage { margin-left: .8rem; font-size: .85rem; }
+body.admin p.note { margin: -.4rem 0 .8rem; color: var(--dim); white-space: pre-wrap; }
+.mstrip { display: flex; flex-direction: column; gap: .5rem; }
+.mstrip.stale { opacity: .55; }
+.mstrip .row { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .4rem; }
+.mtile { display: flex; flex-direction: column; gap: .1rem; padding: .4rem .6rem; color: var(--ink); text-decoration: none;
+  background: var(--panel); border: 1px solid var(--line); border-left: 6px solid var(--c, var(--line)); border-radius: 6px; }
+.mtile:hover, .mtile:focus-visible { border-color: var(--accent); border-left-color: var(--c, var(--accent)); }
+.mtile:focus-visible { outline: 3px solid #9cc0f5; }
+.mtile .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mtile .count { color: var(--dim); font-size: .82rem; }
+.inet { display: inline-block; padding: 0 .3rem; border: 1px solid var(--accent); border-radius: 3px; color: var(--accent);
+  font-size: .75rem; font-weight: 600; white-space: nowrap; }
+.mtile.bad { background: var(--bad-bg); border-top-color: var(--bad); border-right-color: var(--bad); border-bottom-color: var(--bad); }
+.mtile.bad .count { color: var(--bad); font-weight: 600; }
+.mtile.constellation { border-left-style: double; }
+/* A bookmarked port in the strip: ★ and its label, online or offline, its tags. The marks
+   and the pinned constellations flow in the strip's one grid. */
+.mstrip .marks, .mstrip .pinnedc { display: contents; }
+.mstrip .marks .empty { grid-column: 1 / -1; margin: 0; }
+.mtile.port { border-left-color: var(--off); }
+.mtile.port .name::before { content: "★ "; color: var(--amber, #c98a00); }
+.mtile.port.up { border-left-color: var(--ok); }
+.mtile.port.down { background: repeating-linear-gradient(135deg, var(--off-a) 0 6px, var(--off-b) 6px 12px); }
+.mtile.port .state { font-size: .82rem; }
+.mtile.port.up .state { color: var(--ok); }
+.mtile.port.down .state { color: var(--amber, #c98a00); font-weight: 600; }
+.mtile.port.closed { cursor: default; }
+.mtile.port.closed:hover { border-top-color: var(--line); border-right-color: var(--line); border-bottom-color: var(--line); }
+.mtile.port.closed.up .state { color: var(--dim); }
+.mtile .tags, .tport .tags { display: flex; flex-wrap: wrap; gap: .2rem; }
+.mtile .tags { margin-top: .15rem; }
+.mtile .tags .tagchip, .tport .tags .tagchip { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: .72rem; line-height: 1.35; }
+/* The top bar's Branches button, and the tree it slides down over the page: it scrolls by
+   itself, the page stays where it was. */
+.mnav { align-items: center; }
+.mnav .treebtn { padding: .15rem .6rem; border: 1px solid var(--line); border-radius: 6px; }
+.mnav .treebtn[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.treewrap { position: relative; height: 0; z-index: 20; }
+.tree { position: absolute; top: 0; left: 1rem; box-sizing: border-box; width: min(40rem, calc(100vw - 2rem)); max-height: 70vh;
+  overflow: auto; overscroll-behavior: contain; padding: .5rem; background: var(--panel); border: 1px solid var(--line);
+  border-top: 0; border-radius: 0 0 8px 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, .28);
+  visibility: hidden; opacity: 0; transform: translateY(-.75rem);
+  transition: transform .15s ease-out, opacity .15s ease-out, visibility 0s linear .15s; }
+.tree.open { visibility: visible; opacity: 1; transform: none; transition: transform .15s ease-out, opacity .15s ease-out; }
+@media (prefers-reduced-motion: reduce) { .tree, .tree.open { transition: none; } }
+.tree.stale .treelist { opacity: .55; }
+body.admin .tree input[type=search] { width: 100%; box-sizing: border-box; margin-bottom: .4rem; }
+.tree .tnote { margin: 0 0 .4rem; color: var(--dim); font-size: .85rem; }
+.tree p.warn { margin: 0 0 .4rem; }
+.treelist, .treelist ul { list-style: none; margin: 0; padding: 0; }
+.treelist ul { padding-left: 1.1rem; }
+.treelist li { outline: none; }
+.treelist li:focus > .trow { outline: 3px solid #9cc0f5; outline-offset: -2px; }
+.trow { display: flex; align-items: center; gap: .4rem; min-width: 0; padding: .15rem .3rem; border-radius: 4px; white-space: nowrap; }
+.trow:hover { background: var(--bg); }
+.tbranch > .trow { cursor: pointer; font-weight: 600; }
+.trow .twisty { flex: none; width: 1rem; color: var(--dim); text-align: center; }
+.trow .swatch { flex: none; width: .7rem; height: .7rem; border-radius: 2px; background: var(--line); }
+.trow .count { color: var(--dim); font-size: .82rem; font-weight: 400; }
+.trow .gear { margin-left: auto; padding: 0 .2rem; color: var(--dim); text-decoration: none; }
+.trow .gear:hover { color: var(--accent); }
+.tport .pdot { flex: none; width: 1rem; text-align: center; }
+.tport .plabel { overflow: hidden; text-overflow: ellipsis; color: var(--ink); text-decoration: none; }
+.tport a.plabel:hover { color: var(--accent); text-decoration: underline; }
+.tport.off .plabel { color: var(--dim); cursor: default; }
+.tport .pstate { color: var(--dim); font-size: .8rem; }
+.tport button.star { flex: none; margin-left: auto; padding: 0 .3rem; border: 0; background: none; color: var(--amber, #c98a00);
+  font-size: 1rem; line-height: 1.2; }
+.tconst .cname { color: var(--accent); text-decoration: none; }
+.tconst .cname:hover { text-decoration: underline; }
+.tpath > .pathname { color: var(--dim); font-size: .85rem; font-weight: 600; }
+.treelist li.tnote { padding: .15rem .3rem; color: var(--dim); font-size: .85rem; }
+.treelist li.bnote { white-space: pre-wrap; font-style: italic; }
+body.admin table.kv { border-collapse: collapse; margin-bottom: 1rem; background: var(--panel); }
+body.admin table.kv th, body.admin table.kv td { padding: .3rem .7rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+body.admin table.kv th { color: var(--dim); font-weight: 500; }
+.mono, pre.join { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+pre.join { padding: .6rem .8rem; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; word-break: break-all; }
+.warn { padding: .5rem .8rem; background: var(--warn-bg); color: var(--warn-ink); border: 1px solid var(--warn-line); border-radius: 6px; }
+body.admin textarea, body.admin select { display: block; padding: .3rem .45rem; font: inherit; border: 1px solid var(--line); border-radius: 5px; }
+body.admin textarea { width: 100%; }
+/* A device's ports. */
+#ports.stale { opacity: .55; }
+#ports table.ports { margin-bottom: 1rem; }
+
+body.admin p.ok { color: var(--ok); margin: 0 0 1rem; }
+body.admin fieldset { border: 0; padding: 0; margin: 0 0 .6rem; }
+body.admin fieldset label { display: block; margin-bottom: .5rem; }
+body.admin fieldset label.check { display: flex; }
+/* Tags: the device page's port tags and a port's picker. */
+#porttags table.porttags { margin-bottom: .8rem; }
+#porttags table.porttags td .tagchip { margin: .1rem .2rem .1rem 0; }
+body.admin fieldset.tagpick { display: flex; flex-wrap: wrap; gap: .2rem 1rem; }
+body.admin fieldset.tagpick label.check { margin-bottom: .2rem; }
+/* Constellations: the list and a constellation's page. */
+body.admin .rule .tagchip { margin: .1rem .2rem .1rem 0; }
+#cports table.ports td .tagchip { margin: .1rem .2rem .1rem 0; }
+.cswatch { display: inline-block; width: .8rem; height: .8rem; margin-right: .4rem; border-radius: 2px; vertical-align: baseline; }
+/* The front page's terminal windows (windows.js), as the unit's panes (app.css: .bar, .tabs,
+   .panes, .pane, .ptitle): the whole width under the strip; the footer is a second title bar. */
+.wins { margin-top: .4rem; }
+.wins .panes { height: calc(100vh - 9rem); min-height: 20rem; }
+.wins.empty .panes { height: auto; min-height: 4rem; }
+.wins .pfoot { justify-content: flex-end; }
+.wins .pfoot .tfind { display: inline-block; padding: .1rem .35rem; } /* not body.admin's block inputs */
+.wins .ptitle .star { color: var(--amber, #c98a00); border-color: transparent; font-size: 1rem; line-height: 1.1; }
+.wins .ptitle .pnote { color: #ffb4ac; white-space: normal; }
+.wins .ptitle .wclose:hover { background: #e0594f; border-color: #e0594f; color: #fff; }
+/* Alerts: the top bar's count (red above 0), the Alerts page's groups, a device's events. */
+.mnav .alertsbtn .count { display: inline-block; min-width: 1.2rem; padding: 0 .35rem; border-radius: 999px; text-align: center;
+  background: var(--chip); color: var(--dim); font-size: .8rem; }
+.mnav .alertsbtn.bad .count { background: var(--bad); color: #fff; font-weight: 600; }
+.alertcount.bad { color: var(--bad); font-weight: 600; }
+body.admin .alertgroup { margin-bottom: 1.2rem; }
+body.admin .alertgroup h3 { margin-bottom: .3rem; }
+body.admin .alertgroup h3 .small { font-size: .8rem; font-weight: 400; margin-left: .4rem; }
+body.admin table.alerts, body.admin table.events { margin-bottom: .5rem; }
+body.admin table.alerts td, body.admin table.events td { word-break: break-word; }
+body.admin td.when { white-space: nowrap; color: var(--dim); }
+body.admin table.events tr.bad td { color: var(--bad); }
+body.admin form.eventsearch { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .4rem 1rem; margin-bottom: 1rem; }
+body.admin form.eventsearch label { margin: 0; }
+body.admin p.notify { margin: 0 0 1rem; }

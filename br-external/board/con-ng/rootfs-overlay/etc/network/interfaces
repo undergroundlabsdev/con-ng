@@ -1,0 +1,9 @@
+# Network interfaces of the SLC16.
+#
+# eth0 is the top socket. It is started at boot and takes its address by DHCP. (Until
+# phase 2 it was started by hand: the driver had not run on this board yet.)
+auto lo
+iface lo inet loopback
+
+auto eth0
+iface eth0 inet dhcp

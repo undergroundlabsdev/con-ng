@@ -1,0 +1,49 @@
+{{template "head" .Title}}
+<body class="admin">
+{{template "top" .}}
+<main>
+<nav class="path" aria-label="Path">{{range $i, $c := .Path}}{{if $i}} <span class="sep">›</span> {{end}}<a href="/b/{{$c.ID}}">{{$c.Name}}</a>{{end}}</nav>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{$f := .Form}}{{$groups := .Groups}}{{$above := .Above}}
+<h2>The branch</h2>
+<form class="newform" method="post" action="/b/{{.ID}}/edit">
+<label>Name <input name="name" value="{{$f.Name}}" maxlength="100" required></label>
+<label>Note (address, contact, rack …) <textarea name="note" rows="3" maxlength="2000">{{$f.Note}}</textarea></label>
+<label>Colour <input type="color" name="color" value="{{$f.Color}}"></label>
+<label class="check"><input type="checkbox" name="pinned" value="on"{{if $f.Pinned}} checked{{end}}> Pinned: not shown anywhere now (kept for later)</label>
+{{if not .Root}}<label>Under <select name="parent">{{range .Parents}}<option value="{{.ID}}"{{if eq .ID $f.Parent}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>{{end}}
+<fieldset><legend>Admins</legend>
+<p class="dim">Manage the branch, its sub-branches and its devices.</p>
+{{with $above.admins}}<p class="dim">From above (kept): {{range $i, $n := .}}{{if $i}}, {{end}}{{$n}}{{end}}</p>{{end}}
+{{range $groups}}<label class="check"><input type="checkbox" name="admins" value="{{.ID}}"{{if has $f.Admins .ID}} checked{{end}}> {{.Name}}</label>{{end}}
+</fieldset>
+<fieldset><legend>Operators</legend>
+<p class="dim">Open ports and type on them (for now: see the branch).</p>
+{{with $above.operators}}<p class="dim">From above (kept): {{range $i, $n := .}}{{if $i}}, {{end}}{{$n}}{{end}}</p>{{end}}
+{{range $groups}}<label class="check"><input type="checkbox" name="operators" value="{{.ID}}"{{if has $f.Operators .ID}} checked{{end}}> {{.Name}}</label>{{end}}
+</fieldset>
+<fieldset><legend>Viewers</legend>
+<p class="dim">See the devices, watch ports, read logs (for now: see the branch).</p>
+{{with $above.viewers}}<p class="dim">From above (kept): {{range $i, $n := .}}{{if $i}}, {{end}}{{$n}}{{end}}</p>{{end}}
+{{range $groups}}<label class="check"><input type="checkbox" name="viewers" value="{{.ID}}"{{if has $f.Viewers .ID}} checked{{end}}> {{.Name}}</label>{{end}}
+</fieldset>
+<button type="submit">Save</button>
+</form>
+
+<h3>New sub-branch</h3>
+<form class="newform" method="post" action="/b/{{.ID}}/new">
+<label>Name <input name="name" maxlength="100" required></label>
+<button type="submit">Make the branch</button>
+</form>
+
+{{if not .Root}}
+<h3>Delete the branch</h3>
+<form class="newform" method="post" action="/b/{{.ID}}/delete">
+<p class="dim">Only an empty branch can be deleted: move or remove its sub-branches and devices first.</p>
+<label class="check"><input type="checkbox" name="confirm" value="yes" required> Delete {{$f.Name}}</label>
+<button class="danger" type="submit">Delete</button>
+</form>
+{{end}}
+</main>
+</body>
+</html>

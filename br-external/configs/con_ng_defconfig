@@ -1,0 +1,87 @@
+# Target: Au1500 = MIPS32 release 1, little-endian, no FPU.
+BR2_mipsel=y
+BR2_mips_32=y
+BR2_MIPS_SOFT_FLOAT=y
+
+# Toolchain: built here, musl. Kernel headers follow TOOLCHAIN_HEADERS in versions.env:
+# "as-kernel" means they are taken from the pinned kernel itself (check A3 compares the two).
+BR2_TOOLCHAIN_BUILDROOT_MUSL=y
+BR2_KERNEL_HEADERS_AS_KERNEL=y
+BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_18=y
+BR2_CCACHE=y
+BR2_CCACHE_DIR="/srv/slc16/ccache"
+
+# Every download must match a known hash, including the custom kernel tarball
+# (board/con-ng/patches/*/*.hash; the kernel headers use the same tarball).
+BR2_DOWNLOAD_FORCE_CHECK_HASHES=y
+BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_CON_NG_PATH)/board/con-ng/patches"
+
+# System: console on the Au1500's UART3, which Linux calls ttyS1, at 9600.
+BR2_TARGET_GENERIC_HOSTNAME="con-ng"
+BR2_TARGET_GENERIC_ISSUE="con-ng"
+BR2_TARGET_GENERIC_GETTY_PORT="ttyS1"
+BR2_TARGET_GENERIC_GETTY_BAUDRATE_9600=y
+BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_DEVTMPFS=y
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_CON_NG_PATH)/board/con-ng/rootfs-overlay"
+# post-build.sh writes /etc/con-ng-root, the marker of this project's root filesystem.
+BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_CON_NG_PATH)/board/con-ng/post-build.sh"
+# post-fakeroot.sh puts the account files in /etc/accounts, where the console service's
+# users can be laid over them at start (after the users are made, which post-build is not).
+BR2_ROOTFS_POST_FAKEROOT_SCRIPT="$(BR2_EXTERNAL_CON_NG_PATH)/board/con-ng/post-fakeroot.sh"
+# On the card the root filesystem stays read-only. (In RAM it is writable anyway.)
+# BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW is not set
+BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_CON_NG_PATH)/board/con-ng/busybox.fragment"
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_CON_NG_PATH)/board/con-ng/post-image.sh"
+
+# kexec starts a test kernel sent over the network (tools/slc-push.sh), so trying one
+# needs no write to the card.
+BR2_PACKAGE_KEXEC=y
+
+# The SSH server: OpenSSH built without OpenSSL (this tree's package/openssh-lean), in the
+# copy of the system in RAM and on the card alike. Keys only; see its sshd_config.
+BR2_PACKAGE_OPENSSH_LEAN=y
+BR2_PACKAGE_OPENDOAS=y
+
+# The FPGA loader (this tree's package/con-ng-fpga): the serial ports live in an FPGA that
+# has to be given its design at every start.
+BR2_PACKAGE_CON_NG_FPGA=y
+
+# The serial port test (this tree's package/con-ng-porttest): what the phase 4 check runs,
+# and the owner's own check of a port.
+BR2_PACKAGE_CON_NG_PORTTEST=y
+
+# The console service (this tree's package/con-ng-console, Go): the web UI and SSH to the
+# device ports. Built with Buildroot's Go, the prebuilt release (hash-checked).
+BR2_PACKAGE_CON_NG_CONSOLE=y
+BR2_PACKAGE_HOST_GO_SRC=y
+
+# Kernel: pinned longterm release. db1xxx is the generic Alchemy configuration, used as
+# the base; the fragment selects the Lantronix X15 board and trims it to size.
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
+BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.66.tar.xz"
+BR2_LINUX_KERNEL_DEFCONFIG="db1xxx"
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_CON_NG_PATH)/board/con-ng/linux.fragment"
+BR2_LINUX_KERNEL_VMLINUX=y
+
+# Images: the root filesystem is built into the kernel (initramfs) and also produced as
+# ext2 for partition 5. post-image.sh wraps the kernel as a uImage with mkimage.
+BR2_TARGET_ROOTFS_CPIO=y
+BR2_TARGET_ROOTFS_INITRAMFS=y
+BR2_TARGET_ROOTFS_EXT2=y
+# 32 MB since the console service (two Go programs, 14 MB). Partition 5 keeps its first
+# 40 MiB for this image; the console service's state lives after it.
+BR2_TARGET_ROOTFS_EXT2_SIZE="40M"
+BR2_PACKAGE_HOST_UBOOT_TOOLS=y
+# e2fsck for the state filesystem and the log card after a power cut (ext2 has no journal):
+# on the card's root filesystem only (external.mk keeps it out of the kernel's copy).
+BR2_PACKAGE_E2FSPROGS=y
+# BR2_PACKAGE_E2FSPROGS_FSCK is not set
+
+# Tools for looking at the network from the unit itself (owner, 2026-12-04); BusyBox
+# brings traceroute.
+BR2_PACKAGE_TCPDUMP=y
+BR2_PACKAGE_ETHTOOL=y
+# PAM for SSH passwords: the console service decides them (TACACS+, RADIUS, its own).
+BR2_PACKAGE_LINUX_PAM=y
+BR2_PACKAGE_CON_NG_PAM=y

@@ -1,0 +1,9 @@
+config BR2_PACKAGE_CON_NG_PAM
+	bool "con-ng-pam"
+	depends on BR2_PACKAGE_LINUX_PAM
+	help
+	  pam_slc: SSH's passwords decided by the console service (its
+	  outside password check, TACACS+ or RADIUS, or the unit's own
+	  passwords), with the account's own hash when the service is
+	  not running. /etc/pam.d/sshd (it alone), doas and login (the
+	  unit's own passwords) are in the rootfs overlay.

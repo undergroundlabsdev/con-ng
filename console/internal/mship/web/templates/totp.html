@@ -1,0 +1,30 @@
+{{template "head" "TOTP"}}
+<body class="login">
+<main class="wide">
+<img class="logo" src="/static/logo.svg" alt="" width="96" height="96">
+<h1>mothership</h1>
+{{if .On}}
+<p class="note">{{.Name}}: TOTP is on. Every login needs a code from your authenticator app as well as the password.</p>
+<form method="post" action="/totp/off">
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<label>Your password <input name="password" type="password" autocomplete="current-password" required autofocus></label>
+<label>Code from the app <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" required></label>
+<button class="danger" type="submit">Turn off TOTP</button>
+</form>
+{{else}}
+<p class="note">{{.Name}}: TOTP is off: you log in with your password alone. TOTP is optional. With it on, every login needs a code from an authenticator app as well. To turn it on, add this account to the app, then type the code it shows.</p>
+<p class="dim">The key (type it into the app):</p>
+<p class="secret">{{.Secret}}</p>
+<p class="dim">Or the app's link:</p>
+<p class="uri">{{.URI}}</p>
+<form method="post" action="/totp">
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<label>Your password <input name="password" type="password" autocomplete="current-password" required autofocus></label>
+<label>Code from the app <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" required></label>
+<button type="submit">Turn on TOTP</button>
+</form>
+{{end}}
+<p class="back"><a href="/">Back to mothership</a></p>
+</main>
+</body>
+</html>

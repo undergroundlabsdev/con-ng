@@ -1,0 +1,11 @@
+config BR2_PACKAGE_CON_NG_CONSOLE
+	bool "con-ng-console"
+	depends on BR2_PACKAGE_HOST_GO_HOST_ARCH_SUPPORTS
+	select BR2_PACKAGE_HOST_GO
+	help
+	  The con-ng's console service (this tree's console/, in Go):
+	  the web UI with a terminal on each device port, and
+	  con-attach, which an SSH login to a device port runs.
+	  /usr/sbin/con-consoled and /usr/bin/con-attach, both
+	  static. Only the root filesystem on the card has them: the
+	  copy in the kernel image has no room (external.mk).

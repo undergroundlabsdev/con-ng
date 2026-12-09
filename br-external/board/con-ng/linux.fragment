@@ -1,0 +1,222 @@
+# con-ng changes on top of db1xxx_defconfig.
+#
+# Size budget: the unpacked image (kernel plus built-in root filesystem) must stay under
+# 8,372,160 bytes, so that it also fits the 8.3 MB kernel partition as an uncompressed
+# uImage. (The stock U-Boot unpacks gzip images into an 8 MiB buffer: handoff 003.)
+# db1xxx_defconfig alone gives 12.5 MB. tests/test_artifacts.sh check A5 enforces the limit.
+
+# --- The board: Lantronix X15 (patches/linux/0002-*.patch, linux-overlay/) ---
+# db1xxx_defconfig selects the Alchemy development boards; this replaces them.
+CONFIG_MIPS_X15=y
+# CONFIG_MIPS_DB1XXX is not set
+# Timestamps on kernel messages: a first boot over a 9600 baud console is read from a log.
+CONFIG_PRINTK_TIME=y
+
+# --- The Au1500 in the con-ng: little-endian, MIPS32 release 1 ---
+CONFIG_CPU_LITTLE_ENDIAN=y
+CONFIG_CPU_MIPS32_R1=y
+CONFIG_LOCALVERSION="-con-ng"
+CONFIG_DEFAULT_HOSTNAME="con-ng"
+
+# --- Bring-up and the development loop ---
+# Root filesystem in RAM for the early phases; kexec for trying kernels without writing
+# the CF card; early console.
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_KEXEC=y
+# Enabling kexec turns crash dumps on by default on MIPS, and crash dumps move the
+# kernel's link address to 0x84000000 (PHYSICAL_START). The con-ng kernel must stay at
+# the Alchemy load address, 0x80100000.
+# CONFIG_CRASH_DUMP is not set
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+CONFIG_EARLY_PRINTK=y
+# A kernel that panics restarts by itself after ten seconds. Without this it stops for good,
+# and the boot loader's fallback to the other bank (it counts unconfirmed starts) would
+# need someone to switch the unit off and on each time.
+CONFIG_PANIC_TIMEOUT=10
+
+# --- Drivers for the devices the X15 board registers (x15-devices.c, since phase 2) ---
+CONFIG_I2C_GPIO=y
+CONFIG_RTC_DRV_MAX6900=y
+CONFIG_HWMON=y
+CONFIG_SENSORS_AD7414=y
+# The MAX6900 must be rtc0, the clock RTC_HCTOSYS reads at boot: keep the Au1500's own
+# counter from taking that name.
+# CONFIG_RTC_DRV_AU1XXX is not set
+# No /dev/i2c-N: the EEPROMs, one of which holds the boot loader's record and passwords,
+# are reached only through their drivers (design section 16).
+# CONFIG_I2C_CHARDEV is not set
+# The NOR flash (U-Boot and the product block) is not exposed at all, so nothing running
+# on the box can write it (design sections 4 and 7.1).
+# CONFIG_MTD is not set
+# The FPGA loader (slc-fpga) reaches the chip's JTAG lines through this kernel's own
+# driver (/dev/x15-jtag, x15-jtag.c in the overlay), built in with the board. The GPIO
+# character device (/dev/gpiochipN) is no longer used; it stays at the kernel's default
+# (on), because switching it off needs CONFIG_EXPERT, which changes much else. It cannot
+# take a line a driver holds: not the JTAG lines, not the I2C bus. Its old interface is
+# left out.
+# CONFIG_GPIO_CDEV_V1 is not set
+# No /dev/mem. The one thing that used it (reading the I/O board's id) is done by the
+# kernel's own driver now, so nothing running on the box can reach device registers, the
+# NOR flash or the I2C lines behind the kernel's back.
+# CONFIG_DEVMEM is not set
+# The FPGA serial driver (x15-serial.c in the overlay) is built in with the board; its device
+# appears when the FPGA loader says the design is in (design of phase 4).
+# The one-shot "start in RAM" mark is written to partition 5 beyond the filesystem while
+# that partition is mounted read-only as the root: the kernel must allow writes to a
+# mounted block device (its default; pinned here because an install depends on it).
+CONFIG_BLK_DEV_WRITE_MOUNTED=y
+# The console service's state is a filesystem inside partition 5, after the root image:
+# reached through a loop device at that offset (usr/lib/con-ng/console-state).
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_BLK_DEV_LOOP_MIN_COUNT=1
+CONFIG_MODULES=y
+CONFIG_MODULE_UNLOAD=y
+# The on-chip Ethernet MACs. Needs patches/linux/0001-*.patch now that PCI is off.
+CONFIG_NET_VENDOR_AMD=y
+CONFIG_MIPS_AU1X00_ENET=y
+
+# --- Size: build for size, and compress the built-in root filesystem with xz ---
+CONFIG_CC_OPTIMIZE_FOR_SIZE=y
+CONFIG_RD_XZ=y
+# The compression choice only exists once a built-in root filesystem is named, and
+# Buildroot names it after this fragment is merged. Naming it here (same value Buildroot
+# sets) keeps the xz choice from being dropped.
+CONFIG_INITRAMFS_SOURCE="${BR_BINARIES_DIR}/rootfs.cpio"
+CONFIG_INITRAMFS_COMPRESSION_XZ=y
+# CONFIG_RD_BZIP2 is not set
+# CONFIG_RD_LZMA is not set
+# CONFIG_RD_LZO is not set
+# CONFIG_RD_LZ4 is not set
+# CONFIG_RD_ZSTD is not set
+# Keep function names for crash traces, but not every data symbol.
+# CONFIG_KALLSYMS_ALL is not set
+
+# --- No firewall (owner's decision 2026-12-01, design section 7.6) ---
+# CONFIG_NETFILTER is not set
+
+# --- IPv6 (owner's decision 2026-12-02): the protocol itself, no tunnels or IPsec ---
+# Costs about 0.35 MB unpacked.
+CONFIG_IPV6=y
+# CONFIG_IPV6_SIT is not set
+# CONFIG_IPV6_TUNNEL is not set
+# CONFIG_IPV6_VTI is not set
+# CONFIG_IPV6_MIP6 is not set
+# CONFIG_INET6_AH is not set
+# CONFIG_INET6_ESP is not set
+# CONFIG_INET6_IPCOMP is not set
+# CONFIG_IPV6_MULTIPLE_TABLES is not set
+# CONFIG_IPV6_MROUTE is not set
+
+# --- Networking the box does not use ---
+# CONFIG_XFRM_USER is not set
+# CONFIG_INET_AH is not set
+# CONFIG_INET_ESP is not set
+# CONFIG_INET_IPCOMP is not set
+# CONFIG_NET_IPIP is not set
+# CONFIG_NET_IPGRE_DEMUX is not set
+# CONFIG_IP_ADVANCED_ROUTER is not set
+# CONFIG_TCP_CONG_ADVANCED is not set
+# CONFIG_BRIDGE is not set
+# CONFIG_PACKET_DIAG is not set
+# CONFIG_UNIX_DIAG is not set
+# CONFIG_INET_UDP_DIAG is not set
+# CONFIG_NETLINK_DIAG is not set
+# CONFIG_NLMON is not set
+# CONFIG_CFG80211 is not set
+# CONFIG_MAC80211 is not set
+# CONFIG_WIRELESS is not set
+# CONFIG_WLAN is not set
+# CONFIG_BT is not set
+# Ethernet chips on other Alchemy boards. The SLC16 uses the on-chip MACs (MIPS_AU1X00_ENET).
+# CONFIG_SMC91X is not set
+# CONFIG_SMSC911X is not set
+# CONFIG_PCMCIA_3C589 is not set
+
+# --- Hardware the SLC16 does not have ---
+# CONFIG_SOUND is not set
+# CONFIG_FB is not set
+# CONFIG_FRAMEBUFFER_CONSOLE is not set
+# CONFIG_MMC is not set
+# CONFIG_INPUT_TOUCHSCREEN is not set
+# CONFIG_INPUT_EVDEV is not set
+# CONFIG_INPUT_MISC is not set
+# CONFIG_KEYBOARD_GPIO is not set
+# CONFIG_SPI is not set
+# CONFIG_MTD_RAW_NAND is not set
+# CONFIG_MTD_SPI_NOR is not set
+# CONFIG_I2C_AU1550 is not set
+
+# --- The external PC-card slot: the log card (owner, 2026-12-03). A TI PCI1520 CardBus
+# bridge on the Au1500's PCI bus; the card is a 16-bit ATA flash card. PCI is built in
+# (the bus); the PC-card drivers are modules on the card's root filesystem only, loaded by
+# con-logcard, so they cost the kernel image nothing. ---
+CONFIG_PCI=y
+CONFIG_PCCARD=m
+CONFIG_PCMCIA=m
+CONFIG_YENTA=m
+CONFIG_YENTA_TI=y
+# CONFIG_YENTA_O2 is not set
+# CONFIG_YENTA_RICOH is not set
+# CONFIG_YENTA_ENE_TUNE is not set
+# CONFIG_YENTA_TOSHIBA is not set
+CONFIG_PATA_PCMCIA=m
+# CONFIG_PCIEPORTBUS is not set
+# CONFIG_VGA_ARB is not set
+# What PCI would otherwise bring that this board has no use for, to keep the kernel image
+# under the boot loader's limit (check A4): the quirks (none is for the PCI1520 or the
+# Au1500), PCI Express power management (no PCIe here), the PCI serial cards.
+# CONFIG_PCIEASPM is not set
+# CONFIG_SERIAL_8250_PCI is not set
+# (Swap, allocator debugging, gzip for the built-in root filesystem and the PCI quirks were
+# trimmed for the old 8 MB kernel partition; the card's layout of 2026-12-04 has 16 MB, and
+# they are back, owner's word.)
+# --- USB: the Au1500's own OHCI host (handoff 007: every X15 has it, Linux's Alchemy code
+# registers it as ohci-platform; the USB models 49-97 bring it out to a socket). The drivers
+# and USB storage are modules on the card's root filesystem, as the PC-card drivers are:
+# the kernel image does not grow. A USB disk is a SCSI disk (sd), which is built in. ---
+CONFIG_USB_SUPPORT=y
+CONFIG_USB=m
+CONFIG_USB_OHCI_HCD=m
+CONFIG_USB_OHCI_HCD_PLATFORM=m
+CONFIG_USB_STORAGE=m
+# CONFIG_USB_EHCI_HCD is not set
+# CONFIG_USB_XHCI_HCD is not set
+# CONFIG_USB_UHCI_HCD is not set
+# CONFIG_USB_GADGET is not set
+# CONFIG_TYPEC is not set
+# CONFIG_USB_ANNOUNCE_NEW_DEVICES is not set
+# CONFIG_HID is not set
+# CONFIG_HIDRAW is not set
+# CONFIG_UHID is not set
+
+# --- Filesystems: every partition of the card is ext2; nothing else is mounted ---
+# The ext2 driver in place of ext4 (which also mounts ext2): it is a good deal smaller, and
+# the room pays for OpenSSH in the kernel image's copy of the system (phase 2).
+CONFIG_EXT2_FS=y
+# CONFIG_EXT4_FS is not set
+# The CF card is polled PIO: no bus-master DMA support needed.
+# CONFIG_ATA_BMDMA is not set
+# CONFIG_NFS_FS is not set
+# CONFIG_NFSD is not set
+# CONFIG_XFS_FS is not set
+# CONFIG_F2FS_FS is not set
+# CONFIG_JFFS2_FS is not set
+# CONFIG_SQUASHFS is not set
+# CONFIG_FUSE_FS is not set
+# CONFIG_VFAT_FS is not set
+# CONFIG_MTD_BLOCK is not set
+
+# --- Kernel features a single-purpose box does not need ---
+# CONFIG_CGROUPS is not set
+# CONFIG_AUDIT is not set
+# CONFIG_CMA is not set
+# CONFIG_IO_URING is not set
+# CONFIG_POSIX_MQUEUE is not set
+# CONFIG_FANOTIFY is not set
+# CONFIG_CRYPTO_USER is not set
+# CONFIG_CRYPTO_USER_API_HASH is not set
+# CONFIG_CRYPTO_USER_API_SKCIPHER is not set
+# CONFIG_CRYPTO_CRYPTD is not set
+# CONFIG_CHR_DEV_SG is not set
+# CONFIG_TTY_PRINTK is not set

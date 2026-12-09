@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Manage the console service's users, as root on the unit:
+#
+#   con-users passwd NAME          make a user, or give one a new password (asked twice)
+#   con-users keys NAME < FILE     set the user's SSH keys (ssh-ed25519, one a line)
+#   con-users role NAME admin|user make a user an administrator, or an ordinary user
+#   con-users deluser NAME         remove a user (the last administrator is kept)
+#
+# A unit with no users has the administrator admin (password admin, to be changed at the
+# first web login); users made here are ordinary users until given the role admin. A
+# change is seen by the service at once, and is
+# written out to the system accounts that SSH to the device ports logs in against.
+[ -d /var/lib/con-ng/console ] || { echo "con-users: the console service's state is not mounted (see the log, tag console)" >&2; exit 1; }
+exec /usr/sbin/con-consoled -state /var/lib/con-ng/console -accounts-out /run/con-ng/accounts "$@"

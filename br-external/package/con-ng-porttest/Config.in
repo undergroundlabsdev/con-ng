@@ -1,0 +1,8 @@
+config BR2_PACKAGE_CON_NG_PORTTEST
+	bool "slc-porttest"
+	help
+	  The SLC16's serial port test: sends a known stream out of
+	  any number of ports at once and checks what comes back,
+	  through a loopback plug, a cable to a partner port, or the
+	  FPGA's internal loopback. One static program,
+	  /usr/sbin/slc-porttest.

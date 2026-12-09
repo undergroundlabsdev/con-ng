@@ -1,0 +1,423 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Write a new kernel or a new root filesystem to the SLC16's own card, from the running
+# system, or choose the bank the boot loader starts next. A write changes one partition
+# and nothing else: bank 2's kernel (6) or root filesystem (5), or on a card with this
+# system on both banks (the layout of 2026-12-04) bank 1's kernel (3) or root filesystem
+# (1), the deliberate "last known good" copy.
+#
+# Usage: con-update kernel|kernel1 SHA256 < uImage
+#        con-update rootfs|rootfs1 SHA256 < rootfs.ext2
+#        con-update boot 1|2
+#
+# "boot N" makes the next start run bank N, as the boot loader's own "bootsel" does: the
+# kernel's x15-bootrec driver writes the bank and a boot count of 0 to the boot loader's
+# record (its file "select"), then reads the record's bank back (its file "bank"); a bank
+# other than N is a failure. It checks the card's layout as a write does, and refuses a
+# bank whose kernel partition (3 or 6) does not start with a MIPS kernel uImage header for
+# this unit: the boot loader would only go back to the other bank. On the stock layout,
+# bank 1 is the stock firmware; choosing it is allowed, with a note. It does not restart
+# the unit. If the bank chosen does not come up, the boot loader starts the other bank
+# again after four starts that nothing confirmed.
+#
+# Two layouts are known, on the original 245 MB card: the stock one (bank 1 the stock
+# firmware, the console state in partition 5 after the first 40 MiB: kernel at most
+# 8,372,224 bytes, root filesystem at most 40 MiB, bank 1 never written) and the new one
+# (both banks this system, the state on partition 2: kernel up to 16 MiB, root filesystem
+# up to its partition less its last 4 KiB, which is the one-shot RAM mark's). The partition
+# the system runs from (x15.bank on the command line says which) is never written.
+#
+# SHA256 is the hash of the data on standard input, computed where the image was built.
+#
+# The card is the only one known to boot this unit, and bank 1 on it is the stock firmware
+# to fall back on. So this refuses, before writing anything, unless all of this holds:
+#   1. the disk has exactly the original card's size and partition layout;
+#   2. the target partition exists, is the kernel's device of that name, and is not mounted;
+#   3. kernel: the data received has the hash given, and is a MIPS kernel uImage for load
+#      address 0x80100000 that fits partition 6;
+#      rootfs: the data starts like an ext2 filesystem, and the system is not running
+#      from partition 5.
+#
+# The first 4096 bytes of the target are written last. They hold what makes the partition
+# usable: the uImage header the boot loader checks, or the ext2 superblock. Before anything
+# else is written they are set to zeros, and the image's own first block goes in only after
+# the rest is on the card and has been checked. So a write that fails or is cut off, at any
+# point, leaves a partition that the boot loader rejects (it then starts the other bank) or
+# that does not mount (the system then stays in RAM): never a half image that looks whole.
+#
+# A kernel is held in RAM and checked in full before anything is written. A root filesystem
+# image is too big for that on a 128 MB machine, so it is written as it arrives and its hash
+# is known only at the end, which is when its first block is, or is not, written.
+#
+# After writing it reads the partition back and compares. For a root filesystem it then
+# checks that the result is this project's system (/etc/con-ng-root) and gives it its SSH
+# host key: the one the partition held before if that was this system, or a new one.
+# Partitions 1 and 3 are set read-only again when it exits.
+#
+# For tests, CON_NG_SYSFS (also the boot record driver's files), CON_NG_MOUNTS, CON_NG_DEVDIR, CON_NG_ROOT_MODE, CON_NG_TMP and
+# CON_NG_MNT replace the real paths; when CON_NG_SYSFS is set, plain files are accepted in
+# place of block devices.
+set -u
+
+SYS=${CON_NG_SYSFS:-/sys}
+MOUNTS=${CON_NG_MOUNTS:-/proc/mounts}
+DEVDIR=${CON_NG_DEVDIR:-/dev}
+MODE=${CON_NG_ROOT_MODE:-/dev/con-ng-root-mode}
+TMP=${CON_NG_TMP:-/tmp}
+MNT=${CON_NG_MNT:-/run/con-update.mnt}   # in /run: the root filesystem is read-only when running from the card
+CMDLINE=${CON_NG_CMDLINE:-/proc/cmdline}
+ETC=${CON_NG_ETC:-/etc}
+LOCK=${CON_NG_LOCK:-/run/con-update.lock}
+
+DISK=sda
+DISK_SECTORS=501760
+OLD_LAYOUT="1 32 143328
+2 143360 184320
+3 327680 14336
+5 342048 143328
+6 485408 16352"
+NEW_LAYOUT="1 32 131040
+2 131072 163840
+3 294912 32768
+5 327712 131040
+6 458784 32768"
+# The same banks with a larger state: the con-ng installer's layout on a 512 MB card.
+NEW_LAYOUT_512="1 32 131040
+2 131072 661504
+3 792576 32768
+5 825376 131040
+6 956448 32768"
+HEAD=4096                   # the block that is written last
+MARKER=etc/con-ng-root
+# Systems built before the renames carry these instead (to 0.1.0-test10, and to 0.1.0-test4).
+OLDMARKERS="etc/slc-ng-root etc/slc16-root"
+# ours DIR: DIR holds one of this project's systems (its marker a plain file).
+ours() {
+    for m in $MARKER $OLDMARKERS; do
+        [ -f "$1/$m" ] && [ ! -L "$1/$m" ] && return 0
+    done
+    return 1
+}
+KEY=etc/ssh/ssh_host_ed25519_key
+
+tmp=
+keytmp=
+fifo1=
+fifo2=
+mounted=no
+
+# The messages may have nowhere to go (the SSH session that started this has ended). That
+# must not stop the work half-way, so a closed output is ignored, not fatal.
+trap '' PIPE
+say() { echo "con-update: $*" 2> /dev/null || :; }
+
+# Bank 1 (the stock firmware) read-only in the kernel. BusyBox in the phase 1 image has no
+# blockdev; hdparm sets the same flag.
+protect() {
+    for p in "${DISK}1" "${DISK}3"; do
+        [ -e "$DEVDIR/$p" ] || continue
+        if command -v blockdev > /dev/null 2>&1; then
+            blockdev --setro "$DEVDIR/$p" > /dev/null 2>&1
+        else
+            hdparm -r1 "$DEVDIR/$p" > /dev/null 2>&1
+        fi
+    done
+}
+# writable DEVICE: bank 1's partition made writable for the write (protect() undoes it).
+writable() {
+    if command -v blockdev > /dev/null 2>&1; then
+        blockdev --setrw "$1" > /dev/null 2>&1
+    else
+        hdparm -r0 "$1" > /dev/null 2>&1
+    fi
+}
+
+cleanup() {
+    [ "$mounted" = no ] || umount "$MNT" > /dev/null 2>&1
+    [ -z "$tmp" ] || rm -f "${tmp:?}" "${tmp:?}.head" "${tmp:?}.sum" "${tmp:?}.size"
+    [ -z "$keytmp" ] || rm -f "${keytmp:?}" "${keytmp:?}.pub"
+    [ -z "$fifo1" ] || rm -f "${fifo1:?}" "${fifo2:?}"
+    protect
+}
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
+
+refuse() {
+    say "REFUSED: $*"
+    say "nothing was written"
+    exit 1
+}
+
+# hx FILE OFFSET COUNT: COUNT bytes as lower-case hexadecimal.
+hx() { hexdump -v -s "$2" -n "$3" -e '1/1 "%02x"' "$1"; }
+
+# uimage_problem FILE: why FILE does not start with a MIPS kernel uImage header (all 64
+# bytes of it) for this machine (load address 0x80100000); nothing when it does.
+uimage_problem() {
+    if [ "$(head -c 64 "$1" 2> /dev/null | wc -c)" -ne 64 ] || [ "$(hx "$1" 0 4)" != 27051956 ]; then
+        echo "is not a uImage"
+    elif [ "$(hx "$1" 29 1)" != 05 ] || [ "$(hx "$1" 30 1)" != 02 ]; then
+        echo "is not a MIPS kernel"
+    elif [ "$(hx "$1" 16 4)" != 80100000 ]; then
+        echo "loads at 0x$(hx "$1" 16 4); the SLC16 needs 0x80100000"
+    fi
+}
+
+usage() {
+    sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 2
+}
+[ $# -eq 2 ] || usage
+kind=$1
+want=$2
+case "$kind/$want" in boot/1 | boot/2) ;; boot/*) usage ;; esac
+# One at a time: two writers on one partition, or one mounting what the other writes,
+# would leave it wrong. The lock goes with this process (descriptor 9).
+# (A redirection that fails on exec ends the shell at once: it is tried in a subshell first.)
+( : >> "$LOCK" ) 2> /dev/null || refuse "cannot open the lock $LOCK"
+exec 9>> "$LOCK"
+flock -n 9 || refuse "another con-update is running"
+case "$kind" in
+kernel) n=6 ;;
+rootfs) n=5 ;;
+kernel1) n=3 ;;
+rootfs1) n=1 ;;
+boot) if [ "$want" = 1 ]; then n=3; else n=6; fi ;;   # the bank's kernel partition
+*) refuse "'$kind' is not 'kernel', 'rootfs', 'kernel1', 'rootfs1' or 'boot'" ;;
+esac
+name=$DISK$n
+part=$DEVDIR/$name
+
+umask 077
+if [ "$kind" != boot ]; then
+    tmp=$(mktemp "$TMP/con-update.XXXXXX") || refuse "no temporary file under $TMP"
+fi
+
+# 1. The disk is the original card: same size, and one of the two known layouts.
+value() { cat "$SYS/class/block/$1/$2" 2> /dev/null || echo missing; }
+# The old layout only on the original card (its exact size); the new ones on any card that
+# holds them (the installer also lays them out on larger cards).
+have=$(value "$DISK" size)
+table=$(for p in 1 2 3 5 6; do echo "$p $(value "$DISK$p" start) $(value "$DISK$p" size)"; done)
+if [ "$table" = "$OLD_LAYOUT" ]; then
+    layout=old
+    [ "$have" = "$DISK_SECTORS" ] || refuse "$DISK has $have sectors; the original card has $DISK_SECTORS"
+elif [ "$table" = "$NEW_LAYOUT" ] || [ "$table" = "$NEW_LAYOUT_512" ]; then
+    layout=new
+    end=$(echo "$table" | awk '$1 == 6 { print $2 + $3 }')
+    case "$have" in ''|*[!0-9]*) refuse "$DISK's size cannot be read" ;; esac
+    [ "$have" -ge "$end" ] || refuse "$DISK has $have sectors, fewer than its partitions need ($end)"
+else
+    refuse "the partition table is not one of the known layouts: $(echo $table)"
+fi
+sectors=$(echo "$table" | awk -v n="$n" '$1 == n { print $3 }')
+case "$layout/$kind" in
+*/boot) ;;
+old/kernel) MAX_KERNEL=8372224 ;;
+old/rootfs) MAX_ROOTFS=41943040 ;;     # the first 40 MiB of partition 5; after it the console state
+old/*) refuse "bank 1 holds the stock firmware on this card's layout; it is never written" ;;
+new/kernel*) MAX_KERNEL=$((sectors * 512)) ;;
+new/rootfs*) MAX_ROOTFS=$((sectors * 512 - 4096)) ;;   # the last 4 KiB: the one-shot RAM mark
+esac
+case "$kind" in kernel*) kind_word=kernel ;; boot) kind_word=boot ;; *) kind_word=rootfs ;; esac
+
+# 2. The target.
+[ -e "$part" ] || refuse "$part does not exist"
+if [ -z "${CON_NG_SYSFS:-}" ]; then
+    [ -b "$part" ] || refuse "$part is not a block device"
+    wantdev=$(value "$name" dev)
+    # From "ls -l" (brw-rw---- 1 root disk 8, 5 ...): BusyBox here has no stat.
+    gotdev=$(ls -l "$part" | sed -n 's/^b[^,]* \([0-9][0-9]*\), *\([0-9][0-9]*\) .*/\1:\2/p')
+    [ "$gotdev" = "$wantdev" ] || refuse "$part is device $gotdev, but the kernel's $name is $wantdev"
+fi
+
+# boot N: the bank's kernel, then the boot loader's record. Nothing on the card is written.
+if [ "$kind" = boot ]; then
+    bank=$want
+    other=$((3 - bank))
+    rec=$SYS/bus/i2c/devices/0-0057
+    why=$(uimage_problem "$part")
+    [ -z "$why" ] ||
+        refuse "bank $bank's kernel partition /dev/$name $why; the boot loader would not start it, only go back to bank $other"
+    [ -e "$rec/select" ] ||
+        refuse "this kernel cannot change the boot loader's record ($rec/select is missing)"
+    was=$(cat "$rec/bank" 2> /dev/null)
+    case "$was" in 1 | 2) ;; *) was= ;; esac
+    if ! ( echo "$bank" > "$rec/select" ) 2> /dev/null; then
+        say "FAILED: the boot loader's record could not be changed; the kernel's log (dmesg) says why."
+        now=$(cat "$rec/bank" 2> /dev/null)
+        case "$now" in
+        1 | 2) say "the record names bank $now: that is the bank the next start runs." ;;
+        *) say "the record's bank cannot be read." ;;
+        esac
+        exit 1
+    fi
+    # The driver read the record back already; this reads it as the boot loader will.
+    now=$(cat "$rec/bank" 2> /dev/null)
+    if [ "$now" != "$bank" ]; then
+        case "$now" in
+        1 | 2) say "FAILED: bank $bank was written to the boot loader's record, but it reads back as bank $now: that is the bank the next start runs." ;;
+        *) say "FAILED: bank $bank was written to the boot loader's record, but its bank cannot be read back." ;;
+        esac
+        exit 1
+    fi
+    say "the next start runs bank $bank: its kernel is on /dev/$name."
+    if [ "$was" = "$bank" ]; then
+        say "bank $bank was already the one selected. It was written again, which only sets the boot count to 0; that is harmless."
+    elif [ -n "$was" ]; then
+        say "it was bank $was."
+    else
+        say "the bank selected before could not be read."
+    fi
+    if [ "$layout" = old ] && [ "$bank" = 1 ]; then
+        say "note: on this card's layout bank 1 holds the stock Lantronix firmware, not con-ng. It has no con-update: to come back, use bootsel 2 at the boot loader's prompt."
+    fi
+    say "the unit is not restarted; restart it when ready: doas reboot"
+    say "if bank $bank does not come up, the boot loader starts bank $other again after four starts that nothing confirmed."
+    say "to undo this before restarting: doas con-update boot $other (or bootsel $other at the boot loader's prompt on the serial console)."
+    exit 0
+fi
+if [ "$kind_word" = rootfs ]; then
+    # Said before the general "is mounted": it tells the operator what to do about it. The
+    # system runs from its bank's partition: 1 when U-Boot started bank 1, else 5.
+    mode=$(cat "$MODE" 2> /dev/null) || refuse "cannot tell how the system is running ($MODE is missing)"
+    running=5
+    grep -qw 'x15.bank=1' "$CMDLINE" 2> /dev/null && running=1
+    [ "$mode" != card ] || [ "$n" != "$running" ] ||
+        refuse "the system is running from partition $running; start the copy in RAM first (x15.rescue)"
+fi
+if grep -q "^/dev/$name " "$MOUNTS" 2> /dev/null; then
+    refuse "/dev/$name is mounted"
+fi
+
+# 3. The image.
+if [ "$kind_word" = kernel ]; then
+    cat > "$tmp" || refuse "could not store the data under $TMP (out of memory?)"
+    size=$(wc -c < "$tmp")
+    got=$(sha256sum < "$tmp" | cut -d' ' -f1)
+    [ "$got" = "$want" ] || refuse "the data received ($size bytes) has SHA-256 $got, not the one given"
+    [ "$size" -le "$MAX_KERNEL" ] || refuse "the image is $size bytes; partition $n holds $MAX_KERNEL"
+    [ "$size" -gt "$HEAD" ] || refuse "the image is not a uImage"
+    why=$(uimage_problem "$tmp")
+    [ -z "$why" ] || refuse "the image $why"
+    head -c "$HEAD" "$tmp" > "$tmp.head" || refuse "no room under $TMP"
+else
+    # The first block only, taken one byte at a time so that nothing more is read from the
+    # pipe than is kept: enough to see that an ext2 filesystem is arriving.
+    dd bs=1 count="$HEAD" > "$tmp.head" 2> /dev/null
+    [ "$(wc -c < "$tmp.head")" -eq "$HEAD" ] && [ "$(hx "$tmp.head" 1080 2)" = 53ef ] ||
+        refuse "the data does not start like an ext2 filesystem"
+
+    # Keep the host key if what is there now is this system.
+    mkdir -p "$MNT"
+    if mount -t ext2 -o ro "$part" "$MNT" 2> /dev/null; then
+        mounted=yes
+        if ours "$MNT" && [ -f "$MNT/$KEY" ] && [ ! -L "$MNT/$KEY" ]; then
+            keytmp=$(mktemp "$TMP/con-ng-key.XXXXXX") && cat "$MNT/$KEY" > "$keytmp" &&
+                cat "$MNT/$KEY.pub" > "$keytmp.pub" 2> /dev/null || keytmp=
+        fi
+        umount "$MNT" || refuse "could not unmount /dev/$name again"
+        mounted=no
+    fi
+    # Nothing of ours there: the running system's key, so that the unit keeps one identity
+    # whichever bank it starts (a new key is made only when there is none at all).
+    runkey=$ETC/ssh/ssh_host_ed25519_key
+    if [ -z "$keytmp" ] && [ -f "$runkey" ] && [ ! -L "$runkey" ]; then
+        keytmp=$(mktemp "$TMP/con-ng-key.XXXXXX") && cat "$runkey" > "$keytmp" &&
+            cat "$runkey.pub" > "$keytmp.pub" 2> /dev/null || keytmp=
+    fi
+fi
+
+# From here on the partition is being changed. Whatever goes wrong, its first block stays
+# zeros, which is what makes it unusable on purpose.
+unusable() {
+    say "$1"
+    if [ "$kind_word" = kernel ]; then
+        say "/dev/$name is left without a kernel header: the boot loader will start the other bank"
+    else
+        say "/dev/$name is left unmountable: the system stays in RAM until a write succeeds"
+    fi
+    exit 1
+}
+zero_head() { dd if=/dev/zero of="$part" bs="$HEAD" count=1 conv=fsync,notrunc 2> /dev/null; }
+
+# 4. Everything but the first block. Bank 1 is read-only in the kernel but for this write.
+case "$n" in 1 | 3) writable "$part" || refuse "bank 1's /dev/$name could not be made writable" ;; esac
+zero_head || unusable "WRITE FAILED: could not write to /dev/$name"
+if [ "$kind_word" = kernel ]; then
+    say "writing $size bytes to /dev/$name"
+    dd if="$tmp" of="$part" bs="$HEAD" skip=1 seek=1 conv=fsync,notrunc 2> /dev/null ||
+        unusable "WRITE FAILED: the write to the card failed"
+else
+    # The stream goes three ways: to the hash, to a byte count, and (without its first
+    # block, and no more of it than the partition holds) to the card.
+    fifo1=$(mktemp -u "$TMP/con-ng-fifo1.XXXXXX")
+    fifo2=$(mktemp -u "$TMP/con-ng-fifo2.XXXXXX")
+    mkfifo "$fifo1" "$fifo2" || unusable "WRITE FAILED: no named pipes under $TMP"
+    sha256sum < "$fifo1" > "$tmp.sum" &
+    wc -c < "$fifo2" > "$tmp.size" &
+    say "writing to /dev/$name as the data arrives"
+    written=yes
+    { cat "$tmp.head"; cat; } | tee "$fifo1" "$fifo2" | tail -c +$((HEAD + 1)) | head -c $((MAX_ROOTFS - HEAD)) |
+        dd of="$part" bs="$HEAD" seek=1 conv=fsync,notrunc 2> /dev/null || written=no
+    wait
+    size=$(cat "$tmp.size")
+    got=$(cut -d' ' -f1 < "$tmp.sum")
+    [ "$written" = yes ] || unusable "WRITE FAILED: the write to the card failed"
+    [ "$size" -le "$MAX_ROOTFS" ] || unusable "WRITE FAILED: the image is larger than the root filesystem's room in partition $n ($MAX_ROOTFS bytes)"
+    [ $((size % 512)) -eq 0 ] || unusable "WRITE FAILED: the image is $size bytes, not a whole number of sectors"
+    [ "$got" = "$want" ] || unusable "WRITE FAILED: the data received ($size bytes) has SHA-256 $got, not the one given"
+fi
+
+# 5. The first block, then read everything back from the card and compare.
+dd if="$tmp.head" of="$part" bs="$HEAD" count=1 conv=fsync,notrunc 2> /dev/null ||
+    { zero_head; unusable "WRITE FAILED: the write to the card failed"; }
+sync
+if [ -z "${CON_NG_SYSFS:-}" ] && [ -w /proc/sys/vm/drop_caches ]; then
+    echo 3 > /proc/sys/vm/drop_caches       # so that the comparison reads the card
+fi
+back=$(head -c "$size" "$part" | sha256sum | cut -d' ' -f1)
+if [ "$back" != "$want" ]; then
+    zero_head
+    unusable "VERIFY FAILED: /dev/$name does not read back as the image"
+fi
+
+# 6. A root filesystem: is it ours, and its host key. Nothing is reported as done before it
+#    is done and the partition is unmounted again.
+if [ "$kind_word" = rootfs ]; then
+    if ! mount -t ext2 "$part" "$MNT" 2> /dev/null; then
+        zero_head
+        unusable "VERIFY FAILED: the new filesystem on /dev/$name does not mount"
+    fi
+    mounted=yes
+    if ! ours "$MNT"; then
+        umount "$MNT" && mounted=no
+        say "NOT OURS: the image has no /$MARKER; the system will not start from it"
+        exit 1
+    fi
+    newkey=${MNT:?}/${KEY:?}
+    keynote="kept the SSH host key"
+    mkdir -p "$MNT/etc/ssh"
+    rm -f "${newkey:?}" "${newkey:?}.pub"
+    if [ -z "$keytmp" ] || ! { cat "$keytmp" > "$newkey" && cat "$keytmp.pub" > "$newkey.pub"; }; then
+        rm -f "${newkey:?}" "${newkey:?}.pub"
+        if ssh-keygen -q -t ed25519 -N "" -f "$newkey" > /dev/null 2>&1; then
+            keynote="made a new SSH host key"
+        else
+            keynote="WARNING: no SSH host key could be put on it; one is made at each start"
+            rm -f "${newkey:?}" "${newkey:?}.pub"
+        fi
+    fi
+    [ ! -f "$newkey" ] || chmod 600 "$newkey"
+    [ ! -f "$newkey.pub" ] || chmod 644 "$newkey.pub"
+    sync
+    if umount "$MNT"; then
+        mounted=no
+    else
+        say "WARNING: /dev/$name could not be unmounted"
+    fi
+    say "$keynote"
+fi
+
+say "written and verified: $kind, $size bytes"
+exit 0

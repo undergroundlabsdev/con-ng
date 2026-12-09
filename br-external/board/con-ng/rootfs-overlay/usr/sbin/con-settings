@@ -1,0 +1,66 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The console service's settings (users, ports, network, login notice, web certificate),
+# kept on the log card, as root on the unit (an administrator: doas con-settings ...):
+#
+#   con-settings list              the copies on the log card, newest first. console-sync
+#                                  makes one whenever the settings change (the newest 20 kept)
+#   con-settings backup            a copy now
+#   con-settings [-y] restore FILE the settings from FILE (a copy on the log card, or one
+#                                  downloaded from the web UI's Users panel): checked whole
+#                                  first, written, the console service started again. The
+#                                  network settings in it go on trial: confirm them within
+#                                  the rollback time, or they are undone. Asks first, unless -y.
+#
+# The copies hold the users' password hashes and the web certificate's private key: the
+# folder on the card is root's alone.
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+CARD=${CON_NG_CARD_MNT:-/mnt}
+PROC=${CON_NG_PROC:-/proc}
+KILL=${CON_NG_KILL:-kill}
+D=$CARD/con-ng-settings
+usage() { echo "usage: con-settings list | backup | [-y] restore FILE" >&2; exit 2; }
+yes=no
+[ "${1:-}" = -y ] && { yes=yes; shift; }
+card() {
+    mountpoint -q "$CARD" 2> /dev/null && [ -d "$CARD/con-ng-logs" ] ||
+        { echo "no log card is mounted (con-logcard status)"; exit 1; }
+    [ -L "$D" ] && { echo "$D is a link: not used"; exit 1; }
+}
+case "${1:-}" in
+list)
+    [ $# -eq 1 ] || usage
+    card
+    ls -1 "$D"/settings-*.tar.gz 2> /dev/null | sort -r
+    ;;
+backup)
+    [ $# -eq 1 ] || usage
+    card
+    mkdir -p "$D" && chmod 700 "$D"
+    f=$D/settings-$(date +%Y%m%d-%H%M%S).tar.gz
+    "$BIN" -state "$STATE" settings-backup "$f" || exit 1
+    echo "$f"
+    ;;
+restore)
+    [ $# -eq 2 ] || usage
+    [ -f "$2" ] || { echo "no file $2"; exit 1; }
+    if [ "$yes" = no ]; then
+        echo "The settings in $2 replace the users, port settings, network settings, login notice, web certificate and crypto choice."
+        printf 'Type restore to go on: '
+        read -r answer
+        [ "$answer" = restore ] || { echo "Nothing was changed."; exit 1; }
+    fi
+    "$BIN" -state "$STATE" settings-restore "$2" || exit 1
+    # Only the service itself is stopped: its start script's loop starts it again on what
+    # was restored. console-sync goes on, and puts the restored network settings on trial
+    # (a restart of it would take them for a change made before a start, and drop them).
+    for p in "$PROC"/[0-9]*; do
+        case "$({ tr '\0' ' ' < "$p/cmdline"; } 2> /dev/null)" in
+        *con-consoled\ -state\ *\ -listen\ *) "$KILL" "${p##*/}" 2> /dev/null ;;
+        esac
+    done
+    echo "The console service starts again with them. A network change in them is on trial: confirm it within the rollback time."
+    ;;
+*) usage ;;
+esac

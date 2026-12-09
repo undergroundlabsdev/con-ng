@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# udhcpc's hook (run by its default.script): the time servers the DHCP server offers are
+# kept, one a line, in /run/con-ng/ntp-dhcp.IFACE for console-sync, which runs ntpd on them
+# when the network settings name none. Only addresses and host names are kept.
+RUN=${CON_NG_RUN:-/run/con-ng}
+f=$RUN/ntp-dhcp.${interface:-unknown}
+case "$1" in
+bound | renew)
+    mkdir -p "$RUN"
+    for s in ${ntpsrv:-}; do echo "$s"; done | grep -E '^[A-Za-z0-9.-]{1,253}$' > "$f.new"
+    mv "$f.new" "$f"
+    ;;
+deconfig | leasefail | nak)
+    rm -f "$f"
+    ;;
+esac
+exit 0

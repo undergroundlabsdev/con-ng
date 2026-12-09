@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="con-ng">
+<title>con-ng</title>
+<!-- con-ng's logo: an alien up out of the bit bucket, the box it rescued wearing a prompt
+     and its ports. Now and then the alien ducks into the bucket and peeks out again; still
+     for anyone who asks for less motion. -->
+<style>
+.alien { animation: peek 14s ease-in-out infinite; }
+@keyframes peek { 0%, 82%, 100% { transform: translateY(0); } 86%, 90% { transform: translateY(24px); } 94% { transform: translateY(12px); } }
+@media (prefers-reduced-motion: reduce) { .alien { animation: none; } }
+</style>
+<g class="alien"><path d="M51.0 26.9 L44.0 12.1 M69.0 26.9 L76.0 12.1" stroke="#7bd88f" stroke-width="3" stroke-linecap="round"/><circle cx="44.0" cy="12.1" r="3.6" fill="#7bd88f"/><circle cx="76.0" cy="12.1" r="3.6" fill="#7bd88f"/><ellipse cx="60" cy="40" rx="20" ry="16.4" fill="#7bd88f"/><ellipse cx="51.6" cy="39.2" rx="6.0" ry="3.4" fill="#0b0f14" transform="rotate(28 51.6 39.2)"/><ellipse cx="68.4" cy="39.2" rx="6.0" ry="3.4" fill="#0b0f14" transform="rotate(-28 68.4 39.2)"/></g>
+<path d="M30 52 L90 52 L84 108 Q83 113 78 113 L42 113 Q37 113 36 108 Z" fill="#9aa4b2" stroke="#2a313d" stroke-width="3" stroke-linejoin="round"/><rect x="41" y="62" width="38" height="24" rx="4" fill="#10141b" stroke="#2a313d" stroke-width="2"/><path d="M47 69 L53 74 L47 79" fill="none" stroke="#7bd88f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M57 80 L68 80" stroke="#7bd88f" stroke-width="3" stroke-linecap="round"/><rect x="44" y="93" width="6" height="6" rx="1" fill="#2a313d"/><rect x="53" y="93" width="6" height="6" rx="1" fill="#2a313d"/><rect x="62" y="93" width="6" height="6" rx="1" fill="#2a313d"/><rect x="71" y="93" width="6" height="6" rx="1" fill="#2a313d"/><rect x="25" y="46" width="70" height="9" rx="3.5" fill="#9aa4b2" stroke="#2a313d" stroke-width="3"/>
+</svg>

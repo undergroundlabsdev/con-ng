@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The unit's choice of cryptography (the web UI's Crypto panel), as root on the unit (an
+# administrator: doas con-crypto ...):
+#
+#   con-crypto show      the TLS versions and groups of the web UI; the SSH key exchanges,
+#                          ciphers and MACs; whether every key exchange is post-quantum
+#   con-crypto default   the defaults back: post-quantum first, the classic ones as a
+#                          fallback. For a choice that shuts every browser or SSH client
+#                          out: from the serial console (or SSH, if that still works). The
+#                          web UI takes it at its next connection, SSH within seconds.
+[ -d /var/lib/con-ng/console ] || { echo "con-crypto: the console service's state is not mounted (see the log, tag console)" >&2; exit 1; }
+exec /usr/sbin/con-consoled -state /var/lib/con-ng/console crypto "$@"

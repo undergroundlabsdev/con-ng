@@ -1,0 +1,281 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Start the console service: the web UI (HTTPS, port 443) and SSH to the device ports
+# (TCP 3001 to 3016). Only on the card's system: the copy in RAM has no console service
+# (no room in the kernel image), and this does nothing there.
+#
+#  1. the state filesystem (usr/lib/con-ng/console-state); without it nothing else starts;
+#  2. the service's users written out as system accounts and laid over /etc/accounts (if
+#     that fails, the unit's own accounts stay in force and SSH to the ports lets no one in);
+#  3. the network as last confirmed (console-sync boot; until here the image's eth0 DHCP);
+#  4. the log card (con-logcard mount), if one is there and ready;
+#  5. the service, as its own account, with its port logs on the log card if it is mounted, started again whenever it ends; with no users at
+#     all it makes the default administrator (admin/admin, to be changed at the first web
+#     login), so that every listener is there from the first start;
+#  6. root's half of the service (usr/lib/con-ng/console-sync), which writes the users out as
+#     system accounts again whenever the service changes them (the web UI's Users panel);
+#  7. con-uplink (the link to mothership), as the service's account, only when the unit is
+#     enrolled (mothership.json in the state) and the service is not stopped; `uplink`
+#     makes it match the enrolment (one run at a time: flock on $RUN/uplink.lock), the
+#     one rule for both who run it: con-mothership after a join or a leave, and console-sync
+#     when the enrolment comes or goes (a join or a leave from the web UI) and at its start;
+#  8. inetd, which gives each SSH connection to a device port an SSH server of its own, on
+#     the listeners made from the port settings (/run/con-ng/inetd.conf: on/off and TCP port
+#     per port), or on /etc/inetd.conf (3001-3016) if they could not be made.
+#
+# What happens goes to the console and to the log (tags console and consoled).
+# The surroundings come from variables so that tests/test_s70console.sh can replace them.
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+MODE=${CON_NG_ROOT_MODE:-/dev/con-ng-root-mode}
+STATEFS=${CON_NG_STATEFS:-/usr/lib/con-ng/console-state}
+SYNC=${CON_NG_CONSOLE_SYNC:-/usr/lib/con-ng/console-sync}
+LOGCARD=${CON_NG_LOGCARD:-/usr/sbin/con-logcard}
+CARD=${CON_NG_CARD_MNT:-/mnt}
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+RUN=${CON_NG_RUN:-/run/con-ng}
+PIDFILE=$RUN/console.pid
+PANEL=${CON_NG_PANEL_DEV:-/dev/x15-panel}
+UPLINK=${CON_NG_UPLINK:-/usr/bin/con-uplink}
+# The status file con-uplink writes for the web UI: in the directory made for the service's
+# account (con-uplink gives up root; $RUN itself is root's). The web UI and `con-uplink
+# status` have the same path as their default.
+UPLINK_STATUS=$RUN/console/uplink.json
+
+say() {
+    echo "console: $*" > /dev/console
+    logger -t console "$*"
+}
+
+# panel: the front panel (con-consoled panel, as root), once, and before the state: it
+# shows the addresses and offers the factory reset, which matter most when the rest does
+# not start. It goes on across restarts of the service; a stop leaves it.
+panel() {
+    [ -e "$PANEL" ] || return 0
+    install -d -m 0755 "$RUN"
+    # Running already: the pid file names a live process that is this script's loop (not
+    # another process that has since been given the same number).
+    pid=$(cat "$RUN/panel.pid" 2> /dev/null)
+    case "$pid" in '' | *[!0-9]*) ;; *)
+        tr '\0' ' ' < "/proc/$pid/cmdline" 2> /dev/null | grep -q S70console && return 0 ;;
+    esac
+    (
+        while :; do
+            "$BIN" -panel-dev "$PANEL" panel 2>&1 | logger -t panel
+            sleep 5
+        done
+    ) < /dev/null > /dev/null 2>&1 &
+    echo $! > "$RUN/panel.pid"
+}
+
+# uplink_pids: con-uplink as this script starts it (its command line ends in -user
+# consoled; a join or a leave by con-mothership has more after it).
+uplink_pids() {
+    for p in /proc/[0-9]*; do
+        case "$({ tr '\0' ' ' < "$p/cmdline"; } 2> /dev/null)" in
+        *uplink\ -state\ *\ -user\ consoled\ ) echo "${p#/proc/}" ;;
+        esac
+    done
+}
+
+# uplink_loop_pids: this script's loop that keeps con-uplink running (found by its command
+# line: setsid may have made another process than the one started).
+uplink_loop_pids() {
+    for p in /proc/[0-9]*; do
+        case "$({ tr '\0' ' ' < "$p/cmdline"; } 2> /dev/null)" in
+        *S70console\ uplink-loop\ ) echo "${p#/proc/}" ;;
+        esac
+    done
+}
+
+# uplink_loop: con-uplink, started again whenever it ends, while the unit stays enrolled.
+uplink_loop() {
+    while [ -f "$STATE/mothership.json" ]; do
+        "$UPLINK" -state "$STATE" -status "$UPLINK_STATUS" -user consoled > /dev/null 2>&1
+        sleep 5
+    done
+}
+
+# uplink: con-uplink runs if and only if the unit is enrolled and the service is not
+# stopped (S70console stop leaves $RUN/console.stopped; start takes it away). It writes to
+# the system log itself (tag uplink), so its output goes nowhere. Run with the lock held
+# (locked): each run looks for the loop before it starts one.
+uplink() {
+    if [ -x "$UPLINK" ] && [ -f "$STATE/mothership.json" ] && [ ! -e "$RUN/console.stopped" ]; then
+        [ -n "$(uplink_loop_pids)" ] && return 0
+        install -d -m 0755 "$RUN"
+        install -d -o consoled -g console -m 0750 "$RUN/console"
+        # In a session of its own, so that it outlives the one that ran con-mothership join
+        # (without setsid in the image: as the panel's and the service's loops are started).
+        if command -v setsid > /dev/null 2>&1; then
+            # (Not with the lock's descriptor: the loop would hold the lock for as long as it runs.)
+            setsid sh "$0" uplink-loop < /dev/null > /dev/null 2>&1 9>&- &
+            # Until the loop is seen (a few seconds at most): the next run must find it.
+            i=0
+            while [ -z "$(uplink_loop_pids)" ] && [ $i -lt 30 ]; do
+                sleep 0.1 2> /dev/null || sleep 1
+                i=$((i + 1))
+            done
+        else
+            uplink_loop < /dev/null > /dev/null 2>&1 9>&- &
+        fi
+    else
+        uplink_stop
+    fi
+}
+
+# locked COMMAND: COMMAND (uplink or uplink_stop) with the uplink lock held, one run at a
+# time: con-mothership, console-sync and stop may ask at the same moment. The lock is an
+# flock on $RUN/uplink.lock (descriptor 9): the kernel lets go of it when its holder ends,
+# however it ends, so none is ever left behind. A holder is never long (a look through
+# /proc and a start or a stop); one held for 30 s is taken as stuck and not waited for.
+# Without flock (BusyBox's, CONFIG_FLOCK) it goes on at once, as before there was a lock.
+locked() {
+    install -d -m 0755 "$RUN"
+    (
+        i=0
+        while command -v flock > /dev/null 2>&1 && ! flock -n 9; do
+            i=$((i + 1))
+            if [ $i -ge 30 ]; then
+                logger -t console "the con-uplink lock was held for 30 s: going on without it"
+                break
+            fi
+            sleep 1
+        done
+        "$1"
+    ) 9> "$RUN/uplink.lock"
+}
+
+# uplink_stop: the loop first (so that nothing starts it again), then con-uplink.
+uplink_stop() {
+    pids=$(uplink_loop_pids)
+    # shellcheck disable=SC2086
+    [ -n "$pids" ] && kill $pids 2> /dev/null
+    pids=$(uplink_pids)
+    # shellcheck disable=SC2086
+    [ -n "$pids" ] && kill $pids 2> /dev/null
+    return 0
+}
+
+start() {
+    [ -x "$BIN" ] || return 0
+    [ "$(cat "$MODE" 2> /dev/null)" = card ] || return 0
+    panel
+    if ! line=$("$STATEFS"); then
+        say "$line; the console service is not started"
+        return 0
+    fi
+    say "$line"
+    install -d -o consoled -g console -m 0700 "$STATE"
+    # Every file in the service's own directory is its own: the TLS key an older start made as
+    # root (it is read after giving up root), and files written under another numbering of
+    # the account (con-ng's first build, 0.1.0-test11, numbered it differently). Links are
+    # left alone, never followed.
+    own=""
+    for f in "$STATE"/* "$STATE"/.[!.]*; do
+        [ -f "$f" ] && [ ! -L "$f" ] && own="$own $f"
+    done
+    # shellcheck disable=SC2086 # the names are the state's own, without spaces
+    [ -z "$own" ] || chown -h consoled:console $own 2> /dev/null
+    install -d -m 0755 "$RUN" "$RUN/accounts"
+    rm -f "$RUN/console.stopped" # con-uplink may run again (console-sync's first round, or below)
+    install -d -o consoled -g console -m 0750 "$RUN/console"
+    if why=$("$BIN" -state "$STATE" -accounts-out "$RUN/accounts" accounts 2>&1); then
+        [ -z "$why" ] || say "$why"
+    else
+        say "the users were not written out as system accounts ($why): SSH to the ports lets no one in"
+    fi
+    # Whatever was written (with no users if their file could not be used, but always with
+    # root's password) replaces the image's own accounts, where root has none.
+    [ -s "$RUN/accounts/shadow" ] && { mountpoint -q /etc/accounts || mount --bind "$RUN/accounts" /etc/accounts; }
+    # The stock firmware's network settings, on the first start after the installer.
+    "${CON_NG_NET_IMPORT:-/usr/lib/con-ng/net-import}" > /dev/null 2>&1 < /dev/null
+    "$SYNC" boot > /dev/null 2>&1 < /dev/null
+    say "$("$LOGCARD" mount 2>&1 < /dev/null)"
+    # Why the service starts again, when the caller says (console-sync's log card cycle): for
+    # the first run only, not for the runs this loop makes after a crash.
+    reason=${CON_NG_START_REASON:-}
+    unset CON_NG_START_REASON
+    (
+        while :; do
+            # The port logs go to the log card while it is mounted.
+            logs=""
+            mountpoint -q "$CARD" && logs="-logs $CARD/con-ng-logs"
+            # shellcheck disable=SC2086
+            CON_NG_START_REASON=$reason "$BIN" -state "$STATE" -ports /dev/ttyM%d -listen :443 \
+                -attach-socket "$RUN/console/attach.sock" -mothership-socket "$RUN/console/mothership.sock" \
+                -user consoled $logs 2>&1 | logger -t consoled
+            reason=""
+            sleep 5
+        done
+    ) > /dev/null 2>&1 < /dev/null &
+    echo $! > "$PIDFILE"
+    "$SYNC" > /dev/null 2>&1 < /dev/null &
+    echo $! > "$RUN/console-sync.pid"
+    if why=$("$BIN" -state "$STATE" -ports /dev/ttyM%d listeners "$RUN/inetd.conf" "$RUN/ssh-ports" 2>&1); then :; else
+        say "the SSH listeners were not made from the port settings ($why): SSH on 3001 to 3016"
+    fi
+    # inetd always reads $RUN/inetd.conf, so that console-sync's later lists reach it; when
+    # none could be made, it starts as a copy of the image's (3001 to 3016).
+    [ -s "$RUN/inetd.conf" ] || cp "${CON_NG_INETD_IMAGE:-/etc/inetd.conf}" "$RUN/inetd.conf"
+    conf=$RUN/inetd.conf
+    locked uplink
+    if inetd -R 60 "$conf"; then
+        say "web UI on port 443, SSH to the device ports as their settings say ($conf)"
+    else
+        say "inetd did not start: no SSH to the device ports"
+    fi
+}
+
+stop() {
+    # First: no run of uplink starts con-uplink from now on (one may be waiting for the lock).
+    : > "$RUN/console.stopped" 2> /dev/null
+    pids="$(cat "$PIDFILE" "$RUN/console-sync.pid" 2> /dev/null)"
+    # The service itself, by its command line (it listens): never the panel's
+    # (con-consoled panel), which may be what asked for this stop, nor a command of the
+    # same program running meanwhile (con-cert install, con-net, con-users).
+    for p in /proc/[0-9]*; do
+        case "$({ tr '\0' ' ' < "$p/cmdline"; } 2> /dev/null)" in
+        *con-consoled\ -state\ *\ -listen\ *) pids="$pids ${p#/proc/}" ;;
+        esac
+    done
+    # shellcheck disable=SC2086
+    [ -n "$pids" ] && kill $pids 2> /dev/null
+    rm -f "$PIDFILE" "$RUN/console-sync.pid"
+    # Until they have ended (at most 10 s): the service closes the day's log files as it
+    # ends (con-logcard eject unmounts the card next), and console-sync ends its round.
+    i=0
+    while [ $i -lt 10 ]; do
+        alive=""
+        for p in $pids; do kill -0 "$p" 2> /dev/null && alive=yes; done
+        [ -z "$alive" ] && break
+        sleep 1
+        i=$((i + 1))
+    done
+    killall inetd 2> /dev/null
+    locked uplink_stop
+    return 0
+}
+
+case "$1" in
+start) start ;;
+stop) stop ;;
+restart) stop; sleep 1; start ;;
+uplink)
+    # Run by con-mothership after a join or a leave, which have succeeded, and by
+    # console-sync when the enrolment comes or goes: not being able to match here is no
+    # failure (the next start of the service matches).
+    if [ "$(cat "$MODE" 2> /dev/null)" != card ]; then
+        echo "console: not on the card's system: con-uplink is not started or stopped (the next start matches the enrolment)"
+    elif [ ! -d "$STATE" ]; then
+        echo "console: the console service's state is not mounted: con-uplink is not started or stopped (the next start matches the enrolment)"
+    elif [ -e "$RUN/console.stopped" ]; then
+        echo "console: the console service is stopped: con-uplink is not started (the next start matches the enrolment)"
+        locked uplink
+    else
+        locked uplink
+    fi
+    exit 0
+    ;;
+uplink-loop) uplink_loop ;;
+*) echo "Usage: $0 {start|stop|restart|uplink}"; exit 1 ;;
+esac

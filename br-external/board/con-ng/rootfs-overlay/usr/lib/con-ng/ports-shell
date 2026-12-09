@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The shell of every console user but administrators whose password is set
+# (console/internal/sysacct). SSH to a device port runs its forced command through the
+# user's shell, as: ports-shell -c "/usr/bin/con-attach N" (N the device port, or -ssh).
+# That, and nothing else, is run: a login at the serial console, or any other command,
+# is refused.
+attach=${CON_NG_ATTACH:-/usr/bin/con-attach}
+if [ $# -eq 2 ] && [ "$1" = -c ]; then
+    case "$2" in
+    "/usr/bin/con-attach -ssh") exec "$attach" -ssh ;;
+    "/usr/bin/con-attach "[1-9] | "/usr/bin/con-attach "[1-9][0-9]) exec "$attach" "${2#/usr/bin/con-attach }" ;;
+    esac
+fi
+echo "This account is for the device ports only: SSH to a port, or the web UI." >&2
+exit 1

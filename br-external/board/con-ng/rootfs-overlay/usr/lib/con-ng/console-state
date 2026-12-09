@@ -1,0 +1,152 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Mount the console service's state (its users, its TLS key) on /var/lib/con-ng.
+#
+# Which layout the card has is the partition table's word (usr/lib/con-ng/card-layout),
+# never what a partition holds, which may be what is damaged.
+#
+# The layout of 2026-12-04 (both banks this system): the state is partition 2, mounted
+# directly once it carries the ext2 magic and the label con-ng-state. If it does not, or
+# cannot be read, nothing else is used and nothing is made (partition 5 is bank 2's system
+# there): the service does not start, and a factory reset (con-reset) makes it again.
+#
+# The old layout (bank 1 the stock firmware, whose /www is partition 2): the state is
+# an ext2 filesystem of its own in partition 5, after the root filesystem
+# image: from byte 41,943,040 (40 MiB, the most the updater writes) for 30,700 KiB, up to
+# the last 4 KiB, which is the one-shot RAM mark's (ram-once). It is reached through a loop
+# device at that offset.
+#
+# It is ours only if it has the ext2 magic and the label con-ng-state. Anything else there
+# (nothing yet, or what an older and larger root image left, which can include an ext2
+# superblock at exactly this place) is replaced by a new, empty state filesystem. A region
+# that is ours but does not mount, or that cannot be read, is never replaced: that is for a
+# person to look at.
+#
+# Writes are synchronous: ext2 has no journal, and this holds little that changes often.
+#
+# Prints one line; exits 0 once it is mounted, 1 if it is not.
+# The surroundings come from variables so that tests/test_console_state.sh can replace them.
+part=${CON_NG_STATE_PART:-/dev/sda5}
+p2=${CON_NG_STATE_P2:-/dev/sda2}
+layoutof=${CON_NG_CARD_LAYOUT:-/usr/lib/con-ng/card-layout}
+loop=${CON_NG_STATE_LOOP:-/dev/loop0}
+mnt=${CON_NG_STATE_MNT:-/var/lib/con-ng}
+mounts=${CON_NG_STATE_MOUNTS:-/proc/mounts}
+offset=41943040
+kbytes=30700
+label=con-ng-state
+oldlabels="slc-ng-state slc16-state"   # the labels before the renames (to 0.1.0-test10, and earlier)
+opts=sync,dirsync,noatime,nodev,nosuid,noexec
+
+if grep -q " $mnt " "$mounts" 2>/dev/null; then
+    echo "state: already mounted"
+    exit 0
+fi
+
+# ours DEVICE: its first 2 KiB carry the ext2 magic and the label (exit 0), or not (1), or
+# they cannot be read whole (2).
+ours() {
+    h=$(mktemp) || return 2
+    if ! dd if="$1" of="$h" bs=1024 count=2 2>/dev/null || [ "$(wc -c < "$h")" -ne 2048 ]; then
+        rm -f "$h"
+        return 2
+    fi
+    m=$(hexdump -v -s 1080 -n 2 -e '1/1 "%02x"' "$h")
+    n=$(dd if="$h" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000')
+    rm -f "$h"
+    [ "$m" = 53ef ] || return 1
+    [ "$n" = "$label" ] && return 0
+    # Installed before a rename (label slc-ng-state or slc16-state): given the new label,
+    # then used.
+    for o in $oldlabels; do
+        if [ "$n" = "$o" ] && e2label "$1" "$label" > /dev/null 2>&1; then
+            echo "state: relabelled $o as $label" >&2
+            return 0
+        fi
+    done
+    return 1
+}
+
+# use DEVICE: the state filesystem on DEVICE checked (repaired where safe: ext2 has no
+# journal) and mounted; on failure DEVICE is left as it is, for a person.
+use() {
+    checked=mounted
+    if command -v e2fsck > /dev/null 2>&1; then
+        e2fsck -p "$1" > /dev/null 2>&1
+        rc=$?
+        if [ $rc -ge 4 ]; then
+            echo "state: FAILED e2fsck could not repair the state filesystem (status $rc); left as it is"
+            return 1
+        fi
+        [ $rc -ne 0 ] && checked="repaired and mounted"
+    fi
+    if ! mount -t ext2 -o "$opts" "$1" "$mnt" 2>/dev/null; then
+        echo "state: FAILED the state filesystem does not mount; left as it is"
+        return 1
+    fi
+    echo "state: $checked"
+}
+
+case "$("$layoutof")" in
+new)
+    ours "$p2"
+    case $? in
+    0) use "$p2"; exit $? ;;
+    1) echo "state: FAILED partition 2 is not the state filesystem (damaged?); left as it is: a factory reset makes it again"; exit 1 ;;
+    *) echo "state: FAILED partition 2 cannot be read; left as it is"; exit 1 ;;
+    esac
+    ;;
+old) ;;
+*) echo "state: FAILED the card's partition table is not one this system knows"; exit 1 ;;
+esac
+if ! losetup -o "$offset" "$loop" "$part" 2>/dev/null; then
+    echo "state: FAILED cannot reach the state region through $loop"
+    exit 1
+fi
+# The first 2 KiB (the superblock is at 1 KiB), read once. A region that cannot be read
+# whole is never taken for one that is not ours: a bad sector must not cost the state.
+head=$(mktemp) || { losetup -d "$loop" 2>/dev/null; echo "state: FAILED no temporary file"; exit 1; }
+if ! dd if="$loop" of="$head" bs=1024 count=2 2>/dev/null || [ "$(wc -c < "$head")" -ne 2048 ]; then
+    rm -f "$head"
+    losetup -d "$loop" 2>/dev/null
+    echo "state: FAILED cannot read the state region; left as it is"
+    exit 1
+fi
+magic=$(hexdump -v -s 1080 -n 2 -e '1/1 "%02x"' "$head")
+name=$(dd if="$head" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000')
+rm -f "$head"
+
+if [ "$magic" = 53ef ] && [ "$name" = "$label" ]; then
+    # ext2 has no journal: after a power cut it is checked, and repaired where that is
+    # safe (e2fsck -p), before it is mounted. One it cannot repair is left for a person.
+    checked=mounted
+    if command -v e2fsck > /dev/null 2>&1; then
+        e2fsck -p "$loop" > /dev/null 2>&1
+        rc=$?
+        if [ $rc -ge 4 ]; then
+            losetup -d "$loop" 2>/dev/null
+            echo "state: FAILED e2fsck could not repair the state filesystem (status $rc); left as it is"
+            exit 1
+        fi
+        [ $rc -ne 0 ] && checked="repaired and mounted"
+    fi
+    if ! mount -t ext2 -o "$opts" "$loop" "$mnt" 2>/dev/null; then
+        losetup -d "$loop" 2>/dev/null
+        echo "state: FAILED the state filesystem does not mount; left as it is"
+        exit 1
+    fi
+    echo "state: $checked"
+    exit 0
+fi
+
+if ! mke2fs -b 1024 -L "$label" -m 0 "$loop" "$kbytes" > /dev/null 2>&1 < /dev/null; then
+    losetup -d "$loop" 2>/dev/null
+    echo "state: FAILED cannot make the state filesystem"
+    exit 1
+fi
+if ! mount -t ext2 -o "$opts" "$loop" "$mnt" 2>/dev/null; then
+    losetup -d "$loop" 2>/dev/null
+    echo "state: FAILED the new state filesystem does not mount"
+    exit 1
+fi
+echo "state: made and mounted"

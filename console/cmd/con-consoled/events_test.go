@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"con-ng/console/internal/audit"
+	"con-ng/console/internal/events"
+	"con-ng/console/internal/hub"
+	"con-ng/console/internal/port"
+	"con-ng/console/internal/portcfg"
+)
+
+// all gives every event the ring holds.
+func all(t *testing.T, r *events.Ring) []events.Event {
+	t.Helper()
+	rd, f := r.Follow("", 0)
+	var out []events.Event
+	for i := f.First; i < f.Next; i++ {
+		e, err := rd.Next(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// eventPorts makes n running simulated ports with their manager.
+func eventPorts(t *testing.T, n int) (*portcfg.Manager, []*port.Sim) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	hubs := make([]*hub.Hub, n)
+	sims := make([]*port.Sim, n)
+	for i := range hubs {
+		s := port.NewSim("dev")
+		sims[i] = s
+		hubs[i] = hub.New("dev", func() (port.Port, error) { s.Reopen(); return s, nil })
+		wg.Add(1)
+		go func(h *hub.Hub) { h.Run(ctx); wg.Done() }(hubs[i])
+	}
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	path := filepath.Join(t.TempDir(), "ports.json")
+	cfgs, _ := portcfg.Load(path, n)
+	m, err := portcfg.NewManager(path, hubs, cfgs, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m, sims
+}
+
+func TestAlertIsOneEvent(t *testing.T) {
+	ring := events.NewRing(50)
+	dir := t.TempDir()
+	record := audit.New(filepath.Join(dir, "audit.log"), 1<<20)
+	m, sims := eventPorts(t, 1)
+	wireEvents(ring, record, m)
+	m.Alerts(alertFire(ring, record, func(string, ...any) {}))
+	c := portcfg.Default()
+	c.Alerts = []string{"%SYS-2-"}
+	if err := m.Set(1, c, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	sims[0].Emit("%SYS-2-MALLOCFAIL: no memory\r\n")
+	var evs []events.Event
+	for i := 0; i < 200; i++ {
+		evs = all(t, ring)
+		n := 0
+		for _, e := range evs {
+			if e.Kind == events.Alert {
+				n++
+			}
+		}
+		if n > 0 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	evs = all(t, ring)
+	alerts := 0
+	for _, e := range evs {
+		switch e.Kind {
+		case events.Alert:
+			alerts++
+			if e.Port != 1 || !strings.Contains(e.Text, "MALLOCFAIL") {
+				t.Errorf("alert %+v", e)
+			}
+		case events.Activity:
+			if strings.Contains(e.Text, "ALERT") {
+				t.Errorf("an activity copy of the alert: %+v", e)
+			}
+		}
+	}
+	if alerts != 1 {
+		t.Fatalf("%d alert events: %+v", alerts, evs)
+	}
+	text, _ := audit.Tail(filepath.Join(dir, "audit.log"), 10, "ALERT port 1")
+	if !strings.Contains(text, "MALLOCFAIL") {
+		t.Errorf("the audit file lost the alert: %q", text)
+	}
+}
+
+func TestAckEventCount(t *testing.T) {
+	ring := events.NewRing(50)
+	record := audit.New(filepath.Join(t.TempDir(), "audit.log"), 1<<20)
+	m, sims := eventPorts(t, 1)
+	wireEvents(ring, record, m)
+	m.Alerts(alertFire(ring, record, func(string, ...any) {}))
+	c := portcfg.Default()
+	c.Alerts = []string{"BOOM 0", "BOOM 1", "BOOM 2"}
+	if err := m.Set(1, c, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	for i := 0; i < 3; i++ {
+		sims[0].Emit(fmt.Sprintf("BOOM %d\r\n", i))
+		time.Sleep(50 * time.Millisecond)
+	}
+	for i := 0; i < 200 && m.Pending(1).Count < 3; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if m.Pending(1).Count != 3 {
+		t.Fatalf("pending %+v", m.Pending(1))
+	}
+	m.Ack(1, "alice via mothership", 2)
+	var ack *events.Event
+	for _, e := range all(t, ring) {
+		if e.Kind == events.Ack {
+			e := e
+			ack = &e
+		}
+	}
+	if ack == nil || ack.Count != 2 || ack.User != "alice via mothership" || ack.Port != 1 || ack.Text != "acknowledged 2 alerts" {
+		t.Fatalf("ack event %+v", ack)
+	}
+}
+
+func fakeHwmon(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for name, v := range files {
+		p := filepath.Join(root, "sys/class/hwmon/hwmon0", name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(v+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestTempCrossings(t *testing.T) {
+	root := t.TempDir()
+	ring := events.NewRing(50)
+	w := &tempWatch{root: root, ring: ring}
+	step := func(milli string, want ...string) {
+		t.Helper()
+		before := len(all(t, ring))
+		fakeHwmon(t, root, map[string]string{"temp1_input": milli})
+		w.check()
+		var got []string
+		for _, e := range all(t, ring)[before:] {
+			s := e.Kind + ":" + e.Level
+			if e.Kind == events.Alert {
+				if e.Port != 0 {
+					t.Errorf("alert on port %d", e.Port)
+				}
+				s = e.Kind
+			}
+			got = append(got, s)
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("at %s: events %v, want %v", milli, got, want)
+		}
+	}
+	step("60000")
+	step("72000", "temp:high")
+	step("73000")
+	// Back means 5 C under the limit (65), so 66 is not yet back.
+	step("66000")
+	step("64000", "temp:ok")
+	step("72000", "temp:high")
+	step("86000", "temp:crit", "alert")
+	step("86500") // no repeat
+	step("84000")
+	step("79000", "temp:high")
+	step("66000")
+	step("60000", "temp:ok")
+}
+
+func TestTempLimitsFromDriver(t *testing.T) {
+	root := t.TempDir()
+	ring := events.NewRing(10)
+	w := &tempWatch{root: root, ring: ring}
+	fakeHwmon(t, root, map[string]string{"temp1_input": "62000", "temp1_max": "60000", "temp1_crit": "90000"})
+	w.check()
+	evs := all(t, ring)
+	if len(evs) != 1 || evs[0].Kind != events.Temp || evs[0].Level != "high" {
+		t.Fatalf("with temp1_max 60: %+v", evs)
+	}
+	// No sensor at all: nothing happens.
+	(&tempWatch{root: t.TempDir(), ring: ring}).check()
+	if len(all(t, ring)) != 1 {
+		t.Error("an event without a sensor")
+	}
+}
+
+func TestServiceStartEvent(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "etc"), 0o755)
+	os.MkdirAll(filepath.Join(root, "proc"), 0o755)
+	os.WriteFile(filepath.Join(root, "etc/con-ng-root"), []byte("abc1234\nmore\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "proc/cmdline"), []byte("console=ttyS0 x15.bank=1\n"), 0o644)
+	ring := events.NewRing(10)
+	serviceStarted(ring, root, "")
+	serviceStarted(ring, root, "after a settings restore")
+	evs := all(t, ring)
+	if len(evs) != 2 || evs[0].Kind != events.Service || evs[0].Text != "the service started: abc1234, bank 1" ||
+		evs[1].Text != "the service started: abc1234, bank 1, after a settings restore" {
+		t.Fatalf("%+v", evs)
+	}
+}
+
+func TestTakeStartReason(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv(startReasonEnv, "the log card was released")
+	if got := takeStartReason(state); got != "the log card was released" {
+		t.Errorf("from the environment: %q", got)
+	}
+	os.WriteFile(filepath.Join(state, startReasonFile), []byte("after a settings restore\n"), 0o600)
+	if got := takeStartReason(state); got != "after a settings restore" {
+		t.Errorf("from the file: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(state, startReasonFile)); err == nil {
+		t.Error("the file was not removed")
+	}
+	t.Setenv(startReasonEnv, "")
+	if got := takeStartReason(state); got != "" {
+		t.Errorf("no reason: %q", got)
+	}
+}
+
+// A fall under the critical limit reports the band the board is in: high, then ok.
+func TestTempLeavesCritToHigh(t *testing.T) {
+	root := t.TempDir()
+	ring := events.NewRing(50)
+	w := &tempWatch{root: root, ring: ring}
+	step := func(milli string, want ...string) {
+		t.Helper()
+		before := len(all(t, ring))
+		fakeHwmon(t, root, map[string]string{"temp1_input": milli})
+		w.check()
+		var got []string
+		for _, e := range all(t, ring)[before:] {
+			s := e.Kind + ":" + e.Level
+			if e.Kind == events.Alert {
+				s = e.Kind
+			}
+			got = append(got, s)
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("at %s: events %v, want %v", milli, got, want)
+		}
+	}
+	step("66000")
+	step("86000", "temp:crit", "alert")
+	step("79000", "temp:high")
+	step("75000")
+	step("64000", "temp:ok")
+	step("86000", "temp:crit", "alert")
+	step("60000", "temp:ok")
+}

@@ -1,0 +1,123 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Give the FPGA its design, once per start. The serial ports live in an FPGA that forgets
+# its design at power-off; the design is the stock firmware's own file. Each bank's system
+# carries its own copy (/usr/share/con-ng/fpga/multi1_rev1.jam, in the repository at the
+# owner's word, 2026-12-04; multi1_rev0.jam beside it on units whose boards take that
+# revision), used with nothing mounted: a bank needs nothing from the other.
+# The copy of the system in RAM (installs, rescue) has no room for it: it takes the copy on
+# the state partition (partition 2, fpga/multi1_rev1.jam, put there with the card), mounted
+# read-only for the length of the load and never written (ext2 without a journal: a
+# read-only mount writes nothing). Never another bank's partition.
+#
+# The serial ports are taken offline before the chip is touched and brought online once
+# the design is in; the kernel refuses to clear a chip whose ports are online. Once online
+# they are given to the group dialout (mode 0660): the console service opens them as its
+# own account, not as root, and the kernel makes them root's alone each time.
+#
+# Prints one line and always exits 0, so a failure here never stops a start:
+#   fpga: loaded board_id=1 fpga_rev=15 load_ms=NNNN ports=online
+#   fpga: FAILED <reason>
+#
+# Told to stop (a signal) it waits for the loader to end, unmounts, and says
+# "fpga: FAILED interrupted".
+#
+# The paths and the wait can be set from the environment, for tests/test_fpga_load.sh.
+state=${CON_NG_FPGA_STATE:-/dev/sda2}
+layoutof=${CON_NG_CARD_LAYOUT:-/usr/lib/con-ng/card-layout}
+local=${CON_NG_FPGA_LOCAL:-/usr/share/con-ng/fpga/multi1_rev1.jam}
+bin=${CON_NG_FPGA_BIN:-/usr/sbin/slc-fpga}
+mnt=${CON_NG_FPGA_MNT:-/run/stock}
+mounts=${CON_NG_FPGA_MOUNTS:-/proc/mounts}
+eeprom=${CON_NG_FPGA_EEPROM:-/sys/bus/i2c/devices/0-0054/eeprom}
+wait=${CON_NG_FPGA_WAIT:-10}
+errfile=${CON_NG_FPGA_TMP:-/run}/fpga-load.$$
+ttys=${CON_NG_FPGA_TTYS:-/dev/ttyM*}
+ttygroup=${CON_NG_FPGA_TTYGROUP:-dialout}
+
+# Whatever happens, partition 1 does not stay mounted and nothing stays behind.
+tidy() {
+    rm -f "$errfile"
+    umount "$mnt" 2>/dev/null
+    rmdir "$mnt" 2>/dev/null
+}
+trap 'tidy; echo "fpga: FAILED interrupted"; exit 0' INT TERM HUP
+
+# The design's revision (handoff 008): the stock loader reads byte 9 of the first I/O board's
+# EEPROM (I2C 0x54): ASCII '1' is rev1 (multi1_rev1.jam), any other byte rev0
+# (multi1_rev0.jam; 5.x ships it, and the installer brings it). Both are for the same chip.
+# An EEPROM that cannot be read: rev1, as before.
+rev=1
+if [ "$(dd if="$eeprom" bs=1 skip=9 count=1 2>/dev/null | wc -c)" = 1 ]; then
+    [ "$(dd if="$eeprom" bs=1 skip=9 count=1 2>/dev/null)" = 1 ] || rev=0
+fi
+name=multi1_rev$rev.jam
+
+file=""
+[ -f "${local%/*}/$name" ] && file=${local%/*}/$name
+# Without its own copy (the copy in RAM): the state partition's, on the new layout only
+# (the partition table says: on the old one partition 2 is the stock /www).
+if [ -z "$file" ] && [ "$("$layoutof")" != new ]; then
+    echo "fpga: FAILED no design file in the system (and none kept on this card's layout)"
+    exit 0
+fi
+if [ -z "$file" ]; then
+    # The card may still be coming up when this runs.
+    i=0
+    while [ ! -e "$state" ] && [ "$i" -lt "$wait" ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    [ -e "$state" ] || { echo "fpga: FAILED no $state"; exit 0; }
+
+    # The state mounted already (S50sshd mounts it early, for the unit's SSH key): the file
+    # is read from there; a second, read-only mount of it would be refused.
+    there=$(awk -v d="$state" '$1 == d && $2 != m { print $2; exit }' m="$mnt" "$mounts" 2>/dev/null)
+    [ -n "$there" ] && file=$there/fpga/$name
+fi
+if [ -z "$file" ]; then
+    # A run that was killed outright may have left the partition mounted here.
+    [ -d "$mnt" ] && umount "$mnt" 2>/dev/null
+    mkdir -p "$mnt" 2>/dev/null
+    if ! mount -t ext2 -o ro,noexec,nodev,nosuid "$state" "$mnt" 2>/dev/null; then
+        rmdir "$mnt" 2>/dev/null
+        echo "fpga: FAILED cannot mount $state"
+        exit 0
+    fi
+    file=$mnt/fpga/$name
+fi
+loaded=0
+if [ -f "$file" ]; then
+    "$bin" offline > /dev/null 2>&1	# nothing to take down on a first start: not an error
+    # The loader's own words are its last line on stderr, after "slc-fpga: ".
+    # (The braces keep the shell's own remark about a loader that was killed off our output.)
+    { out=$("$bin" load "$file" 2> "$errfile"); rc=$?; } 2>/dev/null
+    why=$(sed -n '$s/^slc-fpga: //p' "$errfile" 2>/dev/null)
+    if [ "$rc" = 0 ]; then
+        val() { printf '%s\n' "$out" | sed -n "s/^$1=//p" | head -n 1; }
+        line="fpga: loaded board_id=$(val board_id) fpga_rev=$(val fpga_rev) load_ms=$(val load_ms)"
+        # More than one I/O board (SLC32, SLC48): how many; one, as before, says nothing more.
+        [ "$(val boards)" -gt 1 ] 2>/dev/null && line="$line boards=$(val boards)"
+        [ "$rev" = 0 ] && line="$line design=rev0"
+        loaded=1
+    else
+        line="fpga: FAILED ${why:-slc-fpga exited $rc}"
+    fi
+else
+    line="fpga: FAILED no design file in the system or on $state"
+    [ "$rev" = 0 ] && line="fpga: FAILED this unit's I/O boards take the rev0 design (multi1_rev0.jam), which is not on the card"
+fi
+
+tidy
+# The partition is unmounted; now the ports.
+if [ "$loaded" = 1 ]; then
+    if why=$("$bin" online 2>&1 > /dev/null); then
+        line="$line ports=online"
+        # shellcheck disable=SC2086 # the pattern is meant to expand
+        { chgrp "$ttygroup" $ttys && chmod 0660 $ttys; } 2>/dev/null || line="$line (but not given to $ttygroup)"
+    else
+        line="fpga: FAILED loaded, but the ports did not come online: $(printf '%s\n' "$why" | sed -n '$s/^slc-fpga: //p')"
+    fi
+fi
+echo "$line"
+exit 0

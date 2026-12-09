@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Which layout the unit's card has, from the kernel's partition table (sysfs), never from
+# what a partition holds (that may be what is damaged). Prints one word:
+#   old    the stock layout: bank 1 the Lantronix firmware, the state inside partition 5
+#   new    the layout of 2026-12-04: both banks this system, the state on partition 2 (also
+#          the installer's 512 MB layout: the same banks, a larger state)
+#   other  anything else (no card, another disk)
+SYS=${CON_NG_SYSFS:-/sys}
+t=$(for p in 1 2 3 5 6; do
+    echo "$p $(cat "$SYS/class/block/sda$p/start" 2> /dev/null) $(cat "$SYS/class/block/sda$p/size" 2> /dev/null)"
+done | tr '\n' ' ')
+case "$t" in
+"1 32 143328 2 143360 184320 3 327680 14336 5 342048 143328 6 485408 16352 ") echo old ;;
+"1 32 131040 2 131072 163840 3 294912 32768 5 327712 131040 6 458784 32768 " | \
+"1 32 131040 2 131072 661504 3 792576 32768 5 825376 131040 6 956448 32768 ") echo new ;;
+*) echo other ;;
+esac

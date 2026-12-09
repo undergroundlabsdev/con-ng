@@ -1,0 +1,111 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Decide where the con-ng system runs from: its bank's partition of the card (partition 1
+# when the command line says x15.bank=1, the bank U-Boot started; else partition 5), or the
+# copy in RAM that came with the kernel. Prints one line and exits 0:
+#
+#   card            partition 5 holds this project's root filesystem; it is left mounted
+#                   read-only on the mount point, for the caller to switch to
+#   ram:no-card     the partition never appeared
+#   ram:unreadable  it could not be mounted
+#   ram:not-ours    it holds something else (the vendor's bank 2 system):
+#                   /etc/con-ng-root is not a regular file there
+#   ram:requested   the kernel command line has the word x15.rescue, or the partition
+#                   carries the one-shot mark of /usr/lib/con-ng/ram-once (which is cleared
+#                   here, so it works once)
+#   ram:unusable    it has the marker, but a program of it cannot be run from here
+#                   (damaged, or built for something else)
+#
+# The marker says whose system it is, not that it is whole. A half-written image never
+# gets this far: con-update writes the block that makes the partition mountable last.
+# The probe is a second net, for damage of any other kind.
+#
+# In every ram: case the partition is unmounted again. In the ram:requested case the SSH
+# host key on the card, if there is one, is copied first, so the unit answers with the same
+# key from RAM.
+#
+# The surroundings come from variables so that tests/test_choose_root.sh can replace them.
+cmdline=${CON_NG_CMDLINE:-/proc/cmdline}
+part1=${CON_NG_PART1:-/dev/sda1}
+part5=${CON_NG_PART5:-/dev/sda5}
+mnt=${CON_NG_MNT:-/mnt/card}
+wait=${CON_NG_WAIT:-10}
+mount=${CON_NG_MOUNT:-mount -t ext2 -o ro}
+umount=${CON_NG_UMOUNT:-umount}
+etc=${CON_NG_ETC:-/etc}
+probe=${CON_NG_PROBE:-}
+once=${CON_NG_ONCE:-/usr/lib/con-ng/ram-once}
+key=etc/ssh/ssh_host_ed25519_key
+
+# The bank U-Boot started: its partition is the root (CON_NG_CARD names one outright).
+card=$part5
+set -f
+for word in $(cat "$cmdline" 2> /dev/null); do
+    [ "$word" = x15.bank=1 ] && card=$part1
+done
+set +f
+card=${CON_NG_CARD:-$card}
+i=0
+while [ ! -e "$card" ] && [ "$i" -lt "$wait" ]; do
+    sleep 1
+    i=$((i + 1))
+done
+if [ ! -e "$card" ]; then
+    echo ram:no-card
+    exit 0
+fi
+
+mkdir -p "$mnt"
+if ! $mount "$card" "$mnt" > /dev/null 2>&1; then
+    echo ram:unreadable
+    exit 0
+fi
+
+# Its marker: /etc/con-ng-root, or on a system built before the renames /etc/slc-ng-root
+# (to 0.1.0-test10) or /etc/slc16-root (earlier)
+for marker in "$mnt/etc/con-ng-root" "$mnt/etc/slc-ng-root" "$mnt/etc/slc16-root"; do
+    [ -f "$marker" ] && [ ! -L "$marker" ] && break
+done
+if [ ! -f "$marker" ] || [ -L "$marker" ]; then
+    $umount "$mnt" > /dev/null 2>&1
+    echo ram:not-ours
+    exit 0
+fi
+
+requested=no
+set -f                          # the words of the command line are not file name patterns
+for word in $(cat "$cmdline" 2> /dev/null); do
+    [ "$word" = x15.rescue ] && requested=yes
+done
+set +f
+# The one-shot mark: asked for from the running system before the restart. It is cleared
+# before anything else, so that a failure further on cannot keep the unit in RAM for good.
+if $once check "$card" > /dev/null 2>&1; then
+    requested=yes
+    $once clear "$card" > /dev/null 2>&1 ||
+        echo "choose-root: the RAM mark on $card could not be cleared" >&2
+fi
+if [ "$requested" = yes ]; then
+    if [ -f "$mnt/$key" ] && [ ! -L "$mnt/$key" ]; then
+        mkdir -p "$etc/ssh"
+        (umask 077 && cat "$mnt/$key" > "$etc/ssh/ssh_host_ed25519_key")
+        [ -f "$mnt/$key.pub" ] && cat "$mnt/$key.pub" > "$etc/ssh/ssh_host_ed25519_key.pub"
+    fi
+    $umount "$mnt" > /dev/null 2>&1
+    echo ram:requested
+    exit 0
+fi
+
+# About to hand over: can the system there run at all? Its BusyBox is its init, its shell
+# and most of its tools, and running it needs its C library too.
+if [ -n "$probe" ]; then
+    $probe "$mnt" > /dev/null 2>&1
+else
+    chroot "$mnt" /bin/busybox true > /dev/null 2>&1
+fi || {
+    $umount "$mnt" > /dev/null 2>&1
+    echo ram:unusable
+    exit 0
+}
+
+echo card

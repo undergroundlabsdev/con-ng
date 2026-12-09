@@ -1,0 +1,21 @@
+{{template "head" (printf "Tags of port %d" .N)}}
+<body class="admin">
+{{template "top" .}}
+<main>
+<nav class="path" aria-label="Path">{{range $i, $c := .Path}}{{if $i}} <span class="sep">›</span> {{end}}<a href="/b/{{$c.ID}}">{{$c.Name}}</a>{{end}} <span class="sep">›</span> <a href="/d/{{.ID}}">{{.Name}}</a></nav>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<h2>Tags of port {{.N}}</h2>
+{{if .Tags}}
+<form method="post" action="/d/{{.ID}}/tags">
+<input type="hidden" name="port" value="{{.N}}">
+<p class="dim">A port carries at most {{.Max}} tags. Tick none to take every tag off the port. The unit receives them with its database.</p>
+<fieldset class="tagpick">
+{{range .Tags}}<label class="check"><input type="checkbox" name="tag" value="{{.ID}}"{{if .On}} checked{{end}}> <span class="tagchip" style="background:{{.Color}};color:{{.Ink}}"{{with .Comment}} title="{{.}}"{{end}}>{{.Name}}</span></label>
+{{end}}
+</fieldset>
+<button type="submit">Set the tags</button> <a class="plain" href="/d/{{.ID}}">Back to {{.Name}}</a>
+</form>
+{{else}}<p class="dim">No tags have been made yet: mothership's administrators make them on the Tags page.</p>{{end}}
+</main>
+</body>
+</html>

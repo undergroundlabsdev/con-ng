@@ -1,0 +1,31 @@
+# con-ng changes on top of Buildroot's BusyBox configuration.
+#
+# Needed by /init and by con-update.
+CONFIG_BLOCKDEV=y
+CONFIG_SWITCH_ROOT=y
+CONFIG_SHA256SUM=y
+CONFIG_HEXDUMP=y
+CONFIG_CMP=y
+# boot-confirm reads the SSH server's greeting from a local connection.
+CONFIG_NC=y
+# con-uplink's loop is started in a session of its own (S70console uplink), and the runs
+# that start or stop it take turns with flock.
+CONFIG_SETSID=y
+CONFIG_FLOCK=y
+# No I2C tools: the kernel has no /dev/i2c-N either. The clock, the sensor and the boot
+# record are reached through their drivers (design section 16).
+# CONFIG_I2CGET is not set
+# CONFIG_I2CSET is not set
+# CONFIG_I2CDUMP is not set
+# CONFIG_I2CDETECT is not set
+# CONFIG_I2CTRANSFER is not set
+# The clock: ntpd as a client only (its servers from DHCP or the network settings).
+CONFIG_NTPD=y
+# CONFIG_FEATURE_NTPD_SERVER is not set
+# CONFIG_FEATURE_NTPD_CONF is not set
+# ifup's DHCP client: Buildroot's options without -R. With -R the client gave its lease
+# back at every shutdown, and a server that hands addresses out in turn then gave the unit
+# a new one at every start (seen: one address further at each bank switch). The lease is
+# kept: the unit comes back at the address it had. (A socket whose link comes back after
+# being down still lets go and asks again: console-sync, links.)
+CONFIG_IFUPDOWN_UDHCPC_CMD_OPTIONS="-t1 -A3 -b -O search -O staticroutes"

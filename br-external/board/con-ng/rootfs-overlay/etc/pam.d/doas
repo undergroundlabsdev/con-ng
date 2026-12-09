@@ -1,0 +1,6 @@
+# doas (administrators becoming root): the unit's own password, as before PAM was built
+# in (OpenDoas uses PAM whenever linux-pam is there). A "nopass" rule still goes through
+# account and session here.
+auth     required pam_unix.so
+account  required pam_unix.so
+session  required pam_unix.so

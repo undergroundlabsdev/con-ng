@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# In the copy of the system in RAM only (installs through tools/slc-push.sh ram, rescue):
+# start the network as the good settings say, not by the image's DHCP. That copy has no
+# console service, which makes the network's files from the settings; console-sync keeps
+# the files the good settings run on beside them (net-good/ on the state filesystem), and
+# they are taken from there: partition 2 on the layout of 2026-12-04, the state inside
+# partition 5 on the old one (the partition table says which: card-layout; never another
+# bank's partition, nor the stock /www). Mounted read-only, let go before the network starts.
+# Without them the image's own settings stay (eth0 by DHCP). From the card: nothing to do.
+MODE=${CON_NG_ROOT_MODE:-/dev/con-ng-root-mode}
+P2=${CON_NG_STATE_P2:-/dev/sda2}
+P5=${CON_NG_STATE_PART:-/dev/sda5}
+LOOP=${CON_NG_RAMNET_LOOP:-/dev/loop1}
+MNT=${CON_NG_RAMNET_MNT:-/run/ramnet}
+ETCNET=${CON_NG_ETC_NET:-/etc/network/interfaces}
+RESOLV=${CON_NG_RESOLV:-/run/resolv.conf}
+LAYOUTOF=${CON_NG_CARD_LAYOUT:-/usr/lib/con-ng/card-layout}
+
+[ "${1:-}" = start ] || exit 0
+case "$(cat "$MODE" 2> /dev/null)" in ram:*) ;; *) exit 0 ;; esac
+
+layout=$("$LAYOUTOF")
+mkdir -p "$MNT"
+src=
+looped=
+if [ "$layout" = new ] && [ -e "$P2" ] && mount -t ext2 -o ro "$P2" "$MNT" 2> /dev/null; then
+    if [ -f "$MNT/net-good/interfaces" ]; then src=$MNT/net-good; else umount "$MNT" 2> /dev/null; fi
+fi
+if [ "$layout" = old ] && [ -e "$P5" ] && losetup -r -o 41943040 "$LOOP" "$P5" 2> /dev/null; then
+    looped=yes
+    if mount -t ext2 -o ro "$LOOP" "$MNT" 2> /dev/null; then
+        if [ -f "$MNT/net-good/interfaces" ]; then src=$MNT/net-good; else umount "$MNT" 2> /dev/null; fi
+    fi
+fi
+if [ -n "$src" ]; then
+    cp "$src/interfaces" "$ETCNET"
+    [ -f "$src/hostname" ] && hostname -F "$src/hostname"
+    [ -f "$src/resolv.conf" ] && cp "$src/resolv.conf" "$RESOLV"
+    echo "ramnet: the network starts as the good settings say"
+    umount "$MNT" 2> /dev/null
+fi
+[ -n "$looped" ] && losetup -d "$LOOP" 2> /dev/null
+rmdir "$MNT" 2> /dev/null
+exit 0

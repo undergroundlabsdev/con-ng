@@ -1,0 +1,7 @@
+# SSH (port 22 and the device ports): pam_slc asks the console service (TACACS+, RADIUS or
+# the unit's own passwords); account, session and credentials are the SSH server's own
+# checks. Changing a password over SSH is refused: the web UI does that.
+auth     required pam_slc.so
+account  required pam_slc.so
+session  required pam_slc.so
+password required pam_slc.so

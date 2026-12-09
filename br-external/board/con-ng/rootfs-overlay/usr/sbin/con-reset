@@ -1,0 +1,108 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Factory reset of the console service, as root on the unit: an administrator runs it with
+# doas, or root with its SSH key on port 22. Root has no password anyone knows (it is
+# random) and never logs in at the console port. When every administrator's password is
+# lost, root's SSH key is the way back in: con-reset users brings back admin/admin.
+#
+#   con-reset [-y]          everything goes: the users (back to admin, password admin, to
+#                             be changed at the first web login), the port settings, the
+#                             network settings (back to eth0 by DHCP), the TLS key and
+#                             certificate, the activity record, the login notice (back to
+#                             the default), the SSH host key (a new one), and mothership's
+#                             files: the enrolment (its link, key, certificate, CA and
+#                             database) and the policy for it (design 4.3). Then the unit
+#                             restarts.
+#   con-reset [-y] users    only the users go (back to admin/admin); the service restarts.
+#
+# It asks for "reset" to be typed first, unless -y. The port logs on the log card are kept.
+#
+# A state that cannot be mounted (damaged past repair): on a card with the layout of
+# 2026-12-04, where partition 2 is the state's own (told by the partition table, not by the
+# partition's label, which may be what is damaged), a full reset makes it again, empty, with
+# the FPGA design file for the copy in RAM. On the old layout partition 2 is the stock
+# firmware's /www and is never touched: it says so and changes nothing.
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+INIT=${CON_NG_S70:-/etc/init.d/S70console}
+GOOD=${CON_NG_NET_GOOD:-/var/lib/con-ng/network.good.json} # root's copy of the confirmed network
+ROOTHASH=${CON_NG_ROOT_HASH:-/var/lib/con-ng/root.hash}     # root's random password (its hash)
+STATEMNT=${CON_NG_STATE_MNT:-/var/lib/con-ng}               # where the state filesystem is mounted
+P2=${CON_NG_STATE_P2:-/dev/sda2}
+SYS=${CON_NG_SYSFS:-/sys}
+MOUNTS=${CON_NG_MOUNTS:-/proc/mounts}
+JAM=${CON_NG_FPGA_LOCAL:-/usr/share/con-ng/fpga/multi1_rev1.jam}
+TMPMNT=${CON_NG_TMPMNT:-/run/con-reset-state}
+usage() { echo "usage: con-reset [-y] [users]" >&2; exit 2; }
+yes=no
+[ "${1:-}" = -y ] && { yes=yes; shift; }
+what=all
+case "${1:-}" in
+"") ;;
+users) what=users ;;
+*) usage ;;
+esac
+[ $# -le 1 ] || usage
+if [ "$yes" = no ]; then
+    if [ "$what" = users ]; then
+        echo "This removes every user of the console service; admin with the password admin comes back."
+    else
+        echo "This removes the users, the port settings, the network settings, the TLS key, the activity record and the link to mothership with its policy, then restarts the unit."
+    fi
+    printf 'Type reset to go on: '
+    read -r answer
+    [ "$answer" = reset ] || { echo "Nothing was changed."; exit 1; }
+fi
+"$INIT" stop > /dev/null 2>&1
+if [ "$what" = users ]; then
+    rm -f "$STATE/users.json"
+    logger -t console "factory reset of the users (con-reset users)"
+    "$INIT" restart > /dev/null 2>&1
+    echo "Done: log in as admin, password admin."
+    exit 0
+fi
+# new_hostkey STATE: a new SSH host key for the unit, on the state mounted at STATE (each bank
+# takes it at its next start, S50sshd): a factory reset gives the unit a new identity.
+new_hostkey() {
+    rm -rf "${1:?}/ssh"
+    (umask 077 && mkdir -p "$1/ssh") && chmod 700 "$1/ssh" &&
+        ssh-keygen -q -t ed25519 -N "" -f "$1/ssh/ssh_host_ed25519_key" > /dev/null 2>&1 < /dev/null ||
+        logger -t console "factory reset: no new SSH host key could be made; the old one stays"
+}
+if ! grep -q " $STATEMNT " "$MOUNTS" 2> /dev/null; then
+    table=$(for p in 1 2 3 5 6; do echo "$p $(cat "$SYS/class/block/sda$p/start" 2> /dev/null) $(cat "$SYS/class/block/sda$p/size" 2> /dev/null)"; done | tr '\n' ' ')
+    # The layouts where partition 2 is the state's own: 256 MB, and the installer's 512 MB.
+    if [ "$table" != "1 32 131040 2 131072 163840 3 294912 32768 5 327712 131040 6 458784 32768 " ] &&
+        [ "$table" != "1 32 131040 2 131072 661504 3 792576 32768 5 825376 131040 6 956448 32768 " ]; then
+        "$INIT" start > /dev/null 2>&1
+        echo "The state cannot be reached, and on this card's layout it is not on a partition of its own: nothing was changed."
+        exit 1
+    fi
+    mke2fs -q -F -b 1024 -L con-ng-state -m 0 "$P2" > /dev/null 2>&1 < /dev/null ||
+        { "$INIT" start > /dev/null 2>&1; echo "The state partition could not be made again."; exit 1; }
+    mkdir -p "$TMPMNT"
+    if mount -t ext2 "$P2" "$TMPMNT" 2> /dev/null; then
+        mkdir -p "$TMPMNT/fpga"
+        # The design files the system has: rev1, and rev0 on units whose boards take it (handoff 008).
+        for f in "${JAM%/*}"/multi1_rev*.jam; do [ -f "$f" ] && cp "$f" "$TMPMNT/fpga/${f##*/}"; done
+        new_hostkey "$TMPMNT"
+        sync
+        umount "$TMPMNT" 2> /dev/null
+    fi
+    rmdir "$TMPMNT" 2> /dev/null
+    logger -t console "factory reset (con-reset): the state partition could not be mounted and was made again"
+    sync
+    echo "Done: the state was made again; the unit restarts now; then log in as admin, password admin."
+    reboot
+    exit 0
+fi
+rm -f "$STATE/users.json" "$STATE/ports.json" "$STATE/network.json" "$STATE/network.good.json" \
+    "$STATE/network.confirm" "$STATE/audit.log" "$STATE/audit.log.1" "$STATE/tls-key.pem" "$STATE/tls-cert.pem" \
+    "$STATE/notice.txt" "$STATE/tls-key.pem.prev" "$STATE/tls-cert.pem.prev" "$GOOD" "$ROOTHASH" \
+    "$STATE/mothership.json" "$STATE/mothership-ca.pem" "$STATE/mothership-key.pem" \
+    "$STATE/mothership-cert.pem" "$STATE/mothership-db.json" "$STATE/mothership-tags.json" "$STATE/mothership-policy.json"
+rm -rf "$(dirname "$GOOD")/net-good" # the files the copy in RAM starts the network from
+new_hostkey "$STATEMNT"
+logger -t console "factory reset (con-reset)"
+sync
+echo "Done: the unit restarts now; then log in as admin, password admin."
+reboot

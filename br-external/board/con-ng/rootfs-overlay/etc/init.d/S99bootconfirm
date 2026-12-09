@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Last start script: once the SSH server is up, tell the boot loader this start was good
+# (/usr/lib/con-ng/boot-confirm). Runs in the background so the login prompt does not wait.
+case "$1" in
+start)
+    (
+        line=$(/usr/lib/con-ng/boot-confirm 2>&1)
+        echo "$line" > /dev/console
+        logger -t boot-confirm "$line"
+    ) &
+    ;;
+stop) ;;
+*) echo "Usage: $0 {start|stop}"; exit 1 ;;
+esac
