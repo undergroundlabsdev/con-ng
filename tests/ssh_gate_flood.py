@@ -68,7 +68,9 @@ def inetd(port):
         except TimeoutError: continue
         c.setblocking(True)
         gates[port] = [g for g in gates[port] if g.poll() is None]
-        gates[port].append(subprocess.Popen([f"{T}/bin/sh", gate, str(port - 3000)], stdin=c, stdout=c, stderr=subprocess.DEVNULL, env=env)); c.close()
+        # (its place among the stand-in processes is there before the gate runs, as in /proc: a gate
+        # takes one that has none for gone, and counts one too few)
+        gates[port].append(subprocess.Popen([f"{T}/bin/sh", "-c", 'mkdir -p "$CON_NG_PROC/$$"; exec "$0" "$@"', f"{T}/bin/sh", gate, str(port - 3000)], stdin=c, stdout=c, stderr=subprocess.DEVNULL, env=env)); c.close()
         title(gates[port][-1].pid)
     s.close()
 def servers():
