@@ -21,6 +21,9 @@ BR2_TARGET_GENERIC_HOSTNAME="con-ng"
 BR2_TARGET_GENERIC_ISSUE="con-ng"
 BR2_TARGET_GENERIC_GETTY_PORT="ttyS1"
 BR2_TARGET_GENERIC_GETTY_BAUDRATE_9600=y
+# getty shows the login notice (console-sync's copy) before its prompt, in place of
+# /etc/issue, whose "con-ng" would only repeat the prompt's host name.
+BR2_TARGET_GENERIC_GETTY_OPTIONS="-f /run/con-ng/issue"
 BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_DEVTMPFS=y
 BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_CON_NG_PATH)/board/con-ng/rootfs-overlay"
 # post-build.sh writes /etc/con-ng-root, the marker of this project's root filesystem.
@@ -41,6 +44,16 @@ BR2_PACKAGE_KEXEC=y
 # copy of the system in RAM and on the card alike. Keys only; see its sshd_config.
 BR2_PACKAGE_OPENSSH_LEAN=y
 BR2_PACKAGE_OPENDOAS=y
+
+# The outbound SSH client for the defined systems (this tree's package/openssh-outbound):
+# OpenSSH's ssh, and its ssh-keygen for the keys the unit makes, with OpenSSL and the retired
+# algorithms old devices need, in /usr/libexec/con-ng, out of the PATH and out of the
+# kernel's copy of the system. It
+# brings OpenSSL's libraries (no openssl program).
+BR2_PACKAGE_OPENSSH_OUTBOUND=y
+BR2_PACKAGE_OPENSSL=y
+BR2_PACKAGE_LIBOPENSSL=y
+# BR2_PACKAGE_LIBOPENSSL_BIN is not set
 
 # The FPGA loader (this tree's package/con-ng-fpga): the serial ports live in an FPGA that
 # has to be given its design at every start.
@@ -65,18 +78,34 @@ BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_CON_NG_PATH)/board/con-ng
 BR2_LINUX_KERNEL_VMLINUX=y
 
 # Images: the root filesystem is built into the kernel (initramfs) and also produced as
-# ext2 for partition 5. post-image.sh wraps the kernel as a uImage with mkimage.
+# a SquashFS image (zstd) for the system partitions (owner, 2026-12-09; ext2 until then).
+# post-image.sh wraps the kernel as a uImage with mkimage. On the first card layout the
+# image may take the first 40 MiB of partition 5 (the settings live after it): con-update
+# and check A10 hold it to that.
 BR2_TARGET_ROOTFS_CPIO=y
 BR2_TARGET_ROOTFS_INITRAMFS=y
-BR2_TARGET_ROOTFS_EXT2=y
-# 32 MB since the console service (two Go programs, 14 MB). Partition 5 keeps its first
-# 40 MiB for this image; the console service's state lives after it.
-BR2_TARGET_ROOTFS_EXT2_SIZE="40M"
+BR2_TARGET_ROOTFS_SQUASHFS=y
+BR2_TARGET_ROOTFS_SQUASHFS4_ZSTD=y
+BR2_TARGET_ROOTFS_SQUASHFS_PAD=y
 BR2_PACKAGE_HOST_UBOOT_TOOLS=y
-# e2fsck for the state filesystem and the log card after a power cut (ext2 has no journal):
-# on the card's root filesystem only (external.mk keeps it out of the kernel's copy).
+# The build's own e2fsprogs for the host (debugfs, mke2fs, e2fsck, resize2fs): the ext2
+# image type used to bring them; the emulation checks (A17, A32) and tools/make-card.sh
+# make and read the settings filesystem and the vendor-like test card with them.
+BR2_PACKAGE_HOST_E2FSPROGS=y
+# Tools for the filesystems the unit handles (owner, 2026-12-09): e2fsprogs for ext2/3/4
+# (the settings, the log card: make, check after a power cut, tune), dosfstools for
+# FAT/VFAT, exfatprogs for exFAT. None for NTFS: it is mounted (the ntfs3 module), never
+# made or repaired here.
 BR2_PACKAGE_E2FSPROGS=y
+# debugfs: for salvaging the FPGA design file from settings that no longer mount (con-reset).
+BR2_PACKAGE_E2FSPROGS_DEBUGFS=y
 # BR2_PACKAGE_E2FSPROGS_FSCK is not set
+BR2_PACKAGE_E2FSPROGS_RESIZE2FS=y
+BR2_PACKAGE_DOSFSTOOLS=y
+BR2_PACKAGE_DOSFSTOOLS_FATLABEL=y
+BR2_PACKAGE_DOSFSTOOLS_FSCK_FAT=y
+BR2_PACKAGE_DOSFSTOOLS_MKFS_FAT=y
+BR2_PACKAGE_EXFATPROGS=y
 
 # Tools for looking at the network from the unit itself (owner, 2026-12-04); BusyBox
 # brings traceroute.

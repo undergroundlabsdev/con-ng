@@ -1,0 +1,8 @@
+system-list	{"id":12,"op":"system-list"}
+system-list-answer	{"id":12,"op":"system-list","ok":true,"complete":true,"streams":8,"list":[{"system":"0123456789abcdef0123456789abcdef","port":103,"name":"ilo","protocol":"web-oldtls","own_port":3399,"present":"both","open_min":60,"cert":{"sha384":"abababababababababababababababababababababababababababababababababababababababababababababababab","tls":"1.2"}},{"system":"fedcba9876543210fedcba9876543210","port":101,"name":"core","protocol":"ssh","own_port":3101}]}
+system-list-screen	{"id":12,"op":"system-list","ok":true,"complete":true,"streams":8,"list":[{"system":"0123456789abcdef0123456789abcdef","port":104,"name":"desk","protocol":"vnc","screen":{"user":true,"domain":false,"sec":["vnc"],"tls":"","view_only":false}}]}
+system-changed	{"op":"system-changed"}
+system-cert	{"id":13,"op":"system-cert","user":"bob","level":"use","port":103,"system":"0123456789abcdef0123456789abcdef","shown":{"sha384":"abababababababababababababababababababababababababababababababababababababababababababababababab","tls":"1.2","cert":"MIIB"}}
+system-cert-sec	{"id":13,"op":"system-cert","user":"bob","level":"use","port":104,"system":"0123456789abcdef0123456789abcdef","shown":{"sec":["vnc","none"]}}
+system-cert-empty	{"id":13,"op":"system-cert","user":"bob","level":"use","port":104,"system":"0123456789abcdef0123456789abcdef","shown":{"cert":"","sec":["vnc"]}}
+neighbours	{"id":14,"op":"neighbours","user":"bob","level":"manage"}

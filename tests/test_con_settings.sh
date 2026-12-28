@@ -22,15 +22,8 @@ EOS
 printf '#!/bin/sh\necho "S70console $*" >> "%s/calls"\n' "$T" > "$T/bin/S70"
 printf '#!/bin/sh\n[ -f "%s/mounted" ]\n' "$T" > "$T/bin/mountpoint"
 chmod +x "$T/bin/"*
-# The running service, as /proc shows it: only it is stopped after a restore (its start
-# script's loop starts it again); console-sync, which puts the restored network settings
-# on trial, goes on running.
-mkdir -p "$T/proc/301" "$T/proc/302"
-printf '/usr/sbin/con-consoled\0-state\0/var/lib/con-ng/console\0-ports\0/dev/ttyM%%d\0-listen\0:443\0' > "$T/proc/301/cmdline"
-printf '/bin/sh\0/usr/lib/con-ng/console-sync\0' > "$T/proc/302/cmdline"
-printf '#!/bin/sh\necho "kill $*" >> "%s/calls"\n' "$T" > "$T/bin/killrec"; chmod +x "$T/bin/killrec"
 run() { : > "$T/calls"; printf '%s\n' "${answer:-restore}" | PATH="$T/bin:$PATH" CON_NG_CONSOLED="$T/bin/consoled" CON_NG_STATE_DIR="$T/state" \
-    CON_NG_CARD_MNT="$T/card" CON_NG_S70="$T/bin/S70" CON_NG_PROC="$T/proc" CON_NG_KILL="$T/bin/killrec" sh "$tool" "$@" > "$T/out" 2>&1; rc=$?; }
+    CON_NG_CARD_MNT="$T/card" CON_NG_S70="$T/bin/S70" sh "$tool" "$@" > "$T/out" 2>&1; rc=$?; }
 touch "$T/mounted"
 echo a > "$T/card/con-ng-settings/settings-20261201-100000.tar.gz"
 echo b > "$T/card/con-ng-settings/settings-20261203-100000.tar.gz"
@@ -41,10 +34,23 @@ grep -q "^consoled -state $T/state settings-backup $T/card/con-ng-settings/setti
 run restore "$T/card/con-ng-settings/settings-20261203-100000.tar.gz"
 [ "$rc" = 0 ] || fail "restore: rc $rc: $(cat "$T/out")"
 grep -q "^consoled -state $T/state settings-restore $T/card/con-ng-settings/settings-20261203-100000.tar.gz" "$T/calls" || fail "restore: not given to the program"
-grep -q "^kill 301$" "$T/calls" || fail "restore: the service was not stopped (to start again): $(cat "$T/calls")"
-grep -q "^kill 302\|^S70console" "$T/calls" && fail "restore: console-sync stopped too (the network settings would not go on trial)"
+grep -q "^S70console" "$T/calls" && fail "restore: console-sync stopped too (the network settings would not go on trial)"
+grep -q "restores: nothing (they, and the rights of the users who stay, are left as they are)" "$T/out" || fail "restore: not said that the systems stay: $(cat "$T/out")"
+grep -q "Users who are not in it are gone" "$T/out" || fail "restore: not said that users go: $(cat "$T/out")"
+grep -q "settings-restore $T/card/con-ng-settings/settings-20261203-100000.tar.gz$" "$T/calls" || fail "restore: something was chosen that was not asked for: $(cat "$T/calls")"
+run restore "$T/card/con-ng-settings/settings-20261203-100000.tar.gz" systems-settings usb-rights
+grep -q "settings-restore $T/card/con-ng-settings/settings-20261203-100000.tar.gz systems-settings usb-rights$" "$T/calls" || fail "restore: the choices were not given to the program: $(cat "$T/calls")"
+grep -q "restores: systems-settings usb-rights" "$T/out" || fail "restore: the choices not said: $(cat "$T/out")"
+run restore "$T/card/con-ng-settings/settings-20261203-100000.tar.gz" systems
+[ "$rc" = 2 ] && [ ! -s "$T/calls" ] || fail "restore: a choice nobody knows: rc $rc, $(cat "$T/calls")"
 answer=no; run restore "$T/card/con-ng-settings/settings-20261203-100000.tar.gz"; answer=
 grep -q settings-restore "$T/calls" && fail "restore, not confirmed: done all the same"
+f=$T/card/con-ng-settings/settings-20261203-100000.tar.gz
+for order in "-y restore $f usb-rights" "restore -y $f usb-rights" "restore $f usb-rights -y"; do
+    # shellcheck disable=SC2086
+    answer=no; run $order; answer=
+    [ "$rc" = 0 ] && grep -q "settings-restore $f usb-rights$" "$T/calls" || fail "$order: rc $rc, $(cat "$T/calls" "$T/out")"
+done
 touch "$T/bad"; run -y restore "$T/card/con-ng-settings/settings-20261203-100000.tar.gz"
 [ "$rc" != 0 ] && ! grep -q "^S70console" "$T/calls" || fail "a bad backup: rc $rc, the service touched: $(cat "$T/calls")"
 rm -f "$T/bad" "$T/mounted"; run backup

@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Tue, 22 Dec 2026 00:00:02 +0000
+Subject: [PATCH] ARM: mach-types: im42xx's config symbol is MACH_IM42xx, so
+ machine_is_im42xx() is true on an IM42xx build (it was always 0: mach-types
+ tested CONFIG_MACH_IM42XX, Kconfig defines CONFIG_MACH_IM42xx)
+
+---
+ arch/arm/tools/mach-types | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm/tools/mach-types b/arch/arm/tools/mach-types
+index 9e74c7ff6..7204a441b 100644
+--- a/arch/arm/tools/mach-types
++++ b/arch/arm/tools/mach-types
+@@ -219,7 +219,7 @@ fsg			MACH_FSG		FSG			1091
+ at91sam9260ek		MACH_AT91SAM9260EK	AT91SAM9260EK		1099
+ glantank		MACH_GLANTANK		GLANTANK		1100
+ n2100			MACH_N2100		N2100			1101
+-im42xx			MACH_IM42XX		IM42XX			1105
++im42xx			MACH_IM42xx		IM42XX			1105
+ qt2410			MACH_QT2410		QT2410			1108
+ kixrp435		MACH_KIXRP435		KIXRP435		1109
+ cc9p9360dev		MACH_CC9P9360DEV	CC9P9360DEV		1114

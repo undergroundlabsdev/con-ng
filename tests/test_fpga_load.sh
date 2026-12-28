@@ -13,13 +13,15 @@ failures=0
 fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
 
 mkdir -p "$T/bin"
-# mount -t ext2 -o ro,noexec,nodev,nosuid DEV DIR, and nothing else. "Mounting" copies the
+# mount -t ext4 -o ro,noload,noexec,nodev,nosuid DEV DIR, and nothing else (noload: the
+# journal is not replayed; this runs before the settings are checked, and in rescue mode
+# the device itself may be read-only). "Mounting" copies the
 # stand-in partition's files into DIR and leaves a marker there.
 cat > "$T/bin/mount" <<'EOS'
 #!/bin/sh
 echo "mount $*" >> "$CALLS"
-[ $# -eq 6 ] && [ "$1" = -t ] && [ "$2" = ext2 ] && [ "$3" = -o ] &&
-    [ "$4" = ro,noexec,nodev,nosuid ] || { echo "mount: bad arguments: $*" >&2; exit 2; }
+[ $# -eq 6 ] && [ "$1" = -t ] && [ "$2" = ext4 ] && [ "$3" = -o ] &&
+    [ "$4" = ro,noload,noexec,nodev,nosuid ] || { echo "mount: bad arguments: $*" >&2; exit 2; }
 [ "$MOUNT_MODE" = fail ] && { echo "mount: mounting $5 on $6 failed" >&2; exit 1; }
 [ -d "$6" ] || { echo "mount: no mount point $6" >&2; exit 1; }
 [ ! -e "$6/.mounted" ] || { echo "mount: $5 already mounted on $6" >&2; exit 1; }
@@ -64,7 +66,7 @@ fresh() {
     echo design > "$T/part/fpga/multi1_rev1.jam"
     : > "$T/dev-sda2"; : > "$T/calls"; : > "$T/mounts"
     : > "$T/ttyM0"; : > "$T/ttyM15"; chmod 600 "$T/ttyM0" "$T/ttyM15"
-    mount_mode=ok fpga_mode=ok online_mode=ok offline_mode=ok
+    mount_mode=ok fpga_mode=ok online_mode=ok offline_mode=ok keepdir=$T/keep/fpga
 }
 run() {
     rc=0
@@ -73,7 +75,7 @@ run() {
         CON_NG_FPGA_BIN="$T/bin/slc-fpga" CON_NG_FPGA_MNT="$T/run/stock" CON_NG_CARD_LAYOUT="$T/bin/layout" \
         CON_NG_FPGA_STATE="$T/dev-sda2" CON_NG_FPGA_LOCAL="$T/local/multi1_rev1.jam" \
         CON_NG_CARD_LAYOUT="$T/bin/layout" LAYOUT="${layout:-new}" \
-        CON_NG_FPGA_EEPROM="$T/eeprom" CON_NG_FPGA_MOUNTS="$T/mounts" CON_NG_FPGA_TMP="$T" CON_NG_FPGA_WAIT=0 CON_NG_FPGA_TTYS="$T/ttyM*" CON_NG_FPGA_TTYGROUP="$mygroup" \
+        CON_NG_FPGA_EEPROM="$T/eeprom" CON_NG_FPGA_MOUNTS="$T/mounts" CON_NG_FPGA_TMP="$T" CON_NG_FPGA_KEEP="$keepdir" CON_NG_FPGA_WAIT=0 CON_NG_FPGA_TTYS="$T/ttyM*" CON_NG_FPGA_TTYGROUP="$mygroup" \
         sh "$script" 2>&1) || rc=$?
 }
 mygroup=$(id -gn)
@@ -94,14 +96,14 @@ tidy() {
 # The state mounted already (S50sshd mounts it for the unit's SSH key): the file is read
 # from there, nothing mounted again (a second, read-only mount of it is refused).
 fresh; mkdir -p "$T/statefs/fpga"; echo design > "$T/statefs/fpga/multi1_rev1.jam"
-echo "$T/dev-sda2 $T/statefs ext2 rw,sync 0 0" > "$T/mounts"; run; tidy "state mounted"
+echo "$T/dev-sda2 $T/statefs ext4 rw,sync 0 0" > "$T/mounts"; run; tidy "state mounted"
 case "$out" in "fpga: loaded "*) ;; *) fail "state mounted: $out" ;; esac
 grep -q '^mount ' "$T/calls" && fail "state mounted: mounted again: $(cat "$T/calls")"
 grep -qx "slc-fpga load $T/statefs/fpga/multi1_rev1.jam" "$T/calls" || fail "state mounted: not loaded from it: $(cat "$T/calls")"
 [ "$(cat "$T/statefs/fpga/multi1_rev1.jam" 2>/dev/null)" = design ] || fail "state mounted: the state was touched"
 fresh; run; tidy success
 [ "$out" = "fpga: loaded board_id=1 fpga_rev=13 load_ms=41234 ports=online" ] || fail "success: $out"
-grep -qx "mount -t ext2 -o ro,noexec,nodev,nosuid $T/dev-sda2 $T/run/stock" "$T/calls" || fail "success: mount call: $(cat "$T/calls")"
+grep -qx "mount -t ext4 -o ro,noload,noexec,nodev,nosuid $T/dev-sda2 $T/run/stock" "$T/calls" || fail "success: mount call: $(cat "$T/calls")"
 grep -qx "slc-fpga load $T/run/stock/fpga/multi1_rev1.jam" "$T/calls" || fail "success: loader call"
 # The ports are taken offline before the chip is touched and brought online after the
 # partition is unmounted again.
@@ -169,13 +171,17 @@ for sig in TERM; do
     PATH="$T/bin:$PATH" CALLS="$T/calls" PART="$T/part" MOUNT_MODE=ok FPGA_MODE=slow TMPDIR="$T/tmp" \
         ONLINE_MODE=ok OFFLINE_MODE=ok MNT="$T/run/stock" \
         CON_NG_FPGA_BIN="$T/bin/slc-fpga" CON_NG_FPGA_MNT="$T/run/stock" CON_NG_CARD_LAYOUT="$T/bin/layout" \
-        CON_NG_FPGA_TMP="$T/tmp" CON_NG_FPGA_WAIT=0 sh "$script" > "$T/out" 2>&1 &
+        CON_NG_FPGA_STATE="$T/dev-sda2" CON_NG_FPGA_LOCAL="$T/local/multi1_rev1.jam" LAYOUT="${layout:-new}" \
+        CON_NG_FPGA_EEPROM="$T/eeprom" CON_NG_FPGA_MOUNTS="$T/mounts" \
+        CON_NG_FPGA_TTYS="$T/ttyM*" CON_NG_FPGA_TTYGROUP="$mygroup" \
+        CON_NG_FPGA_TMP="$T/tmp" CON_NG_FPGA_KEEP="$keepdir" CON_NG_FPGA_WAIT=0 sh "$script" > "$T/out" 2>&1 &
     pid=$!
     i=0; while [ ! -e "$T/run/stock/.mounted" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
     kill -$sig $pid; rc=0; wait $pid || rc=$?
     out=$(cat "$T/out"); tidy "script gets $sig"
     [ "$out" = "fpga: FAILED interrupted" ] || fail "script gets $sig: $out"
     [ -z "$(ls -A "$T/tmp")" ] || fail "script gets $sig: left $(ls -A "$T/tmp") behind"
+    [ -z "$(ls -A "$keepdir" 2>/dev/null)" ] || fail "script gets $sig: a design file was kept though nothing was loaded: $(ls -A "$keepdir")"
 done
 
 # The script never asks for a writable mount, whatever happens.
@@ -210,6 +216,41 @@ fresh; layout=old; run; tidy "old layout, nothing in the system"
 [ "$out" = "fpga: FAILED no design file in the system (and none kept on this card's layout)" ] || fail "old layout: $out"
 grep -q '^mount' "$T/calls" && fail "old layout: something was mounted: $(cat "$T/calls")"
 layout=
+
+# The design file is kept in RAM after a load that worked (review C1, 2026-12-09): the only
+# copy on the card is on the settings, and con-reset, which makes unmountable settings
+# again, puts it back from here. Whichever place the file came from; private to root;
+# written under another name and renamed; rev0 with it where there is one.
+kept() {
+    [ "$(stat -c %a "$T/keep/fpga" 2>/dev/null)" = 700 ] || fail "$1: the kept copy's directory is not there, mode 700"
+    [ "$(cat "$T/keep/fpga/multi1_rev1.jam" 2>/dev/null)" = design ] || fail "$1: the design file was not kept"
+    [ "$(stat -c %a "$T/keep/fpga/multi1_rev1.jam" 2>/dev/null)" = 600 ] || fail "$1: the kept copy is not mode 600"
+    [ "$(ls -A "$T/keep/fpga" | grep -cv '^multi1_rev[01]\.jam$')" = 0 ] || fail "$1: something else was left beside the kept copy: $(ls -A "$T/keep/fpga")"
+}
+fresh; echo rev0 > "$T/part/fpga/multi1_rev0.jam"; run; tidy "kept, from the settings (mounted here)"
+[ "$out" = "fpga: loaded board_id=1 fpga_rev=13 load_ms=41234 ports=online" ] || fail "kept, from the settings: $out"
+kept "kept, from the settings (mounted here)"
+[ "$(cat "$T/keep/fpga/multi1_rev0.jam" 2>/dev/null)" = rev0 ] || fail "kept, from the settings: rev0 was not kept with it"
+fresh; mkdir -p "$T/statefs/fpga"; echo design > "$T/statefs/fpga/multi1_rev1.jam"
+echo "$T/dev-sda2 $T/statefs ext4 rw,sync 0 0" > "$T/mounts"; run; tidy "kept, settings mounted already"
+kept "kept, settings mounted already"
+[ ! -e "$T/keep/fpga/multi1_rev0.jam" ] || fail "kept, settings mounted already: a rev0 file from nowhere"
+fresh; mkdir -p "$T/local"; echo design > "$T/local/multi1_rev1.jam"; run; tidy "kept, from the system"
+kept "kept, from the system"
+# An older kept copy is replaced whole.
+fresh; mkdir -p "$T/keep/fpga"; echo old > "$T/keep/fpga/multi1_rev1.jam"; chmod 644 "$T/keep/fpga/multi1_rev1.jam"; chmod 755 "$T/keep/fpga"; run; tidy "kept, an older copy there"
+kept "kept, an older copy there"
+# A rev0 unit with only its own file: that one is kept.
+fresh; eeprom "001"; rm "$T/part/fpga/multi1_rev1.jam"; echo rev0 > "$T/part/fpga/multi1_rev0.jam"; run; tidy "kept, rev0 only"
+[ "$(cat "$T/keep/fpga/multi1_rev0.jam" 2>/dev/null)" = rev0 ] || fail "kept, rev0 only: not kept"
+# Nothing is kept from a load that failed, or when there was no file.
+fresh; fpga_mode=confdone; run; tidy "not kept after a failed load"
+[ -z "$(ls -A "$T/keep/fpga" 2>/dev/null)" ] || fail "a design file was kept after a failed load"
+# The copy cannot be kept: the load is still a load, the ports come online, and the line says so.
+fresh; : > "$T/keep"; run; tidy "cannot keep"
+case "$out" in "fpga: loaded board_id=1 fpga_rev=13 load_ms=41234 ports=online"*"not kept"*) ;; *) fail "cannot keep: $out" ;; esac
+grep -qx 'slc-fpga online' "$T/calls" || fail "cannot keep: the ports were not brought online"
+ttys_open || fail "cannot keep: the ports were not given to the group"
 
 [ "$failures" = 0 ] || { echo "$failures failure(s)"; exit 1; }
 echo PASS

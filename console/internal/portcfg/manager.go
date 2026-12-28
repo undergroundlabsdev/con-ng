@@ -8,8 +8,11 @@ import (
 	"time"
 
 	"con-ng/console/internal/alert"
+	"con-ng/console/internal/auth"
 	"con-ng/console/internal/hub"
+	"con-ng/console/internal/portlabel"
 	"con-ng/console/internal/portlog"
+	"con-ng/console/internal/snapshot"
 )
 
 // Manager holds the ports' settings while the service runs: it applies a change to the
@@ -20,12 +23,21 @@ type Manager struct {
 	log    func(string)
 	beyond map[int]Config // ports the file has beyond the hubs: kept as they are
 
-	set  sync.Mutex // one change at a time
-	mu   sync.Mutex // cfgs and logs, held only to read or replace them: readers never wait for a change
-	cfgs []Config
+	// Write keeps the settings' file in Set (nil: Save); the tests' slow disk. Set before
+	// the first change.
+	Write func(path string, cs []Config) error
 
-	logDir string         // the log storage; "" for none
+	set    sync.Mutex // one change at a time
+	frozen bool       // no change any more (Freeze); by set
+	mu     sync.Mutex // cfgs and logs, held only to read or replace them: readers never wait for a change
+	cfgs   []Config
+
+	logDir string         // the log storage; "" for none (or not ready yet)
 	logs   []*portlog.Log // each port's log, nil while it is not logged
+
+	ending *portlog.Ending // End's; under set
+
+	sys Syslog // where the lines of the ports set to syslog go (nil before Syslog)
 
 	watches []*alert.Watch // each port's alert watch (nil before Alerts)
 	alertQ  chan func()
@@ -34,6 +46,26 @@ type Manager struct {
 	// OnAck, if set, is called when alerts were acknowledged: port, who, how many.
 	OnAck   func(n int, by string, count int)
 	pending []Pending // each port's alerts nobody has acknowledged
+
+	snaps *snapshot.Keeper // nil before Snapshots
+}
+
+// Snapshots has k record what a port shows around its alerts. Before Alerts.
+func (m *Manager) Snapshots(k *snapshot.Keeper) {
+	m.set.Lock()
+	defer m.set.Unlock()
+	m.mu.Lock()
+	m.snaps = k
+	cfgs := m.cfgs
+	m.mu.Unlock()
+	for i, c := range cfgs {
+		m.snapshots(i+1, c)
+	}
+}
+
+// snapshots tells of port n's settings. Called with m.set held.
+func (m *Manager) snapshots(n int, c Config) {
+	m.snaps.Port(n, m.hubs[n-1], snapshot.Title(fmt.Sprintf("port %d", n), c.Name, c.Line.String()), snapshot.Serial, false)
 }
 
 // Pending is a port's alerts nobody has acknowledged yet.
@@ -41,6 +73,9 @@ type Pending struct {
 	Count int       `json:"count"`
 	Last  string    `json:"last"` // the last one's text
 	At    time.Time `json:"at"`   // and when
+	// Snapshot is the last one's (package snapshot), or "none" and Why. The unit's page only.
+	Snapshot string `json:"snapshot,omitempty"`
+	Why      string `json:"why,omitempty"`
 }
 
 // Pending returns port n's unacknowledged alerts.
@@ -70,6 +105,9 @@ func (m *Manager) Ack(n int, by string, seen int) {
 	}
 	m.mu.Unlock()
 	if had > 0 {
+		if m.Pending(n).Count == 0 {
+			m.snaps.Seen(n)
+		}
 		m.log(fmt.Sprintf("alerts on port %d acknowledged by %s (%d)", n, by, had))
 		if m.OnAck != nil {
 			m.OnAck(n, by, had)
@@ -101,6 +139,36 @@ func (m *Manager) alertFor(n int, text string) {
 	}
 }
 
+// Syslog takes the ports' lines to the syslog server (portsyslog.Sender's part of it).
+type Syslog interface {
+	Logger(n int) hub.Logger
+	Dropped(n int) uint64 // how many of port n's lines were not sent, since the start
+	Forget(n int)         // port n was switched on or off: a line begun is dropped
+}
+
+// Syslog starts sending the lines of each port that is set to.
+func (m *Manager) Syslog(to Syslog) {
+	m.set.Lock()
+	defer m.set.Unlock()
+	m.mu.Lock()
+	m.sys = to
+	m.mu.Unlock()
+	for n := range m.hubs {
+		m.connect(n + 1)
+	}
+}
+
+// SyslogDropped is how many of port n's lines were not sent to the syslog server.
+func (m *Manager) SyslogDropped(n int) uint64 {
+	m.mu.Lock()
+	to := m.sys
+	m.mu.Unlock()
+	if to == nil {
+		return 0
+	}
+	return to.Dropped(n)
+}
+
 // Logs starts keeping the ports' logs in dir (the log storage), each port whose settings
 // do not turn its log off.
 func (m *Manager) Logs(dir string) {
@@ -116,6 +184,68 @@ func (m *Manager) Logs(dir string) {
 	}
 }
 
+// LogsWait is Logs for storage that is not ready yet (the card is still being checked): what
+// the ports send is kept (portlog.NewWaiting) until LogsReady. LogDir is "" until then.
+func (m *Manager) LogsWait() {
+	m.set.Lock()
+	defer m.set.Unlock()
+	m.mu.Lock()
+	m.logs = make([]*portlog.Log, len(m.hubs))
+	cfgs := m.cfgs
+	m.mu.Unlock()
+	for i, c := range cfgs {
+		m.logging(i+1, !c.LogOff)
+	}
+}
+
+// LogsReady ends LogsWait: the storage is in dir, and what was kept is written there; "":
+// there is none after all, and nothing is logged. Storage may still come after that (dir,
+// once): the ports are logged from then on.
+func (m *Manager) LogsReady(dir string) {
+	m.set.Lock()
+	defer m.set.Unlock()
+	if dir == "" {
+		for n := range m.hubs {
+			m.logging(n+1, false)
+		}
+		m.mu.Lock()
+		m.logs = nil
+		m.mu.Unlock()
+		return
+	}
+	m.mu.Lock()
+	m.logDir = dir
+	if m.logs == nil {
+		m.logs = make([]*portlog.Log, len(m.hubs))
+		cfgs := m.cfgs
+		m.mu.Unlock()
+		for i, c := range cfgs {
+			m.logging(i+1, !c.LogOff)
+		}
+		return
+	}
+	defer m.mu.Unlock()
+	for _, l := range m.logs {
+		if l != nil {
+			l.Ready(dir)
+		}
+	}
+}
+
+// LogState is how the ports' logging is: "on" (there is log storage), "checking" (LogsWait)
+// or "off" (none).
+func (m *Manager) LogState() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case m.logDir != "":
+		return "on"
+	case m.logs != nil:
+		return "checking"
+	}
+	return "off"
+}
+
 // LogDir is the log storage, "" if there is none.
 func (m *Manager) LogDir() string {
 	m.mu.Lock()
@@ -126,21 +256,29 @@ func (m *Manager) LogDir() string {
 // logging starts or stops port n's log. Called with m.set held.
 func (m *Manager) logging(n int, on bool) {
 	m.mu.Lock()
-	if m.logDir == "" || m.logs == nil {
+	if m.logs == nil {
 		m.mu.Unlock()
 		return
 	}
 	cur := m.logs[n-1]
 	switch {
 	case on && cur == nil:
-		m.logs[n-1] = portlog.New(m.logDir, n)
+		if m.logDir == "" { // LogsWait
+			m.logs[n-1] = portlog.NewWaiting(n)
+		} else {
+			m.logs[n-1] = portlog.New(m.logDir, n)
+		}
 		m.mu.Unlock()
 		m.connect(n)
 	case !on && cur != nil:
 		m.logs[n-1] = nil
 		m.mu.Unlock()
 		m.connect(n) // the hub lets the log go before it is closed
-		cur.Close()
+		if m.ending == nil {
+			cur.Close()
+		} else {
+			m.ending.End(n, cur)
+		}
 	default:
 		m.mu.Unlock()
 	}
@@ -176,12 +314,16 @@ func (m *Manager) watching(n int, c Config) {
 		m.mu.Unlock()
 		return
 	}
+	m.watches[n-1].Stop()
 	m.watches[n-1] = alert.New(c.Alerts, func(text string) { m.alertFor(n, text) })
+	if snaps := m.snaps; snaps != nil {
+		m.watches[n-1].Place(m.hubs[n-1].Pos, func(line uint64, text string) { snaps.Alert(n, line, text) })
+	}
 	m.mu.Unlock()
 	m.connect(n)
 }
 
-// connect gives port n's hub its log and its watch, both, either or neither.
+// connect gives port n's hub its log, its watch and its way to the syslog server, those it has.
 func (m *Manager) connect(n int) {
 	m.mu.Lock()
 	var t tee
@@ -190,6 +332,9 @@ func (m *Manager) connect(n int) {
 	}
 	if m.watches != nil && m.watches[n-1] != nil {
 		t = append(t, m.watches[n-1])
+	}
+	if m.sys != nil && m.cfgs[n-1].Syslog {
+		t = append(t, m.sys.Logger(n))
 	}
 	m.mu.Unlock()
 	if len(t) == 0 {
@@ -214,10 +359,18 @@ func (t tee) Event(s string) {
 	}
 }
 
+// Typed and Opened are hub.Typist's.
+func (t tee) Typed(b []byte) { hub.TellTyped(b, t...) }
+func (t tee) Opened()        { hub.TellOpened(t...) }
+
 // Close stops the logs, writing out what is waiting.
-func (m *Manager) Close() {
+func (m *Manager) Close() { m.End(nil) }
+
+// End is Close at the service's end: e ends the logs, and is to be waited for.
+func (m *Manager) End(e *portlog.Ending) {
 	m.set.Lock()
 	defer m.set.Unlock()
+	m.ending = e
 	for n := range m.hubs {
 		m.logging(n+1, false)
 	}
@@ -234,6 +387,7 @@ func NewManager(path string, hubs []*hub.Hub, cfgs []Config, log func(string)) (
 			return nil, fmt.Errorf("port %d: %w", i+1, err)
 		}
 		hubs[i].SetIdle(time.Duration(c.IdleMin) * time.Minute)
+		hubs[i].Logged(!c.LogOff)
 	}
 	_, beyond, err := loadAll(path, len(hubs))
 	if err != nil {
@@ -255,12 +409,24 @@ func (m *Manager) Get(n int) (Config, bool) {
 	return m.cfgs[n-1], true
 }
 
-// Label is what a port is called: its name, or "port N".
+// Label is what a port is called: its name, or "port N" (a defined system without one:
+// its label, "NET-A").
 func Label(n int, c Config) string {
 	if c.Name != "" {
 		return c.Name
 	}
+	if portlabel.IsSystem(n) {
+		return portlabel.Label(n)
+	}
 	return fmt.Sprintf("port %d", n)
+}
+
+// Freeze (on) refuses changes from now on: a restore writes the settings' file, and the service
+// is about to start again.
+func (m *Manager) Freeze(on bool) {
+	m.set.Lock()
+	defer m.set.Unlock()
+	m.frozen = on
 }
 
 // Set gives port n new settings, on behalf of the user by. The port gets them first; if
@@ -274,6 +440,9 @@ func (m *Manager) Set(n int, c Config, by string) error {
 	defer m.set.Unlock()
 	if n < 1 || n > len(m.hubs) {
 		return fmt.Errorf("there is no port %d", n)
+	}
+	if m.frozen {
+		return auth.ErrRestored
 	}
 	m.mu.Lock()
 	next := append([]Config(nil), m.cfgs...)
@@ -300,7 +469,11 @@ func (m *Manager) Set(n int, c Config, by string) error {
 	if err := h.Configure(c.Line, c.Off, notice); err != nil {
 		return fmt.Errorf("the port refused the settings: %w", err)
 	}
-	if err := Save(m.path, all); err != nil {
+	write := m.Write
+	if write == nil {
+		write = Save
+	}
+	if err := write(m.path, all); err != nil {
 		h.Configure(old.Line, old.Off, "")
 		return fmt.Errorf("the settings were not kept: %w", err)
 	}
@@ -308,9 +481,20 @@ func (m *Manager) Set(n int, c Config, by string) error {
 	m.cfgs = next
 	m.mu.Unlock()
 	h.SetIdle(time.Duration(c.IdleMin) * time.Minute)
+	h.Logged(!c.LogOff)
 	m.logging(n, !c.LogOff)
+	m.snapshots(n, c)
 	if c.Alerts != nil || old.Alerts != nil || c.Name != old.Name {
 		m.watching(n, c)
+	}
+	if c.Syslog != old.Syslog {
+		m.connect(n)
+		m.mu.Lock()
+		to := m.sys
+		m.mu.Unlock()
+		if to != nil {
+			to.Forget(n)
+		}
 	}
 	state := "on"
 	if c.Off {

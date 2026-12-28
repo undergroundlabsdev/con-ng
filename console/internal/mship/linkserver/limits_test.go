@@ -130,7 +130,7 @@ func TestEnrolPerHour(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, csr := newCSR(t, "unit-1")
-	if rep := e.enrolRaw("unit-1", "0000-0000-0000-0000", csr); !strings.Contains(rep.Error, "enrolment refused") {
+	if rep := e.enrolRaw("unit-1", "0000-0000-0000-0000", csr); !strings.Contains(rep.Error, "join refused") {
 		t.Fatalf("a wrong code answered %+v", rep)
 	}
 	e.enrol("unit-2")

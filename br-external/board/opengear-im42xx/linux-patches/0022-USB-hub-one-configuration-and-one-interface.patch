@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] USB: hub: refuse a hub with more than one configuration or interface
+
+The hub driver takes the data of the device's first interface for its own.
+Where a hub is a later interface, that is another driver's (usb-storage, a
+serial driver), and the kernel follows pointers in it that are none. Such a
+hub is against the USB 2.0 specification: a device made to do harm.
+
+Upstream 2240fed37afb ("USB: hub: Ignore non-compliant devices with too many
+configs or interfaces"), word for word.
+---
+--- a/drivers/usb/core/hub.c
++++ b/drivers/usb/core/hub.c
+@@ -1782,6 +1782,17 @@
+ 	hdev = interface_to_usbdev(intf);
+ 
+ 	/*
++	 * The USB 2.0 spec prohibits hubs from having more than one
++	 * configuration or interface, and we rely on this prohibition.
++	 * Refuse to accept a device that violates it.
++	 */
++	if (hdev->descriptor.bNumConfigurations > 1 ||
++			hdev->actconfig->desc.bNumInterfaces > 1) {
++		dev_err(&intf->dev, "Invalid hub with more than one config or interface\n");
++		return -EINVAL;
++	}
++
++	/*
+ 	 * Set default autosuspend delay as 0 to speedup bus suspend,
+ 	 * based on the below considerations:
+ 	 *

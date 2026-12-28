@@ -99,3 +99,33 @@ func TestPeerUID(t *testing.T) {
 		t.Error("a pipe has a peer uid")
 	}
 }
+
+// What the rest of the program makes meanwhile has the mode it asks for.
+func TestListenLeavesTheUmask(t *testing.T) {
+	dir := t.TempDir()
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		for i := range 2000 {
+			if l, err := Listen(filepath.Join(dir, "a.sock"), 0o600); err != nil {
+				t.Errorf("round %d: %v", i, err)
+				return
+			} else {
+				l.Close()
+			}
+		}
+	}()
+	for i := 0; ; i++ {
+		select {
+		case <-over:
+			return
+		default:
+		}
+		d := filepath.Join(dir, "d")
+		os.Mkdir(d, 0o750)
+		if fi, err := os.Stat(d); err != nil || fi.Mode().Perm() != 0o750 {
+			t.Fatalf("folder %d: %v, %v", i, fi.Mode().Perm(), err)
+		}
+		os.Remove(d)
+	}
+}

@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# For console-sync (root's; read with "."), the same file on both boards: the two programs behind the
+# systems that are reached through a TCP port of this unit (web pages, TLS, TCP).
+#
+# con-proxyd listens on those ports while somebody has one open, con-proxydial connects to the
+# devices. They run only in an image that has both, and only while such a system is defined: the
+# service says so by the file proxied in its folder. Each opens its socket as root in
+# $RUN/proxy and then runs as an account of its own, conproxy and condial, in no other group, with limits
+# that it sets itself; it looks at who connects, so the folder may be entered by all.
+#
+# One that has ended is started again: after 5 s, and later each time (5 minutes at most), from the
+# beginning again when it has run for 10 minutes. A stop of the console service ends them, once
+# the service has closed what was open (proxies_stop).
+#
+# While con-update writes a bank they are ended too, for their memory ($RUN/updating is its "PID START").
+#
+# PROXYD_LIMITS and PROXYDIAL_LIMITS (console-sync's, before it reads this): a board's own, where it has too
+# little memory for the programs' own ones.
+#
+# $RUN/NAME.run is "PID START SINCE TRIES": the process, when it started (/proc/PID/stat, so that a
+# number that another process has by now is never taken for it), the uptime then, and how often in a row.
+PROXYD=${CON_NG_PROXYD:-/usr/libexec/con-ng/con-proxyd}
+PROXYDIAL=${CON_NG_PROXYDIAL:-/usr/libexec/con-ng/con-proxydial}
+
+# proxy_born PID: "born", when that process started, in clock ticks since the start of the unit; false if there is none
+proxy_born() {
+    born=""
+    { read -r line < "$PROC/$1/stat"; } 2> /dev/null || return 1
+    # shellcheck disable=SC2086 # the fields after the name, which may have spaces and brackets in it
+    set -- ${line##*) }
+    [ $# -ge 20 ] && [ "$1" != Z ] || return 1
+    born=${20}
+}
+
+# proxy_runs NAME: pid, since and tries from its file; false if it does not run
+proxy_runs() {
+    pid="" start="" since="" tries=""
+    { read -r pid start since tries < "$RUN/$1.run"; } 2> /dev/null
+    for v in "$pid" "$start" "$since" "$tries"; do
+        case "$v" in '' | *[!0-9]* | 0?* | ???????????????*) pid="" since=0 tries=0; return 1 ;; esac
+    done
+    proxy_born "$pid" && [ "$born" = "$start" ]
+}
+
+# proxy_keep NAME PROGRAM ARGUMENTS...: it runs, or is started when it is time
+proxy_keep() {
+    name=$1
+    shift
+    if proxy_runs "$name"; then return 0; fi
+    at=$(now)
+    if [ -n "$pid" ]; then # it had been started
+        [ $((at - since)) -lt 600 ] || tries=0
+        pause=300
+        [ "$tries" -ge 6 ] || pause=$((5 << tries))
+        [ $((at - since)) -ge $pause ] || return 0
+        why=$(tail -n 1 "$RUN/$name.log" 2> /dev/null | tr -cd ' -~' | head -c 200)
+        logger -t console "$name (the systems' web pages and ports) had ended, and is started again: ${why:-it said nothing}"
+        tries=$((tries + 1))
+    fi
+    "$@" > /dev/null 2> "$RUN/$name.log" < /dev/null &
+    p=$!
+    proxy_born "$p" || born=0 # (gone already: the next round sees it)
+    echo "$p $born $at $tries" > "$RUN/$name.run"
+    # /run is full: no one could stop it later (it is this shell's child, so the number is its)
+    { read -r pid _ < "$RUN/$name.run"; } 2> /dev/null && [ "$pid" = "$p" ] || { "$KILL" "$p" 2> /dev/null; rm -f "$RUN/$name.run"; }
+}
+
+# proxy_updating: con-update runs
+proxy_updating() {
+    p="" start=""
+    { read -r p start < "$RUN/updating"; } 2> /dev/null
+    case "$p" in '' | *[!0-9]*) return 1 ;; esac
+    proxy_born "$p" && [ "$born" = "$start" ]
+}
+
+proxies() {
+    [ -x "$PROXYD" ] && [ -x "$PROXYDIAL" ] || return 0
+    if [ ! -e "$RUN/console/proxied" ] || proxy_updating; then
+        if [ -e "$RUN/con-proxyd.run" ] || [ -e "$RUN/con-proxydial.run" ]; then proxies_stop; fi
+        return 0
+    fi
+    [ -d "$RUN/proxy" ] || install -d -o root -g root -m 0711 "$RUN/proxy"
+    # shellcheck disable=SC2086 # the limits are none, or options and their values
+    proxy_keep con-proxydial "$PROXYDIAL" -socket "$RUN/proxy/dev.sock" -service-user consoled -front-user conproxy -user condial ${PROXYDIAL_LIMITS:-}
+    # shellcheck disable=SC2086
+    proxy_keep con-proxyd "$PROXYD" -socket "$RUN/proxy/front.sock" -dial "$RUN/proxy/dev.sock" -service-user consoled -user conproxy ${PROXYD_LIMITS:-}
+}
+
+# proxies_due: between the steps of a round, which takes up to 9 s: the first start, for somebody may be waiting
+# for it (the service waits 15 s). Everything else is proxies', once in a round.
+proxies_due() {
+    [ ! -e "$RUN/console/proxied" ] || [ -e "$RUN/con-proxyd.run" ] || proxies
+}
+
+# proxies_stop: the front first, and with it every connection; then the dialler with its children. One
+# that has not ended after 2 s is killed.
+proxies_stop() {
+    for name in con-proxyd con-proxydial; do
+        if proxy_runs "$name"; then
+            "$KILL" "$pid" 2> /dev/null
+            n=0
+            while [ $n -lt 10 ] && proxy_runs "$name"; do
+                sleep 0.2
+                n=$((n + 1))
+            done
+            ! proxy_runs "$name" || "$KILL" -KILL "$pid" 2> /dev/null
+        fi
+        rm -f "$RUN/$name.run" "$RUN/$name.log"
+    done
+    rm -f "$RUN/proxy/dev.sock" "$RUN/proxy/front.sock"
+}

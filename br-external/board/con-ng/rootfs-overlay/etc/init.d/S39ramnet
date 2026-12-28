@@ -6,7 +6,12 @@
 # the files the good settings run on beside them (net-good/ on the state filesystem), and
 # they are taken from there: partition 2 on the layout of 2026-12-04, the state inside
 # partition 5 on the old one (the partition table says which: card-layout; never another
-# bank's partition, nor the stock /www). Mounted read-only, let go before the network starts.
+# bank's partition, nor the stock /www). Mounted read-only and without replaying the journal
+# (noload: the state is ext4; after a power cut a plain read-only mount replays it, and fails
+# where the device itself is read-only, as the old layout's loop device is), let go before
+# the network starts.
+# Joined sockets are joined here too, by net-join, as at any start: S40network finds them up. The
+# gateway is watched by a loop of this script's, for console-sync does not run in this copy.
 # Without them the image's own settings stay (eth0 by DHCP). From the card: nothing to do.
 MODE=${CON_NG_ROOT_MODE:-/dev/con-ng-root-mode}
 P2=${CON_NG_STATE_P2:-/dev/sda2}
@@ -15,6 +20,11 @@ LOOP=${CON_NG_RAMNET_LOOP:-/dev/loop1}
 MNT=${CON_NG_RAMNET_MNT:-/run/ramnet}
 ETCNET=${CON_NG_ETC_NET:-/etc/network/interfaces}
 RESOLV=${CON_NG_RESOLV:-/run/resolv.conf}
+ROUTES=${CON_NG_RAMNET_ROUTES:-/run/ramnet-routes}
+NETJOIN=${CON_NG_NET_JOIN:-/usr/lib/con-ng/net-join}
+RUN=${CON_NG_RUN:-/run/con-ng}
+SYSNET=${CON_NG_SYSNET:-/sys/class/net}
+FILES=${CON_NG_RAMNET_FILES:-/run/ramnet-net} # the good settings' files, for net-addr
 LAYOUTOF=${CON_NG_CARD_LAYOUT:-/usr/lib/con-ng/card-layout}
 
 [ "${1:-}" = start ] || exit 0
@@ -24,17 +34,34 @@ layout=$("$LAYOUTOF")
 mkdir -p "$MNT"
 src=
 looped=
-if [ "$layout" = new ] && [ -e "$P2" ] && mount -t ext2 -o ro "$P2" "$MNT" 2> /dev/null; then
+mode=
+if [ "$layout" = new ] && [ -e "$P2" ] && mount -t ext4 -o ro,noload "$P2" "$MNT" 2> /dev/null; then
     if [ -f "$MNT/net-good/interfaces" ]; then src=$MNT/net-good; else umount "$MNT" 2> /dev/null; fi
 fi
 if [ "$layout" = old ] && [ -e "$P5" ] && losetup -r -o 41943040 "$LOOP" "$P5" 2> /dev/null; then
     looped=yes
-    if mount -t ext2 -o ro "$LOOP" "$MNT" 2> /dev/null; then
+    if mount -t ext4 -o ro,noload "$LOOP" "$MNT" 2> /dev/null; then
         if [ -f "$MNT/net-good/interfaces" ]; then src=$MNT/net-good; else umount "$MNT" 2> /dev/null; fi
     fi
 fi
 if [ -n "$src" ]; then
-    cp "$src/interfaces" "$ETCNET"
+    if [ -s "$src/routes" ] && cp "$src/routes" "$ROUTES"; then
+        # The static routes, once a socket has come up: last in its part, after the lines that
+        # bring it up. (A lease that comes later: the DHCP client's hook con-ng-routes.)
+        awk -v r="$ROUTES" 'function end() { if (on) print "\tup /usr/lib/con-ng/net-routes " r; on = 0 }
+            !/^[ \t]+[^ \t]/ { end() }
+            { print }
+            /^iface (eth[01]|bond0) inet/ { on = 1 }
+            END { end() }' "$src/interfaces" > "$ETCNET"
+    else
+        cp "$src/interfaces" "$ETCNET"
+    fi
+    mode=$(cat "$src/joined" 2> /dev/null)
+    if [ -n "$mode" ]; then
+        mkdir -p "$FILES"
+        cp "$src/joined" "$src/ipv6" "$FILES/"
+        cp "$ETCNET" "$FILES/interfaces"
+    fi
     [ -f "$src/hostname" ] && hostname -F "$src/hostname"
     [ -f "$src/resolv.conf" ] && cp "$src/resolv.conf" "$RESOLV"
     echo "ramnet: the network starts as the good settings say"
@@ -42,4 +69,12 @@ if [ -n "$src" ]; then
 fi
 [ -n "$looped" ] && losetup -d "$LOOP" 2> /dev/null
 rmdir "$MNT" 2> /dev/null
+[ -n "$mode" ] || exit 0
+CON_NG_NET=$FILES "$NETJOIN" up "$mode" start
+# What is up now, for S40network: bond0, or eth0 alone if they could not be joined.
+awk '/^(auto|iface) / { on = ($2 == "bond0") } !on' "$FILES/interfaces" | cat - "$RUN/net.up" > "$ETCNET"
+if [ -e "$SYSNET/bond0" ]; then
+    while sleep "${CON_NG_RAMNET_EVERY:-10}" && [ -e "$SYSNET/bond0" ]; do CON_NG_NET=$FILES "$NETJOIN" watch; done \
+        > /dev/null 2>&1 < /dev/null &
+fi
 exit 0

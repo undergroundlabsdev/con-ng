@@ -7,11 +7,17 @@
 //
 // A window's header: the port's state, its label "Device – Port name (N)", its tag chips,
 // who is on it, the socket's state or why it ended (a click connects again), ☆/★ (the
-// person's bookmark) and ✕. Its footer: Break, Watch, the slow paste's progress, View (with
+// person's bookmark), ⚙ (its settings; that and the label open in a tab of their own) and ✕. Its footer: Break, Watch, the slow paste's progress, View (with
 // webterm's find box, copy and download) and Keys. A window starts watching: it sends
 // nothing, and shows no Break or Keys, until the port's answer says "use" or "manage";
 // any other answer, or none, watches. Access raised while it is open (watch to use)
-// connects it again, so that the unit's terminal takes the new level.
+// connects it again, so that the unit's terminal takes the new level. A defined system's
+// window (port 101-116, M.isSystem) has no Break, none in Keys, and no ☆.
+//
+// A USB console's window (port "usb-ID") whose adapter is pulled out stays, and asks for the same
+// adapter after 2 s, then every 10 s: first the header, and only when that says it is there the
+// socket, with ?again=1 (no use of the login: it still runs out). It never goes on with another
+// adapter. What is typed meanwhile is thrown away.
 //
 // A window opens on "ms:open" (home.js: the tree, the strip; it calls preventDefault) and
 // on ?open=ID:N (a port's link /d/ID/p/N redirects there); the open windows are kept in
@@ -94,8 +100,9 @@ var Windows = (function () {
   function create(device, port, label) {
     var key = M.winKey(device, port);
     if (open[key]) return open[key];
-    var o = { key: key, device: device, port: port, label: label || "port " + port, answer: null, marked: false,
-      watch: true, pick: false, mayType: false, gone: false, ws: null, wsAccess: null, pasting: null };
+    var o = { key: key, device: device, port: port, label: label || (M.isUSB(port) ? "USB console" : M.isSystem(port) ? M.portNumberLabel(port) : "port " + port), answer: null, marked: false,
+      watch: true, pick: false, mayType: false, gone: false, ws: null, wsAccess: null, pasting: null,
+      system: M.isSystem(port), away: false, awayTimer: null };
     o.pane = el("section", "pane win");
     o.pane.hidden = true;
     o.pane.dataset.key = key;
@@ -104,7 +111,10 @@ var Windows = (function () {
     o.mark = el("span", "pmark st-off", "○");
     o.labelEl = el("a", "plabel", o.label);
     o.labelEl.href = "/d/" + enc(device);
-    o.labelEl.title = "The device's page";
+    // In a tab of their own: leaving this page would end every open terminal.
+    o.labelEl.target = "_blank";
+    o.labelEl.rel = "noopener";
+    o.labelEl.title = "The unit's page";
     o.tags = el("span", "ptags");
     o.line = el("span", "pline");
     o.who = el("span", "pwho");
@@ -116,9 +126,19 @@ var Windows = (function () {
     o.status.addEventListener("click", function () { if (o.gone) connect(o); });
     var btns = el("span", "pbtns");
     o.star = button("star plain small", "☆");
+    o.star.hidden = o.system; // a system has no bookmark
     o.star.addEventListener("click", function () { toggleMark(o); });
     var x = button("wclose plain small", "✕", "Close this terminal");
     x.addEventListener("click", function () { close(key); });
+    if (!o.system) { // a system's settings are on the unit
+      var gear = el("a", "gear plain small", "⚙");
+      gear.href = "/d/" + enc(device) + "/p/" + port + "/settings";
+      gear.target = "_blank";
+      gear.rel = "noopener";
+      gear.title = "Settings of this port";
+      gear.setAttribute("aria-label", gear.title);
+      btns.appendChild(gear);
+    }
     btns.appendChild(o.star);
     btns.appendChild(x);
     [o.mark, o.labelEl, o.tags, o.line, o.who, o.note, o.status, btns].forEach(function (c) { head.appendChild(c); });
@@ -184,9 +204,9 @@ var Windows = (function () {
       for (var i = 0; i < d.length; i++) b[i] = d.charCodeAt(i) & 255;
       o.ws.send(b);
     });
-    SLCKeys.onPaste(o.host, o.term, function (lines, delay) { pasteSlowly(o, lines, delay); });
-    SLCKeys.attach(o.keys, { send: function (s) { sendText(o, s); }, brk: function () { sendBreak(o); },
-      paste: function (lines, delay) { pasteSlowly(o, lines, delay); }, done: function () { o.term.focus(); } });
+    SLCKeys.onPaste(o.host, function (lines, delay) { pasteSlowly(o, lines, delay); });
+    SLCKeys.attach(o.keys, { send: function (s) { sendText(o, s); }, brk: o.system ? null : function () { sendBreak(o); },
+      done: function () { o.term.focus(); } });
 
     open[key] = o;
     order.push(key);
@@ -213,15 +233,20 @@ var Windows = (function () {
     o.gone = false;
     o.wsAccess = o.answer ? o.answer.access : null;
     status(o, text || "connecting…");
-    var ws = new WebSocket("wss://" + location.host + "/ws/d/" + enc(o.device) + "/p/" + o.port);
+    var ws = new WebSocket("wss://" + location.host + "/ws/d/" + enc(o.device) + "/p/" + o.port + (o.away ? "?again=1" : ""));
     ws.binaryType = "arraybuffer";
     o.ws = ws;
-    ws.onopen = function () { if (o.ws === ws) status(o, "live", "live"); };
+    ws.onopen = function () { if (o.ws !== ws) return; back(o); status(o, "live", "live"); };
     ws.onmessage = function (ev) { if (o.ws === ws && ev.data instanceof ArrayBuffer) o.term.write(new Uint8Array(ev.data)); };
     ws.onclose = function (ev) {
       if (o.ws !== ws) return; // closed here (✕, the session's end), or replaced
       o.gone = true;
       if (o.pasting) o.pasting.stop(); // the rest must not go to a later session, with a hole
+      if (M.isUSB(o.port) && (M.isAway(ev.reason) || (o.away && !ev.reason))) {
+        wentAway(o);
+        return;
+      }
+      back(o);
       // Refused before it opened, the browser is given no reason: the port's answer has one.
       var why = ev.reason || (o.answer && !o.answer.access && o.answer.state) || "disconnected";
       status(o, why + " · reconnect", "gone");
@@ -229,9 +254,27 @@ var Windows = (function () {
       if (ev.reason === "logged out") loggedOut();
     };
   }
+  // wentAway keeps the window of a USB console that is not there, and has it asked for again.
+  function wentAway(o) {
+    var first = !o.away;
+    o.away = true;
+    status(o, "unplugged; goes on when the same adapter is back", "gone");
+    if (first) o.term.write("\r\n\x1b[7m unplugged: goes on when the same adapter is back; what you type until then is thrown away \x1b[0m\r\n");
+    clearTimeout(o.awayTimer);
+    o.awayTimer = setTimeout(function () { askAgain(o); }, first ? 2000 : 10000);
+  }
+  function askAgain(o) {
+    if (gone || open[o.key] !== o || !o.away) return;
+    o.awayTimer = setTimeout(function () { askAgain(o); }, 10000);
+    ask(o); // draw connects when it is there
+  }
+  function back(o) {
+    o.away = false;
+    clearTimeout(o.awayTimer);
+  }
   function live(o) { return !!o.ws && o.ws.readyState === WebSocket.OPEN; }
   function sendText(o, s) { if (live(o) && o.mayType && !o.watch) o.ws.send(bytes.encode(s)); }
-  function sendBreak(o) { if (live(o) && o.mayType && !o.watch) o.ws.send("break"); }
+  function sendBreak(o) { if (live(o) && o.mayType && !o.watch && !o.system) o.ws.send("break"); }
   function setWatch(o, on) {
     o.watch = on;
     if (on && o.pasting) o.pasting.stop();
@@ -319,6 +362,7 @@ var Windows = (function () {
     setText(o.who, on.length > 1 ? "on: " + on.join(", ") : "");
     if (!o.marking) setMarked(o, !!a.bookmarked);
     allow(o, a.access);
+    if (o.away && o.gone && a.access) connect(o);
     if (o.ws && !o.gone) {
       if (o.wsAccess === null) {
         o.wsAccess = a.access; // the first answer since the socket opened: its level
@@ -335,7 +379,7 @@ var Windows = (function () {
   // type; anything else ("watch", none, no answer) watches, with Watch held down.
   function allow(o, access) {
     var use = access === "use" || access === "manage";
-    o.brk.hidden = !use;
+    o.brk.hidden = !use || o.system;
     o.keys.hidden = !use;
     if (use) {
       if (!o.mayType) { // watching was the access's doing: back to the person's own choice
@@ -414,6 +458,7 @@ var Windows = (function () {
     var ws = o.ws;
     o.ws = null;
     if (ws) ws.close();
+    back(o);
     if (o.pasting) o.pasting.stop();
     o.tools.detach();
     o.term.dispose();
@@ -491,6 +536,7 @@ var Windows = (function () {
       o.ws = null;
       if (ws) ws.close();
       o.gone = false; // no reconnecting
+      back(o);
       status(o, "logged out", "gone");
     });
   }

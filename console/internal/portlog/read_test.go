@@ -123,3 +123,16 @@ func TestNoLinks(t *testing.T) {
 		t.Errorf("a log was written through a port folder that is a link: %q", b)
 	}
 }
+
+// A day without a log names the port as a person sees it: "port 2", a system's "NET-A".
+func TestReadMissingNamesThePort(t *testing.T) {
+	dir := t.TempDir()
+	for _, c := range []struct {
+		n    int
+		want string
+	}{{2, "no log of port 2 on 2026-12-01"}, {101, "no log of NET-A on 2026-12-01"}} {
+		if _, err := Read(dir, c.n, "2026-12-01", "", 1000); err == nil || err.Error() != c.want {
+			t.Errorf("Read(%d): %v, want %q", c.n, err, c.want)
+		}
+	}
+}

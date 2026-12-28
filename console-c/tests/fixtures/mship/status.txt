@@ -1,0 +1,62 @@
+== none
+{
+  "configured": false,
+  "name": "",
+  "internet": false,
+  "ca_fingerprint": "",
+  "cert_expires": "0001-01-01T00:00:00Z",
+  "db_version": 0,
+  "db_generation": 0,
+  "tags_version": 0,
+  "links": []
+}
+== joined
+{
+  "configured": true,
+  "name": "unit-7",
+  "internet": true,
+  "mothership_id": "abc123",
+  "ca_fingerprint": "ab:cd",
+  "cert_expires": "2027-01-15T08:00:00Z",
+  "db_version": 5,
+  "db_generation": 2,
+  "db_hash": "aa55",
+  "tags_version": 3,
+  "tags_hash": "bb66",
+  "links": [
+    {
+      "mothership": "main",
+      "address": "192.0.2.10:7022",
+      "connected": true,
+      "since": "2027-01-15T08:00:00Z",
+      "error": ""
+    }
+  ]
+}
+== two
+{
+  "configured": true,
+  "name": "unit-7",
+  "internet": false,
+  "ca_fingerprint": "ab:cd",
+  "cert_expires": "2027-01-15T08:00:00Z",
+  "db_version": 0,
+  "db_generation": 0,
+  "tags_version": 0,
+  "links": [
+    {
+      "mothership": "a",
+      "address": "a:1",
+      "connected": false,
+      "since": "2027-01-15T08:00:00Z",
+      "error": "x \"y\""
+    },
+    {
+      "mothership": "b",
+      "address": "b:1",
+      "connected": true,
+      "since": "2027-01-15T08:00:00Z",
+      "error": ""
+    }
+  ]
+}

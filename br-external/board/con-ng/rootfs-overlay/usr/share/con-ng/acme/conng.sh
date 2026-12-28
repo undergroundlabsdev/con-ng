@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # SPDX-License-Identifier: GPL-2.0-only
-# acme.sh deploy hook for an SLC16 console server (the con-ng system): installs the
+# acme.sh deploy hook for a con-ng console server (SLC16 or Opengear): installs the
 # certificate acme.sh issued, and every renewal, as the unit's web UI certificate, over
 # SSH. This copy is kept on the unit for reference (/usr/share/con-ng/acme/conng.sh); the
 # hook runs on the machine where acme.sh runs, never on the unit.
@@ -16,12 +16,17 @@
 #     con-users passwd acme. Only administrators whose password is set may use doas; the
 #     certificate install itself takes no password (/etc/doas.conf).
 #
+#     On an Opengear there is no doas and root is an administrator: add the acme.sh
+#     machine's key to root in Users instead, and deploy with DEPLOY_CONNG_USER=root (the
+#     commands below are then run without doas).
+#
 #  3. Check that the acme.sh machine reaches it: ssh acme@UNIT doas /usr/sbin/con-cert show
 #     (this also records the unit's host key in known_hosts).
 #
 #  4. Issue the certificate for the unit's name with an ECDSA key (acme.sh's default,
-#     ec-256) or RSA of 2048 bits or more, by DNS validation (the unit serves nothing to
-#     the internet), then deploy it:
+#     ec-256; an Opengear takes only --keylength ec-384, or RSA of 3072 bits or more) or
+#     RSA of 2048 bits or more, by DNS validation (the unit serves nothing to the
+#     internet), then deploy it:
 #       DEPLOY_CONNG_HOST=con-ng.example.lan DEPLOY_CONNG_USER=acme \
 #         acme.sh --deploy -d con-ng.example.lan --deploy-hook conng
 #     acme.sh keeps these settings and runs the hook again after every renewal.
@@ -33,7 +38,7 @@
 #   DEPLOY_CONNG_SSH_KEY  the private key file to log in with (default: ssh's own choice)
 #
 # What it does: sends the private key and the full chain on standard input to
-# "doas /usr/sbin/con-cert install" on the unit. The unit checks them whole (the key the
+# "doas /usr/sbin/con-cert install" on the unit (as root: without doas). The unit checks them whole (the key the
 # certificate's, valid now, a key type its TLS takes) and keeps its certificate if anything
 # is wrong; the web UI uses the new one within seconds, without a restart.
 
@@ -71,8 +76,13 @@ conng_deploy() {
     set -- "$@" -i "$DEPLOY_CONNG_SSH_KEY" -o IdentitiesOnly=yes
   fi
 
+  _con_ng_doas="doas "
+  if [ "$_con_ng_user" = root ]; then
+    _con_ng_doas=""
+  fi
+
   _info "con-ng: installing the certificate for $_cdomain on $_con_ng_user@$_con_ng_host"
-  if ! _con_ng_out=$(cat "$_ckey" "$_cfullchain" | ssh "$@" "$_con_ng_user@$_con_ng_host" doas /usr/sbin/con-cert install 2>&1); then
+  if ! _con_ng_out=$(cat "$_ckey" "$_cfullchain" | ssh "$@" "$_con_ng_user@$_con_ng_host" "${_con_ng_doas}/usr/sbin/con-cert install" 2>&1); then
     _err "con-ng: not installed: $_con_ng_out"
     return 1
   fi

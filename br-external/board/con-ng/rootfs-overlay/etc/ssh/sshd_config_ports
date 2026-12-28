@@ -3,10 +3,14 @@
 # nothing else: it joins the shared session on the device port the connection came in on
 # (3001 is device port 1). The users are the console service's, written out as system
 # accounts in the group console, with their keys in /run/con-ng/accounts/keys.
-# A key login takes well under a second; 15 s to finish one keeps a connection that never
-# logs in short (each holds about 0.5 MB until it goes; usr/lib/con-ng/ssh-gate caps them).
+# A connection that does not log in ends after 120 s, as on port 22: with every login server
+# (TACACS+, RADIUS) silent the unit's own password decides only once each has had its time
+# (console/internal/aaa: 3 s for one as set by default, 82 s at the very most), and the time to
+# type it counts too. Each connection holds about 0.75 MB until it goes; ssh-gate
+# (usr/lib/con-ng/ssh-gate) starts 16 of these at once over all the ports, 8 for an address.
 # The unit's own SSH server on port 22 (sshd_config) is unchanged.
-HostKey /etc/ssh/ssh_host_ed25519_key
+# No HostKey here: ssh-gate gives the key the server on port 22 runs with (sshd -h), which is
+# on the settings (a SquashFS image carries none), so that the unit has one identity.
 AuthorizedKeysFile /run/con-ng/accounts/keys/%u
 AllowGroups console
 PermitRootLogin no
@@ -19,7 +23,8 @@ PasswordAuthentication yes
 PermitEmptyPasswords no
 KbdInteractiveAuthentication no
 # Passwords through PAM: pam_slc asks the console service (TACACS+, RADIUS or the unit's
-# own passwords; the account's own hash if the service is not running).
+# own passwords; while the service is not running, the account's own hash, or with an outside
+# check set nobody's).
 UsePAM yes
 PubkeyAcceptedAlgorithms ssh-ed25519
 HostKeyAlgorithms ssh-ed25519
@@ -35,8 +40,8 @@ PermitUserRC no
 PermitUserEnvironment no
 MaxSessions 1
 MaxAuthTries 3
-LoginGraceTime 15
-ForceCommand /usr/bin/con-attach -ssh
+LoginGraceTime 120
+ForceCommand /usr/bin/con-attach -no-leave -ssh
 # The login notice (set in the web UI; console-sync keeps root's copy), before the password.
 Banner /run/con-ng/notice
 PrintMotd no

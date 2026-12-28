@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# A stand-in for the unit's ssh-keygen in the console service's tests. For -t TYPE -b BITS
+# -f FILE it writes the throwaway test key keys/made/throwaway-test-key-made-TYPE-BITS (made
+# once with ssh-keygen -m PKCS8 for the tests alone) to FILE and its public line to FILE.pub,
+# as ssh-keygen -q -m PKCS8 -N "" -C "" would. Files beside FILE change what it does:
+#   fake-fail       it fails, saying so on its standard error
+#   fake-hang       it never ends (its pid in fake-pid)
+#   fake-otherpub   FILE.pub is another key's
+#   fake-nopub      it writes no FILE.pub
+#   fake-flood      it writes a lot on its standard error first
+# It records its arguments, one a line, in fake-args, and its environment in fake-env.
+keys=$(dirname "$0")/keys/made
+t= b= f=
+args=$(printf '%s\n' "$@")
+while [ $# -gt 0 ]; do
+    case "$1" in
+    -t) t=$2; shift 2 ;;
+    -b) b=$2; shift 2 ;;
+    -f) f=$2; shift 2 ;;
+    -m | -N | -C) shift 2 ;;
+    *) shift ;;
+    esac
+done
+d=$(dirname "$f")
+printf '%s\n' "$args" > "$d/fake-args"
+env > "$d/fake-env"
+[ -f "$d/fake-flood" ] && head -c 200000 /dev/zero | tr '\0' 'x' >&2
+[ -f "$d/fake-fail" ] && { echo "ssh-keygen: the key could not be saved" >&2; exit 1; }
+[ -f "$d/fake-hang" ] && { echo $$ > "$d/fake-pid"; exec sleep 600; }
+src=$keys/throwaway-test-key-made-$t-$b
+[ -f "$src" ] || { echo "no test key $t-$b" >&2; exit 1; }
+cp "$src" "$f"
+chmod 600 "$f"
+[ -f "$d/fake-nopub" ] && exit 0
+if [ -f "$d/fake-otherpub" ]; then
+    other=$keys/throwaway-test-key-made-ecdsa-521
+    [ "$t-$b" = ecdsa-521 ] && other=$keys/throwaway-test-key-made-ecdsa-384
+    cp "$other.pub" "$f.pub"
+else
+    cp "$src.pub" "$f.pub"
+fi
+exit 0

@@ -1,0 +1,1041 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH] Remove SUSE's module support feature: revert supported-flag
+ (+underscores, wildcards, external), unsupported-features (+btrfs, ext4,
+ reiserfs), external-no-support taint, livepatch unsupported mark, panic
+ taint_flags fix; the supported sysfs file, taint N and suserelease go;
+ ext4/btrfs/reiserfs behave as upstream
+
+---
+ .../admin-guide/kernel-parameters.txt         |   8 -
+ Documentation/admin-guide/sysctl/kernel.rst   |  53 +++----
+ Makefile                                      |   5 -
+ fs/btrfs/ctree.h                              |   7 -
+ fs/btrfs/disk-io.c                            |  15 --
+ fs/btrfs/super.c                              |  15 --
+ fs/ext4/ext4.h                                |   3 -
+ fs/ext4/super.c                               |  21 ---
+ fs/reiserfs/super.c                           |  26 ----
+ include/linux/kernel.h                        |  17 ---
+ include/linux/module.h                        |   3 -
+ include/linux/unsupported-feature.h           |  52 -------
+ kernel/Makefile                               |   1 -
+ kernel/ksysfs.c                               |  31 ----
+ kernel/livepatch/core.c                       |  11 --
+ kernel/module.c                               |  78 ----------
+ kernel/panic.c                                |   6 -
+ kernel/sysctl.c                               |   9 --
+ kernel/tracepoint.c                           |   6 +-
+ kernel/unsupported-feature.c                  |  65 --------
+ scripts/Makefile.modpost                      |   5 +-
+ scripts/mod/modpost.c                         | 139 +-----------------
+ 22 files changed, 23 insertions(+), 553 deletions(-)
+ delete mode 100644 include/linux/unsupported-feature.h
+ delete mode 100644 kernel/unsupported-feature.c
+
+diff --git a/Documentation/admin-guide/kernel-parameters.txt b/Documentation/admin-guide/kernel-parameters.txt
+index e9e490592..b535cbc0e 100644
+--- a/Documentation/admin-guide/kernel-parameters.txt
++++ b/Documentation/admin-guide/kernel-parameters.txt
+@@ -5206,14 +5206,6 @@
+ 	unknown_nmi_panic
+ 			[X86] Cause panic on unknown NMI.
+ 
+-	unsupported	Allow loading of unsupported kernel modules:
+-			0 = only allow supported modules,
+-			1 = warn when loading unsupported modules,
+-			2 = don't warn.
+-
+-			CONFIG_SUSE_KERNEL_SUPPORTED must be enabled for this
+-			to have any effect.
+-
+ 	usbcore.authorized_default=
+ 			[USB] Default USB device authorization:
+ 			(default -1 = authorized except for wireless USB,
+diff --git a/Documentation/admin-guide/sysctl/kernel.rst b/Documentation/admin-guide/sysctl/kernel.rst
+index 296dfd391..6f73404b7 100644
+--- a/Documentation/admin-guide/sysctl/kernel.rst
++++ b/Documentation/admin-guide/sysctl/kernel.rst
+@@ -1084,43 +1084,30 @@ tainted
+ Non-zero if the kernel has been tainted. Numeric values, which can be
+ ORed together. The letters are seen in "Tainted" line of Oops reports.
+ 
+-==========  =====  ==========================================================
+-         1  `(P)`  proprietary module was loaded
+-         2  `(F)`  module was force loaded
+-         4  `(S)`  SMP kernel oops on an officially SMP incapable processor
+-         8  `(R)`  module was force unloaded
+-        16  `(M)`  processor reported a Machine Check Exception (MCE)
+-        32  `(B)`  bad page referenced or some unexpected page flags
+-        64  `(U)`  taint requested by userspace application
+-       128  `(D)`  kernel died recently, i.e. there was an OOPS or BUG
+-       256  `(A)`  an ACPI table was overridden by user
+-       512  `(W)`  kernel issued warning
+-      1024  `(C)`  staging driver was loaded
+-      2048  `(I)`  workaround for bug in platform firmware applied
+-      4096  `(O)`  externally-built ("out-of-tree") module was loaded
+-      8192  `(E)`  unsigned module was loaded
+-     16384  `(L)`  soft lockup occurred
+-     32768  `(K)`  kernel has been live patched
+-     65536  `(X)`  A kernel module with external support was loaded
+-    131072  `(T)`  The kernel was built with the struct randomization plugin
+-2147483648  `(N)`  An unsupported kernel module was loaded
+-==========  =====  ==========================================================
++======  =====  ==============================================================
++     1  `(P)`  proprietary module was loaded
++     2  `(F)`  module was force loaded
++     4  `(S)`  SMP kernel oops on an officially SMP incapable processor
++     8  `(R)`  module was force unloaded
++    16  `(M)`  processor reported a Machine Check Exception (MCE)
++    32  `(B)`  bad page referenced or some unexpected page flags
++    64  `(U)`  taint requested by userspace application
++   128  `(D)`  kernel died recently, i.e. there was an OOPS or BUG
++   256  `(A)`  an ACPI table was overridden by user
++   512  `(W)`  kernel issued warning
++  1024  `(C)`  staging driver was loaded
++  2048  `(I)`  workaround for bug in platform firmware applied
++  4096  `(O)`  externally-built ("out-of-tree") module was loaded
++  8192  `(E)`  unsigned module was loaded
++ 16384  `(L)`  soft lockup occurred
++ 32768  `(K)`  kernel has been live patched
++ 65536  `(X)`  Auxiliary taint, defined and used by for distros
++131072  `(T)`  The kernel was built with the struct randomization plugin
++======  =====  ==============================================================
+ 
+ See Documentation/admin-guide/tainted-kernels.rst for more information.
+ 
+ 
+-unsupported:
+-============
+-
+-Allow to load unsupported kernel modules:
+-
+-  = =========================================================================
+-  0 refuse to load unsupported modules,
+-  1 warn when loading unsupported modules,
+-  2 don't warn.
+-  = =========================================================================
+-
+-
+ threads-max:
+ ============
+ 
+diff --git a/Makefile b/Makefile
+index c003f398a..a4e543684 100644
+--- a/Makefile
++++ b/Makefile
+@@ -336,11 +336,6 @@ else
+ 
+ include scripts/Kbuild.include
+ 
+-# Warn about unsupported modules in kernels built inside Autobuild
+-ifneq ($(wildcard /.buildenv),)
+-CFLAGS		+= -DUNSUPPORTED_MODULES=2
+-endif
+-
+ # Read KERNELRELEASE from include/config/kernel.release (if it exists)
+ KERNELRELEASE = $(shell cat include/config/kernel.release 2> /dev/null)
+ KERNELVERSION = $(VERSION)$(if $(PATCHLEVEL),.$(PATCHLEVEL)$(if $(SUBLEVEL),.$(SUBLEVEL)))$(EXTRAVERSION)
+diff --git a/fs/btrfs/ctree.h b/fs/btrfs/ctree.h
+index dec0ca651..c54d1da50 100644
+--- a/fs/btrfs/ctree.h
++++ b/fs/btrfs/ctree.h
+@@ -29,7 +29,6 @@
+ #include <linux/dynamic_debug.h>
+ #include <linux/refcount.h>
+ #include <linux/crc32c.h>
+-#include <linux/unsupported-feature.h>
+ #include "extent-io-tree.h"
+ #include "extent_io.h"
+ #include "extent_map.h"
+@@ -3606,12 +3605,6 @@ static inline int btrfs_is_testing(struct btrfs_fs_info *fs_info)
+ }
+ #endif
+ 
+-/*
+- * Module parameter
+- */
+-DECLARE_SUSE_UNSUPPORTED_FEATURE(btrfs)
+-#define btrfs_allow_unsupported btrfs_allow_unsupported()
+-
+ static inline void cond_wake_up(struct wait_queue_head *wq)
+ {
+ 	/*
+diff --git a/fs/btrfs/disk-io.c b/fs/btrfs/disk-io.c
+index 9778df0e7..724a6ed26 100644
+--- a/fs/btrfs/disk-io.c
++++ b/fs/btrfs/disk-io.c
+@@ -3017,14 +3017,6 @@ int __cold open_ctree(struct super_block *sb, struct btrfs_fs_devices *fs_device
+ 
+ 	disk_super = fs_info->super_copy;
+ 
+-	if (btrfs_super_flags(disk_super) & BTRFS_SUPER_FLAG_SEEDING) {
+-		if (!btrfs_allow_unsupported) {
+-			printk(KERN_WARNING "btrfs: seeding mode is not supported, load module with allow_unsupported=1\n");
+-			ret = -EOPNOTSUPP;
+-			goto fail_alloc;
+-		}
+-	}
+-
+ 	ASSERT(!memcmp(fs_info->fs_devices->fsid, fs_info->super_copy->fsid,
+ 		       BTRFS_FSID_SIZE));
+ 
+@@ -3125,13 +3117,6 @@ int __cold open_ctree(struct super_block *sb, struct btrfs_fs_devices *fs_device
+ 		goto fail_alloc;
+ 	}
+ 
+-	if (features & BTRFS_FEATURE_INCOMPAT_RAID56) {
+-		if (!btrfs_allow_unsupported) {
+-			printk(KERN_WARNING "btrfs: RAID56 is supported read-only, load module with allow_unsupported=1\n");
+-			sb->s_flags |= SB_RDONLY;
+-		}
+-	}
+-
+ 	/*
+ 	 * Needn't use the lock because there is no other task which will
+ 	 * update the flag.
+diff --git a/fs/btrfs/super.c b/fs/btrfs/super.c
+index 743a834ac..deee48027 100644
+--- a/fs/btrfs/super.c
++++ b/fs/btrfs/super.c
+@@ -27,7 +27,6 @@
+ #include <linux/ratelimit.h>
+ #include <linux/crc32c.h>
+ #include <linux/btrfs.h>
+-#include <linux/moduleparam.h>
+ #include "delayed-inode.h"
+ #include "ctree.h"
+ #include "disk-io.h"
+@@ -51,8 +50,6 @@
+ #define CREATE_TRACE_POINTS
+ #include <trace/events/btrfs.h>
+ 
+-DEFINE_SUSE_UNSUPPORTED_FEATURE(btrfs)
+-
+ static const struct super_operations btrfs_super_ops;
+ 
+ /*
+@@ -736,11 +733,6 @@ int btrfs_parse_options(struct btrfs_fs_info *info, char *options,
+ 			}
+ 			break;
+ 		case Opt_inode_cache:
+-			if (!btrfs_allow_unsupported) {
+-				printk(KERN_WARNING "btrfs: inode_cache is not supported, load module with allow_unsupported=1\n");
+-				ret = -EOPNOTSUPP;
+-				break;
+-			}
+ 			btrfs_set_pending_and_info(info, INODE_MAP_CACHE,
+ 					   "enabling inode map caching");
+ 			break;
+@@ -1871,13 +1863,6 @@ static int btrfs_remount(struct super_block *sb, int *flags, char *data)
+ 			ret = -EACCES;
+ 			goto restore;
+ 		}
+-		if ((btrfs_super_incompat_flags(fs_info->super_copy)
+-					& BTRFS_FEATURE_INCOMPAT_RAID56)
+-				&& !btrfs_allow_unsupported) {
+-			printk(KERN_WARNING "btrfs: cannot remount RW, RAID56 is supported read-only, load module with allow_unsupported=1\n");
+-			ret = -EINVAL;
+-			goto restore;
+-		}
+ 
+ 		if (btrfs_super_log_root(fs_info->super_copy) != 0) {
+ 			ret = -EINVAL;
+diff --git a/fs/ext4/ext4.h b/fs/ext4/ext4.h
+index 2b6ee9513..7d650da70 100644
+--- a/fs/ext4/ext4.h
++++ b/fs/ext4/ext4.h
+@@ -39,8 +39,6 @@
+ #ifdef __KERNEL__
+ #include <linux/compat.h>
+ #endif
+-#include <linux/module.h>
+-#include <linux/unsupported-feature.h>
+ 
+ #include <linux/fscrypt.h>
+ 
+@@ -3388,5 +3386,4 @@ extern const struct iomap_ops ext4_iomap_ops;
+ #define EFSBADCRC	EBADMSG		/* Bad CRC detected */
+ #define EFSCORRUPTED	EUCLEAN		/* Filesystem is corrupted */
+ 
+-DECLARE_SUSE_UNSUPPORTED_FEATURE(ext4);
+ #endif	/* _EXT4_H */
+diff --git a/fs/ext4/super.c b/fs/ext4/super.c
+index c231eb173..dba3bd6cb 100644
+--- a/fs/ext4/super.c
++++ b/fs/ext4/super.c
+@@ -55,8 +55,6 @@
+ #include "mballoc.h"
+ #include "fsmap.h"
+ 
+-DEFINE_SUSE_UNSUPPORTED_FEATURE(ext4)
+-
+ #define CREATE_TRACE_POINTS
+ #include <trace/events/ext4.h>
+ 
+@@ -2979,21 +2977,6 @@ static unsigned long ext4_get_stripe_size(struct ext4_sb_info *sbi)
+ 	return ret;
+ }
+ 
+-static int
+-ext4_check_unsupported_ro(struct super_block *sb, bool allow_ro, bool readonly,
+-			  const char *description)
+-{
+-       if (allow_ro && readonly)
+-               return 0;
+-
+-       if (ext4_allow_unsupported())
+-               return 0;
+-
+-       ext4_msg(sb, KERN_ERR, "Couldn't mount %sbecause of SUSE-unsupported optional feature %s.  Load module with allow_unsupported=1.",
+-                 allow_ro ? "RDWR " : "", description);
+-       return -EINVAL;
+-}
+-
+ /*
+  * Check whether this filesystem can be mounted based on
+  * the features present and the RDONLY/RDWR mount requested.
+@@ -3044,10 +3027,6 @@ static int ext4_feature_set_ok(struct super_block *sb, int readonly)
+ 		return 0;
+ 	}
+ 
+-	if (ext4_has_feature_bigalloc(sb) &&
+-	    ext4_check_unsupported_ro(sb, true, readonly, "BIGALLOC"))
+-		return 0;
+-
+ #if !IS_ENABLED(CONFIG_QUOTA) || !IS_ENABLED(CONFIG_QFMT_V2)
+ 	if (!readonly && (ext4_has_feature_quota(sb) ||
+ 			  ext4_has_feature_project(sb))) {
+diff --git a/fs/reiserfs/super.c b/fs/reiserfs/super.c
+index 9e680919c..7a796b5b6 100644
+--- a/fs/reiserfs/super.c
++++ b/fs/reiserfs/super.c
+@@ -30,26 +30,6 @@
+ #include <linux/namei.h>
+ #include <linux/crc32.h>
+ #include <linux/seq_file.h>
+-#include <linux/moduleparam.h>
+-#include <linux/unsupported-feature.h>
+-
+-DECLARE_SUSE_UNSUPPORTED_FEATURE(reiserfs)
+-DEFINE_SUSE_UNSUPPORTED_FEATURE(reiserfs)
+-
+-static bool check_rw_mount(struct super_block *sb, unsigned long flags)
+-{
+-	if (flags & SB_RDONLY)
+-		return true;
+-
+-	if (reiserfs_allow_unsupported()) {
+-		reiserfs_mark_unsupported();
+-		return true;
+-	}
+-
+-	pr_warn("reiserfs: read-write mode is unsupported.\n");
+-	pr_warn("reiserfs: load module with allow_unsupported=1 to enable read-write mode.\n");
+-	return false;
+-}
+ 
+ struct file_system_type reiserfs_fs_type;
+ 
+@@ -1465,9 +1445,6 @@ static int reiserfs_remount(struct super_block *s, int *mount_flags, char *arg)
+ 	int i;
+ #endif
+ 
+-	if (!check_rw_mount(s, *mount_flags))
+-		return -EACCES;
+-
+ 	new_opts = kstrdup(arg, GFP_KERNEL);
+ 	if (arg && !new_opts)
+ 		return -ENOMEM;
+@@ -1932,9 +1909,6 @@ static int reiserfs_fill_super(struct super_block *s, void *data, int silent)
+ 	char *qf_names[REISERFS_MAXQUOTAS] = {};
+ 	unsigned int qfmt = 0;
+ 
+-	if (!check_rw_mount(s, s->s_flags))
+-		return -EACCES;
+-
+ 	sbi = kzalloc(sizeof(struct reiserfs_sb_info), GFP_KERNEL);
+ 	if (!sbi)
+ 		return -ENOMEM;
+diff --git a/include/linux/kernel.h b/include/linux/kernel.h
+index e7f1cedd5..373b7a9e6 100644
+--- a/include/linux/kernel.h
++++ b/include/linux/kernel.h
+@@ -536,9 +536,6 @@ extern int panic_on_unrecovered_nmi;
+ extern int panic_on_io_nmi;
+ extern int panic_on_warn;
+ extern int sysctl_panic_on_rcu_stall;
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-extern int suse_unsupported;
+-#endif
+ extern int sysctl_panic_on_stackoverflow;
+ 
+ extern bool crash_kexec_post_notifiers;
+@@ -608,20 +605,6 @@ extern enum system_states {
+ #define TAINT_UNSAFE_HIBERNATE		18
+ #define TAINT_FLAGS_COUNT		19
+ 
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-/*
+- * Take the upper bits to hopefully allow them
+- * to stay the same for more than one release.
+- */
+-#  define TAINT_EXTERNAL_SUPPORT	TAINT_AUX
+-#  define TAINT_NO_SUPPORT		31
+-#  if TAINT_FLAGS_COUNT >= TAINT_NO_SUPPORT
+-#    error Upstream taint flags overlap with SUSE flags
+-#  endif
+-#  undef TAINT_FLAGS_COUNT
+-#  define TAINT_FLAGS_COUNT		32
+-#endif
+-
+ struct taint_flag {
+ 	char c_true;	/* character printed when tainted */
+ 	char c_false;	/* character printed when not tainted */
+diff --git a/include/linux/module.h b/include/linux/module.h
+index 61ce19b4d..055a29d4a 100644
+--- a/include/linux/module.h
++++ b/include/linux/module.h
+@@ -549,9 +549,6 @@ bool is_module_address(unsigned long addr);
+ bool __is_module_percpu_address(unsigned long addr, unsigned long *can_addr);
+ bool is_module_percpu_address(unsigned long addr);
+ bool is_module_text_address(unsigned long addr);
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-const char *supported_printable(int taint);
+-#endif
+ 
+ static inline bool within_module_core(unsigned long addr,
+ 				      const struct module *mod)
+diff --git a/include/linux/unsupported-feature.h b/include/linux/unsupported-feature.h
+deleted file mode 100644
+index e28d90475..000000000
+--- a/include/linux/unsupported-feature.h
++++ /dev/null
+@@ -1,52 +0,0 @@
+-#ifndef _UNSUPPORTED_FEATURE_H_
+-#define _UNSUPPORTED_FEATURE_H_
+-
+-#include <linux/types.h>
+-
+-struct module;
+-
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-struct unsupported_feature {
+-	const char *subsys_name;
+-	bool allowed;
+-};
+-
+-static inline bool suse_allow_unsupported(struct unsupported_feature *uf)
+-{
+-	return uf->allowed;
+-}
+-
+-extern struct kernel_param_ops suse_allow_unsupported_param_ops;
+-void suse_mark_unsupported(const struct unsupported_feature *uf,
+-			   struct module *module);
+-
+-#define DECLARE_SUSE_UNSUPPORTED_FEATURE(name)				    \
+-extern struct unsupported_feature name ##__allow_unsupported;		    \
+-static inline bool name ## _allow_unsupported(void)			    \
+-{									    \
+-	return suse_allow_unsupported(&name ##__allow_unsupported);	    \
+-}									    \
+-									    \
+-static inline void name ## _mark_unsupported(void)			    \
+-{									    \
+-	suse_mark_unsupported(&name ##__allow_unsupported, THIS_MODULE);    \
+-}
+-
+-#define DEFINE_SUSE_UNSUPPORTED_FEATURE(name) \
+-struct unsupported_feature name ##__allow_unsupported = {		    \
+-	.subsys_name = __stringify(name),				    \
+-	.allowed = false,						    \
+-};									    \
+-module_param_cb(allow_unsupported, &suse_allow_unsupported_param_ops,	    \
+-		&name ## __allow_unsupported, 0644);			    \
+-MODULE_PARM_DESC(allow_unsupported,					    \
+-		 "Allow using feature that are out of supported scope");
+-
+-#else
+-#define DECLARE_SUSE_UNSUPPORTED_FEATURE(name)				    \
+-static inline bool name ## _allow_unsupported(void) { return true; }	    \
+-static inline void name ## _mark_unsupported(void) { }
+-#define DEFINE_SUSE_UNSUPPORTED_FEATURE(name)
+-#endif
+-
+-#endif /* _UNSUPPORTED_FEATURE_H_ */
+diff --git a/kernel/Makefile b/kernel/Makefile
+index ea7cfb683..c09eb157c 100644
+--- a/kernel/Makefile
++++ b/kernel/Makefile
+@@ -118,7 +118,6 @@ obj-$(CONFIG_TORTURE_TEST) += torture.o
+ 
+ obj-$(CONFIG_HAS_IOMEM) += iomem.o
+ obj-$(CONFIG_RSEQ) += rseq.o
+-obj-$(CONFIG_SUSE_KERNEL_SUPPORTED) += unsupported-feature.o
+ 
+ obj-$(CONFIG_GCC_PLUGIN_STACKLEAK) += stackleak.o
+ KASAN_SANITIZE_stackleak.o := n
+diff --git a/kernel/ksysfs.c b/kernel/ksysfs.c
+index 8d230e0d0..e20c19e3b 100644
+--- a/kernel/ksysfs.c
++++ b/kernel/ksysfs.c
+@@ -213,34 +213,6 @@ static struct bin_attribute notes_attr __ro_after_init  = {
+ struct kobject *kernel_kobj;
+ EXPORT_SYMBOL_GPL(kernel_kobj);
+ 
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-const char *supported_printable(int taint)
+-{
+-#ifdef CONFIG_SUSE_KERNEL_RELEASED
+-	int mask = (1 << TAINT_PROPRIETARY_MODULE) | (1 << TAINT_NO_SUPPORT);
+-	if ((taint & mask) == mask)
+-		return "No, Proprietary and Unsupported modules are loaded";
+-	else if (taint & (1 << TAINT_PROPRIETARY_MODULE))
+-		return "No, Proprietary modules are loaded";
+-	else if (taint & (1 << TAINT_NO_SUPPORT))
+-		return "No, Unsupported modules are loaded";
+-	else if (taint & (1 << TAINT_EXTERNAL_SUPPORT))
+-		return "Yes, External";
+-	else
+-		return "Yes";
+-#else
+-		return "No, Unreleased kernel";
+-#endif
+-}
+-
+-static ssize_t supported_show(struct kobject *kobj,
+-			      struct kobj_attribute *attr, char *buf)
+-{
+-	return sprintf(buf, "%s\n", supported_printable(get_taint()));
+-}
+-KERNEL_ATTR_RO(supported);
+-#endif
+-
+ static struct attribute * kernel_attrs[] = {
+ 	&fscaps_attr.attr,
+ 	&uevent_seqnum_attr.attr,
+@@ -261,9 +233,6 @@ static struct attribute * kernel_attrs[] = {
+ #ifndef CONFIG_TINY_RCU
+ 	&rcu_expedited_attr.attr,
+ 	&rcu_normal_attr.attr,
+-#endif
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-	&supported_attr.attr,
+ #endif
+ 	NULL
+ };
+diff --git a/kernel/livepatch/core.c b/kernel/livepatch/core.c
+index aa2806196..ec5045048 100644
+--- a/kernel/livepatch/core.c
++++ b/kernel/livepatch/core.c
+@@ -930,15 +930,6 @@ static int klp_init_patch(struct klp_patch *patch)
+ 	return 0;
+ }
+ 
+-static void klp_taint_kernel(const struct klp_patch *patch)
+-{
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-	pr_warn("attempt to disable live patch %s, setting NO_SUPPORT taint flag\n",
+-			patch->mod->name);
+-	add_taint(TAINT_NO_SUPPORT, LOCKDEP_STILL_OK);
+-#endif
+-}
+-
+ static int __klp_disable_patch(struct klp_patch *patch)
+ {
+ 	struct klp_object *obj;
+@@ -949,8 +940,6 @@ static int __klp_disable_patch(struct klp_patch *patch)
+ 	if (klp_transition_patch)
+ 		return -EBUSY;
+ 
+-	klp_taint_kernel(patch);
+-
+ 	klp_init_transition(patch, KLP_UNPATCHED);
+ 
+ 	klp_for_each_object(patch, obj)
+diff --git a/kernel/module.c b/kernel/module.c
+index d9f2dde9e..55502ad6c 100644
+--- a/kernel/module.c
++++ b/kernel/module.c
+@@ -77,22 +77,6 @@
+ /* If this is set, the section belongs in the init part of the module */
+ #define INIT_OFFSET_MASK (1UL << (BITS_PER_LONG-1))
+ 
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-/* Allow unsupported modules switch. */
+-#ifdef UNSUPPORTED_MODULES
+-int suse_unsupported = UNSUPPORTED_MODULES;
+-#else
+-int suse_unsupported = 2;  /* don't warn when loading unsupported modules. */
+-#endif
+-
+-static int __init unsupported_setup(char *str)
+-{
+-	get_option(&str, &suse_unsupported);
+-	return 1;
+-}
+-__setup("unsupported=", unsupported_setup);
+-#endif
+-
+ /*
+  * Mutex protects:
+  * 1) List of modules (also safely readable with preempt_disable),
+@@ -1339,33 +1323,6 @@ static ssize_t show_taint(struct module_attribute *mattr,
+ static struct module_attribute modinfo_taint =
+ 	__ATTR(taint, 0444, show_taint, NULL);
+ 
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-static void setup_modinfo_supported(struct module *mod, const char *s)
+-{
+-	if (!s) {
+-		mod->taints |= (1 << TAINT_NO_SUPPORT);
+-		return;
+-	}
+-
+-	if (strcmp(s, "external") == 0)
+-		mod->taints |= (1 << TAINT_EXTERNAL_SUPPORT);
+-	else if (strcmp(s, "yes"))
+-		mod->taints |= (1 << TAINT_NO_SUPPORT);
+-}
+-
+-static ssize_t show_modinfo_supported(struct module_attribute *mattr,
+-				      struct module_kobject *mk, char *buffer)
+-{
+-	return sprintf(buffer, "%s\n", supported_printable(mk->mod->taints));
+-}
+-
+-static struct module_attribute modinfo_supported = {
+-	.attr = { .name = "supported", .mode = 0444 },
+-	.show = show_modinfo_supported,
+-	.setup = setup_modinfo_supported,
+-};
+-#endif
+-
+ static struct module_attribute *modinfo_attrs[] = {
+ 	&module_uevent,
+ 	&modinfo_version,
+@@ -1374,9 +1331,6 @@ static struct module_attribute *modinfo_attrs[] = {
+ 	&modinfo_coresize,
+ 	&modinfo_initsize,
+ 	&modinfo_taint,
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-	&modinfo_supported,
+-#endif
+ #ifdef CONFIG_MODULE_UNLOAD
+ 	&modinfo_refcnt,
+ #endif
+@@ -2006,37 +1960,8 @@ static int mod_sysfs_setup(struct module *mod,
+ 	add_sect_attrs(mod, info);
+ 	add_notes_attrs(mod, info);
+ 
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-	if (mod->taints & (1 << TAINT_EXTERNAL_SUPPORT)) {
+-		pr_notice("%s: externally supported module, "
+-			  "setting X kernel taint flag.\n", mod->name);
+-		add_taint(TAINT_EXTERNAL_SUPPORT, LOCKDEP_STILL_OK);
+-	} else if (mod->taints & (1 << TAINT_NO_SUPPORT)) {
+-		if (suse_unsupported == 0) {
+-			printk(KERN_WARNING "%s: module not supported by "
+-			       "SUSE, refusing to load. To override, echo "
+-			       "1 > /proc/sys/kernel/unsupported\n", mod->name);
+-			err = -ENOEXEC;
+-			goto out_remove_attrs;
+-		}
+-		add_taint(TAINT_NO_SUPPORT, LOCKDEP_STILL_OK);
+-		if (suse_unsupported == 1) {
+-			printk(KERN_WARNING "%s: module is not supported by "
+-			       "SUSE. Our support organization may not be "
+-			       "able to address your support request if it "
+-			       "involves a kernel fault.\n", mod->name);
+-		}
+-	}
+-#endif
+-
+ 	return 0;
+ 
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-out_remove_attrs:
+-	remove_notes_attrs(mod);
+-	remove_sect_attrs(mod);
+-	del_usage_links(mod);
+-#endif
+ out_unreg_modinfo_attrs:
+ 	module_remove_modinfo_attrs(mod, -1);
+ out_unreg_param:
+@@ -4711,9 +4636,6 @@ void print_modules(void)
+ 	if (last_unloaded_module[0])
+ 		pr_cont(" [last unloaded: %s]", last_unloaded_module);
+ 	pr_cont("\n");
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-	printk("Supported: %s\n", supported_printable(get_taint()));
+-#endif
+ }
+ 
+ #ifdef CONFIG_MODVERSIONS
+diff --git a/kernel/panic.c b/kernel/panic.c
+index a6b3ffe4e..8113a8f57 100644
+--- a/kernel/panic.c
++++ b/kernel/panic.c
+@@ -369,9 +369,6 @@ const struct taint_flag taint_flags[TAINT_FLAGS_COUNT] = {
+ 	[ TAINT_AUX ]			= { 'X', ' ', true },
+ 	[ TAINT_RANDSTRUCT ]		= { 'T', ' ', true },
+ 	[ TAINT_UNSAFE_HIBERNATE ]	= { 'H', ' ', false },
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-	[ TAINT_NO_SUPPORT ]		= { 'N', ' ', true },
+-#endif
+ };
+ 
+ /**
+@@ -395,9 +392,6 @@ const char *print_tainted(void)
+ 		s = buf + sprintf(buf, "Tainted: ");
+ 		for (i = 0; i < TAINT_FLAGS_COUNT; i++) {
+ 			const struct taint_flag *t = &taint_flags[i];
+-
+-			if (!t->c_true)
+-				continue;
+ 			*s++ = test_bit(i, &tainted_mask) ?
+ 					t->c_true : t->c_false;
+ 		}
+diff --git a/kernel/sysctl.c b/kernel/sysctl.c
+index f678168de..c3914eb20 100644
+--- a/kernel/sysctl.c
++++ b/kernel/sysctl.c
+@@ -838,15 +838,6 @@ static struct ctl_table kern_table[] = {
+ 		.extra1		= &pid_max_min,
+ 		.extra2		= &pid_max_max,
+ 	},
+-#if defined(CONFIG_MODULES) && defined(CONFIG_SUSE_KERNEL_SUPPORTED)
+-	{
+-		.procname	= "unsupported",
+-		.data		= &suse_unsupported,
+-		.maxlen		= sizeof(int),
+-		.mode		= 0644,
+-		.proc_handler	= &proc_dointvec,
+-	},
+-#endif
+ 	{
+ 		.procname	= "panic_on_oops",
+ 		.data		= &panic_on_oops,
+diff --git a/kernel/tracepoint.c b/kernel/tracepoint.c
+index 4e904c13f..b34a6f1b9 100644
+--- a/kernel/tracepoint.c
++++ b/kernel/tracepoint.c
+@@ -402,11 +402,7 @@ static void for_each_tracepoint_range(
+ bool trace_module_has_bad_taint(struct module *mod)
+ {
+ 	return mod->taints & ~((1 << TAINT_OOT_MODULE) | (1 << TAINT_CRAP) |
+-			       (1 << TAINT_UNSIGNED_MODULE)
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-			       | (1 << TAINT_EXTERNAL_SUPPORT) | (1 << TAINT_NO_SUPPORT)
+-#endif
+-			       );
++			       (1 << TAINT_UNSIGNED_MODULE));
+ }
+ 
+ static BLOCKING_NOTIFIER_HEAD(tracepoint_notify_list);
+diff --git a/kernel/unsupported-feature.c b/kernel/unsupported-feature.c
+deleted file mode 100644
+index 463685971..000000000
+--- a/kernel/unsupported-feature.c
++++ /dev/null
+@@ -1,65 +0,0 @@
+-#include <linux/kernel.h>
+-#include <linux/moduleparam.h>
+-#include <linux/unsupported-feature.h>
+-
+-static inline struct unsupported_feature *
+-to_unsupported_feature(const struct kernel_param *kp)
+-{
+-	return kp->arg;
+-}
+-
+-static int suse_set_allow_unsupported(const char *buffer,
+-				      const struct kernel_param *kp)
+-{
+-	int ret;
+-	struct unsupported_feature *uf = to_unsupported_feature(kp);
+-	struct kernel_param dummy_kp = *kp;
+-	bool newval;
+-
+-	dummy_kp.arg = &newval;
+-
+-	ret = param_set_bool(buffer, &dummy_kp);
+-	if (ret)
+-		return ret;
+-	if (uf->allowed && !newval) {
+-		pr_info("%s: disallowing unsupported features, kernel remains tainted.\n",
+-			uf->subsys_name);
+-		uf->allowed = false;
+-	} else if (!uf->allowed && newval) {
+-		pr_info("%s: allowing unsupported features, kernel tainted.\n",
+-			uf->subsys_name);
+-		add_taint(TAINT_NO_SUPPORT, LOCKDEP_STILL_OK);
+-		uf->allowed = true;
+-	}
+-	return 0;
+-}
+-
+-static int suse_get_allow_unsupported(char *buffer,
+-				      const struct kernel_param *kp)
+-{
+-	struct unsupported_feature *uf = to_unsupported_feature(kp);
+-	struct kernel_param dummy_kp = *kp;
+-
+-	dummy_kp.arg = &uf->allowed;
+-	return param_get_bool(buffer, &dummy_kp);
+-}
+-
+-struct kernel_param_ops suse_allow_unsupported_param_ops = {
+-	.set = suse_set_allow_unsupported,
+-	.get = suse_get_allow_unsupported,
+-};
+-EXPORT_SYMBOL_GPL(suse_allow_unsupported_param_ops);
+-
+-/* including above breaks kABI due to struct module becoming defined */
+-#include <linux/module.h>
+-
+-void suse_mark_unsupported(const struct unsupported_feature *uf,
+-			   struct module *module)
+-{
+-	if (module && !test_and_set_bit(TAINT_NO_SUPPORT, &module->taints))
+-		pr_warn("%s: marking %s unsupported\n",
+-		        uf->subsys_name, module_name(module));
+-}
+-EXPORT_SYMBOL_GPL(suse_mark_unsupported);
+-
+-
+diff --git a/scripts/Makefile.modpost b/scripts/Makefile.modpost
+index 3a163697a..cdac27ff7 100644
+--- a/scripts/Makefile.modpost
++++ b/scripts/Makefile.modpost
+@@ -57,10 +57,7 @@ MODPOST = scripts/mod/modpost								\
+ 	$(if $(KBUILD_EXTMOD),-o $(modulesymfile))					\
+ 	$(if $(CONFIG_SECTION_MISMATCH_WARN_ONLY),,-E)					\
+ 	$(if $(CONFIG_MODULE_ALLOW_MISSING_NAMESPACE_IMPORTS)$(KBUILD_NSDEPS),-M)	\
+-	$(if $(KBUILD_MODPOST_WARN),-w)					\
+-	$(if $(CONFIG_SUSE_KERNEL_SUPPORTED),				\
+-		-N $(firstword $(wildcard $(dir $(MODVERDIR))/Module.supported \
+-		$(if $(KBUILD_EXTMOD),,$(srctree)/Module.supported) /dev/null)))
++	$(if $(KBUILD_MODPOST_WARN),-w)
+ 
+ ifdef MODPOST_VMLINUX
+ 
+diff --git a/scripts/mod/modpost.c b/scripts/mod/modpost.c
+index a701ec6f6..0665e7ee0 100644
+--- a/scripts/mod/modpost.c
++++ b/scripts/mod/modpost.c
+@@ -15,12 +15,10 @@
+ #include <stdio.h>
+ #include <ctype.h>
+ #include <string.h>
+-#include <fnmatch.h>
+ #include <limits.h>
+ #include <stdbool.h>
+ #include <errno.h>
+ #include "modpost.h"
+-#include "../../include/generated/autoconf.h"
+ #include "../../include/linux/license.h"
+ 
+ /* Are we using CONFIG_MODVERSIONS? */
+@@ -2002,99 +2000,6 @@ static char *remove_dot(char *s)
+ 	return s;
+ }
+ 
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-/*
+- * Replace dashes with underscores.
+- * Dashes inside character range patterns (e.g. [0-9]) are left unchanged.
+- * (copied from module-init-tools/util.c)
+- */
+-static char *underscores(char *string)
+-{
+-	unsigned int i;
+-
+-	if (!string)
+-		return NULL;
+-
+-	for (i = 0; string[i]; i++) {
+-		switch (string[i]) {
+-		case '-':
+-			string[i] = '_';
+-			break;
+-
+-		case ']':
+-			warn("Unmatched bracket in %s\n", string);
+-			break;
+-
+-		case '[':
+-			i += strcspn(&string[i], "]");
+-			if (!string[i])
+-				warn("Unmatched bracket in %s\n", string);
+-			break;
+-		}
+-	}
+-	return string;
+-}
+-
+-void *supported_file;
+-unsigned long supported_size;
+-
+-static const char *supported(const char *modname)
+-{
+-	unsigned long pos = 0;
+-	char *line;
+-
+-	/* In a first shot, do a simple linear scan. */
+-	while ((line = get_next_line(&pos, supported_file,
+-				     supported_size))) {
+-		const char *how = "yes";
+-		char *l = line;
+-		char *pat_basename, *mod, *orig_mod, *mod_basename;
+-
+-		/* optional type-of-support flag */
+-		for (l = line; *l != '\0'; l++) {
+-			if (*l == ' ' || *l == '\t') {
+-				*l = '\0';
+-				how = l + 1;
+-				break;
+-			}
+-		}
+-		/* strip .ko extension */
+-		l = line + strlen(line);
+-		if (l - line > 3 && !strcmp(l-3, ".ko"))
+-			*(l-3) = '\0';
+-
+-		/*
+-		 * convert dashes to underscores in the last path component
+-		 * of line and mod
+-		 */
+-		if ((pat_basename = strrchr(line, '/')))
+-			pat_basename++;
+-		else
+-			pat_basename = line;
+-		underscores(pat_basename);
+-
+-		orig_mod = mod = strdup(modname);
+-		if ((mod_basename = strrchr(mod, '/')))
+-			mod_basename++;
+-		else
+-			mod_basename = mod;
+-		underscores(mod_basename);
+-
+-		/* only compare the last component if no wildcards are used */
+-		if (strcspn(line, "[]*?") == strlen(line)) {
+-			line = pat_basename;
+-			mod = mod_basename;
+-		}
+-		if (!fnmatch(line, mod, 0)) {
+-			free(orig_mod);
+-			return how;
+-		}
+-		free(orig_mod);
+-	}
+-	return NULL;
+-}
+-#endif
+-
+ static void read_symbols(const char *modname)
+ {
+ 	const char *symname;
+@@ -2384,15 +2289,6 @@ static void add_staging_flag(struct buffer *b, const char *name)
+ 		buf_printf(b, "\nMODULE_INFO(staging, \"Y\");\n");
+ }
+ 
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-static void add_supported_flag(struct buffer *b, struct module *mod)
+-{
+-	const char *how = supported(mod->name);
+-	if (how)
+-		buf_printf(b, "\nMODULE_INFO(supported, \"%s\");\n", how);
+-}
+-#endif
+-
+ /**
+  * Record CRCs for unresolved symbols
+  **/
+@@ -2485,14 +2381,6 @@ static void add_srcversion(struct buffer *b, struct module *mod)
+ 	}
+ }
+ 
+-static void add_suserelease(struct buffer *b, struct module *mod)
+-{
+-#ifdef SUSE_PRODUCT_SHORTNAME
+-	buf_printf(b, "\n");
+-	buf_printf(b, "MODULE_INFO(suserelease, \"%s\");\n",
+-		   SUSE_PRODUCT_SHORTNAME);
+-#endif
+-}
+ static void write_if_changed(struct buffer *b, const char *fname)
+ {
+ 	char *tmp;
+@@ -2537,15 +2425,6 @@ static void write_if_changed(struct buffer *b, const char *fname)
+ 	fclose(file);
+ }
+ 
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-static void read_supported(const char *fname)
+-{
+-	supported_file = grab_file(fname, &supported_size);
+-	if (!supported_file)
+-		; /* ignore error */
+-}
+-#endif
+-
+ /* parse Module.symvers file. line format:
+  * 0x12345678<tab>symbol<tab>module<tab>export<tab>namespace
+  **/
+@@ -2674,15 +2553,12 @@ int main(int argc, char **argv)
+ 	char *kernel_read = NULL, *module_read = NULL;
+ 	char *missing_namespace_deps = NULL;
+ 	char *dump_write = NULL, *files_source = NULL;
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-	const char *supported = NULL;
+-#endif
+ 	int opt;
+ 	int err;
+ 	struct ext_sym_list *extsym_iter;
+ 	struct ext_sym_list *extsym_start = NULL;
+ 
+-	while ((opt = getopt(argc, argv, "i:I:e:mnsT:o:awEMd:N:")) != -1) {
++	while ((opt = getopt(argc, argv, "i:I:e:mnsT:o:awEMd:")) != -1) {
+ 		switch (opt) {
+ 		case 'i':
+ 			kernel_read = optarg;
+@@ -2729,20 +2605,11 @@ int main(int argc, char **argv)
+ 		case 'd':
+ 			missing_namespace_deps = optarg;
+ 			break;
+-		case 'N':
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-			supported = optarg;
+-#endif
+-			break;
+ 		default:
+ 			exit(1);
+ 		}
+ 	}
+ 
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-	if (supported)
+-		read_supported(supported);
+-#endif
+ 	if (kernel_read)
+ 		read_dump(kernel_read, 1);
+ 	if (module_read)
+@@ -2777,14 +2644,10 @@ int main(int argc, char **argv)
+ 		add_intree_flag(&buf, !external_module);
+ 		add_retpoline(&buf);
+ 		add_staging_flag(&buf, mod->name);
+-#ifdef CONFIG_SUSE_KERNEL_SUPPORTED
+-		add_supported_flag(&buf, mod);
+-#endif
+ 		err |= add_versions(&buf, mod);
+ 		add_depends(&buf, mod);
+ 		add_moddevtable(&buf, mod);
+ 		add_srcversion(&buf, mod);
+-		add_suserelease(&buf, mod);
+ 
+ 		sprintf(fname, "%s.mod.c", mod->name);
+ 		write_if_changed(&buf, fname);

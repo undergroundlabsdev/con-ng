@@ -15,6 +15,7 @@ import (
 	"con-ng/console/internal/hub"
 	"con-ng/console/internal/port"
 	"con-ng/console/internal/portcfg"
+	"con-ng/console/internal/portset"
 	"con-ng/console/internal/web"
 )
 
@@ -40,7 +41,7 @@ func server(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws := &web.Server{Hubs: hubs, Ports: ports, Users: users, Sessions: auth.NewSessions(time.Hour), Limiter: auth.NewLimiter()}
+	ws := &web.Server{Hubs: portset.New(hubs), Ports: ports, Users: users, Sessions: auth.NewSessions(time.Hour), Limiter: auth.NewLimiter()}
 	ts := httptest.NewTLSServer(ws.Handler())
 	t.Cleanup(ts.Close)
 	return ts.URL

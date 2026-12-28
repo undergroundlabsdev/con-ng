@@ -1,0 +1,25 @@
+3139322e302e322e3130	192.0.2.10:7022	192.0.2.10	192.0.2.10:7022
+3139322e302e322e31303a37303030	192.0.2.10:7000	192.0.2.10	192.0.2.10:7000
+6d732e6578616d706c65	ms.example:7022	ms.example	ms.example:7022
+206d732e6578616d706c653a3120	 ms.example:1 	 ms.example	ms.example:1
+323030313a6462383a3a31	[2001:db8::1]:7022	2001:db8::1	[2001:db8::1]:7022
+5b323030313a6462383a3a315d	[2001:db8::1]:7022	2001:db8::1	[2001:db8::1]:7022
+5b323030313a6462383a3a315d3a3730	[2001:db8::1]:70	2001:db8::1	[2001:db8::1]:70
+5b6d732e6578616d706c655d3a3730	[ms.example]:70	ms.example	err "[ms.example]:70" is not an address: brackets are for an IPv6 address
+5b3139322e302e322e315d	192.0.2.1:7022	192.0.2.1	err "[192.0.2.1]" is not an address: brackets are for an IPv6 address
+613a623a63	[a:b:c]:7022	a:b:c	err "a:b:c" is not an address (an IPv6 address with a port needs brackets)
+613a	a:	a	err "a:": the port is not 1 to 65535
+3a3730	:70		err ":70" is not an address
+-	:7022		err "" is not an address
+612062	a b:7022	a b	err "a b" is not an address
+613a30	a:0	a	err "a:0": the port is not 1 to 65535
+613a3635353336	a:65536	a	err "a:65536": the port is not 1 to 65535
+613a78	a:x	a	err "a:x": the port is not 1 to 65535
+614062	a@b:7022	a@b	err "a@b" is not an address
+5b3a3a31	[::1]:7022	::1	err "[::1" is not an address
+3a3a315d	[::1]:7022	::1	err "::1]" is not an address (an IPv6 address with a port needs brackets)
+5b5b3a3a315d5d	[::1]:7022	::1	err "[[::1]]" is not an address
+613a2b35	a:+5	a	a:+5
+612f62	a/b:7022	a/b	err "a/b" is not an address
+5b3a3a3125657468305d3a37	[::1%eth0]:7	::1%eth0	[::1%eth0]:7
+3a3a666666663a3139322e302e322e31	[::ffff:192.0.2.1]:7022	::ffff:192.0.2.1	[::ffff:192.0.2.1]:7022

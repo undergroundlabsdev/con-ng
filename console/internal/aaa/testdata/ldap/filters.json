@@ -1,0 +1,393 @@
+[
+ {
+  "what": "the shortest",
+  "filter": "(uid={user})",
+  "field": "uid",
+  "names": [
+   "bob"
+  ],
+  "ber": "a30a04037569640403626f62"
+ },
+ {
+  "what": "two people",
+  "filter": "(uid={user})",
+  "field": "uid",
+  "names": [
+   "bob",
+   "ann"
+  ],
+  "ber": "a118a30a04037569640403626f62a30a04037569640403616e6e"
+ },
+ {
+  "what": "Active Directory's",
+  "filter": "(&(objectCategory=person)(objectClass=user)(sAMAccountName={user}))",
+  "field": "sAMAccountName",
+  "names": [
+   "bob"
+  ],
+  "ber": "a046a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a315040e73414d4163636f756e744e616d650403626f62"
+ },
+ {
+  "what": "Active Directory's, a batch",
+  "filter": "(&(objectCategory=person)(objectClass=user)(sAMAccountName={user}))",
+  "field": "sAMAccountName",
+  "names": [
+   "user00",
+   "user01",
+   "user02",
+   "user03",
+   "user04",
+   "user05",
+   "user06",
+   "user07",
+   "user08",
+   "user09",
+   "user10",
+   "user11",
+   "user12",
+   "user13",
+   "user14",
+   "user15",
+   "user16",
+   "user17",
+   "user18",
+   "user19"
+  ],
+  "ber": "a18205dca049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723030a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723031a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723032a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723033a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723034a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723035a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723036a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723037a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723038a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723039a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723130a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723131a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723132a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723133a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723134a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723135a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723136a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723137a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723138a049a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a318040e73414d4163636f756e744e616d650406757365723139"
+ },
+ {
+  "what": "a name that would break text stays one value",
+  "filter": "(&(objectCategory=person)(objectClass=user)(sAMAccountName={user}))",
+  "field": "sAMAccountName",
+  "names": [
+   "*)(uid=*))\\00(&"
+  ],
+  "ber": "a052a318040e6f626a65637443617465676f72790406706572736f6ea313040b6f626a656374436c617373040475736572a321040e73414d4163636f756e744e616d65040f2a29287569643d2a29295c30302826"
+ },
+ {
+  "what": "a name with NUL",
+  "filter": "(uid={user})",
+  "field": "uid",
+  "names": [
+   "a\u0000b"
+  ],
+  "ber": "a30a04037569640403610062"
+ },
+ {
+  "what": "and in and",
+  "filter": "(&(a=b)(&(c=d)(uid={user})))",
+  "field": "uid",
+  "names": [
+   "x"
+  ],
+  "ber": "a01ca306040161040162a012a306040163040164a3080403756964040178"
+ },
+ {
+  "what": "RFC 4515: not beside",
+  "filter": "(&(uid={user})(!(cn=Tim Howes)))",
+  "field": "uid",
+  "names": [
+   "x"
+  ],
+  "ber": "a01da3080403756964040178a211a30f0402636e040954696d20486f776573"
+ },
+ {
+  "what": "or beside",
+  "filter": "(&(|(o=a)(o=b))(uid={user}))",
+  "field": "uid",
+  "names": [
+   "x"
+  ],
+  "ber": "a01ca110a30604016f040161a30604016f040162a3080403756964040178"
+ },
+ {
+  "what": "present, greater, less, about",
+  "filter": "(&(cn=*)(a>=1)(b<=2)(c~=3)(uid={user}))",
+  "field": "uid",
+  "names": [
+   "x"
+  ],
+  "ber": "a0268702636ea506040161040131a606040162040132a806040163040133a3080403756964040178"
+ },
+ {
+  "what": "RFC 4515: escapes",
+  "filter": "(&(cn=Parens R Us \\28for all your parenthetical needs\\29)(bin=\\00\\00\\00\\04)(sn=Lu\\c4\\8di\\c4\\87)(f=\\2A\\5c)(uid={user}))",
+  "field": "uid",
+  "names": [
+   "x"
+  ],
+  "ber": "a065a3340402636e042e506172656e7320522055732028666f7220616c6c20796f757220706172656e746865746963616c206e6565647329a30b040362696e040400000004a30d0402736e04074c75c48d69c487a30704016604022a5ca3080403756964040178"
+ },
+ {
+  "what": "RFC 4515: extensible",
+  "filter": "(&(cn:caseExactMatch:=Fred Flintstone)(cn:=Betty Rubble)(sn:dn:2.4.6.8.10:=Barney Rubble)(o:dn:=Ace Industry)(:1.2.3:=Wilma Flintstone)(:DN:2.4.6.8.10:=Dino)(uid={user}))",
+  "field": "uid",
+  "names": [
+   "x"
+  ],
+  "ber": "a081b1a925810e6361736545786163744d617463688202636e830f4672656420466c696e7473746f6e65a9128202636e830c426574747920527562626c65a922810a322e342e362e382e31308202736e830d4261726e657920527562626c658401ffa91482016f830c41636520496e6475737472798401ffa9198105312e322e33831057696c6d6120466c696e7473746f6e65a915810a322e342e362e382e3130830444696e6f8401ffa3080403756964040178"
+ },
+ {
+  "what": "an empty value",
+  "filter": "(&(a=)(uid={user}))",
+  "field": "uid",
+  "names": [
+   "x"
+  ],
+  "ber": "a011a3050401610400a3080403756964040178"
+ },
+ {
+  "what": "an umlaut",
+  "filter": "(&(cn=Jörg)(uid={user}))",
+  "field": "uid",
+  "names": [
+   "x"
+  ],
+  "ber": "a017a30b0402636e04054ac3b67267a3080403756964040178"
+ },
+ {
+  "what": "a field by its number",
+  "filter": "(0.9.2342.19200300.100.1.1={user})",
+  "field": "0.9.2342.19200300.100.1.1",
+  "names": [
+   "x"
+  ],
+  "ber": "a31e0419302e392e323334322e31393230303330302e3130302e312e31040178"
+ },
+ {
+  "what": "a field with an option elsewhere",
+  "filter": "(&(cn;lang-de=a)(uid={user}))",
+  "field": "uid",
+  "names": [
+   "x"
+  ],
+  "ber": "a01ba30f040a636e3b6c616e672d6465040161a3080403756964040178"
+ },
+ {
+  "what": "16 terms",
+  "filter": "(&(a0=1)(a1=1)(a2=1)(a3=1)(a4=1)(a5=1)(a6=1)(a7=1)(a8=1)(a9=1)(a10=1)(a11=1)(a12=1)(a13=1)(a14=1)(uid={user}))",
+  "field": "uid",
+  "names": [
+   "x"
+  ],
+  "ber": "a08196a30704026130040131a30704026131040131a30704026132040131a30704026133040131a30704026134040131a30704026135040131a30704026136040131a30704026137040131a30704026138040131a30704026139040131a3080403613130040131a3080403613131040131a3080403613132040131a3080403613133040131a3080403613134040131a3080403756964040178"
+ },
+ {
+  "what": "4 levels",
+  "filter": "(&(uid={user})(&(!(a=1))(b=2)))",
+  "field": "uid",
+  "names": [
+   "x"
+  ],
+  "ber": "a01ea3080403756964040178a012a208a306040161040131a306040162040132"
+ },
+ {
+  "what": "512 bytes",
+  "filter": "(&(a=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)(uid={user}))",
+  "field": "uid",
+  "names": [
+   "x"
+  ],
+  "ber": "a0820202a38201f4040161048201ed62626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262a3080403756964040178"
+ },
+ {
+  "what": "no user",
+  "filter": "(uid=bob)",
+  "error": "{user} must be in it once, as in (uid={user})"
+ },
+ {
+  "what": "the user twice",
+  "filter": "(&(uid={user})(cn={user}))",
+  "error": "{user} must be in it once, as in (uid={user})"
+ },
+ {
+  "what": "the user below an or",
+  "filter": "(|(uid={user})(uid=guest))",
+  "error": "above {user} only & may stand, no | and no !"
+ },
+ {
+  "what": "the user below an or in an and",
+  "filter": "(&(a=b)(|(uid={user})(uid=guest)))",
+  "error": "above {user} only & may stand, no | and no !"
+ },
+ {
+  "what": "the user below a not",
+  "filter": "(!(uid={user}))",
+  "error": "above {user} only & may stand, no | and no !"
+ },
+ {
+  "what": "the user as part of a value",
+  "filter": "(uid={user}x)",
+  "error": "{user} must be the whole value of an =, as in (uid={user})"
+ },
+ {
+  "what": "the user after something",
+  "filter": "(uid=x{user})",
+  "error": "{user} must be the whole value of an =, as in (uid={user})"
+ },
+ {
+  "what": "the user in >=",
+  "filter": "(uid>={user})",
+  "error": "{user} must be the whole value of an =, as in (uid={user})"
+ },
+ {
+  "what": "the user in <=",
+  "filter": "(uid<={user})",
+  "error": "{user} must be the whole value of an =, as in (uid={user})"
+ },
+ {
+  "what": "the user in ~=",
+  "filter": "(uid~={user})",
+  "error": "{user} must be the whole value of an =, as in (uid={user})"
+ },
+ {
+  "what": "the user in an extensible match",
+  "filter": "(uid:caseExactMatch:={user})",
+  "error": "{user} must be the whole value of an =, as in (uid={user})"
+ },
+ {
+  "what": "the user twice in a value",
+  "filter": "(uid={user}{user})",
+  "error": "{user} must be the whole value of an =, as in (uid={user})"
+ },
+ {
+  "what": "the user of a field with an option",
+  "filter": "(uid;lang-de={user})",
+  "error": "the field beside {user} must be a name alone, without an option"
+ },
+ {
+  "what": "RFC 4515: a substring",
+  "filter": "(&(o=univ*of*mich*)(uid={user}))",
+  "error": "no * inside a value (substrings); a * that is meant is written \\2a"
+ },
+ {
+  "what": "a star at the end",
+  "filter": "(&(cn=a*)(uid={user}))",
+  "error": "no * inside a value (substrings); a * that is meant is written \\2a"
+ },
+ {
+  "what": "two stars",
+  "filter": "(&(cn=**)(uid={user}))",
+  "error": "no * inside a value (substrings); a * that is meant is written \\2a"
+ },
+ {
+  "what": "nothing",
+  "filter": "",
+  "error": "a ( was expected at 1"
+ },
+ {
+  "what": "no brackets",
+  "filter": "uid={user}",
+  "error": "a ( was expected at 1"
+ },
+ {
+  "what": "a space in front",
+  "filter": " (uid={user})",
+  "error": "a ( was expected at 1"
+ },
+ {
+  "what": "something behind",
+  "filter": "(uid={user}) ",
+  "error": "nothing may follow the last ), at 13"
+ },
+ {
+  "what": "a second filter",
+  "filter": "(uid={user})(a=b)",
+  "error": "nothing may follow the last ), at 13"
+ },
+ {
+  "what": "not closed",
+  "filter": "(uid={user}",
+  "error": "a ) is missing at 12"
+ },
+ {
+  "what": "an and not closed",
+  "filter": "(&(uid={user})",
+  "error": "a ) is missing at 15"
+ },
+ {
+  "what": "an empty and",
+  "filter": "(&)",
+  "error": "a ( was expected at 3"
+ },
+ {
+  "what": "an empty not",
+  "filter": "(!)",
+  "error": "a ( was expected at 3"
+ },
+ {
+  "what": "two in a not",
+  "filter": "(&(uid={user})(!(a=1)(b=2)))",
+  "error": "a ) is missing at 22"
+ },
+ {
+  "what": "a space between",
+  "filter": "(& (uid={user}))",
+  "error": "a ( was expected at 3"
+ },
+ {
+  "what": "no field",
+  "filter": "(={user})",
+  "error": "a field's name was expected at 2"
+ },
+ {
+  "what": "the user in a field's name",
+  "filter": "({user}=a)",
+  "error": "a field's name was expected at 2"
+ },
+ {
+  "what": "an odd field",
+  "filter": "(&(u d=1)(uid={user}))",
+  "error": "an =, >=, <=, ~= or := was expected at 5"
+ },
+ {
+  "what": "no comparison",
+  "filter": "(&(uid)(uid={user}))",
+  "error": "an =, >=, <=, ~= or := was expected at 7"
+ },
+ {
+  "what": "a bracket in a value",
+  "filter": "(&(a=b(c)(uid={user}))",
+  "error": "a ( in a value is written \\28, at 7"
+ },
+ {
+  "what": "half an escape",
+  "filter": "(&(a=\\2)(uid={user}))",
+  "error": "a \\ needs two hexadecimal digits after it, at 6"
+ },
+ {
+  "what": "an escape that is none",
+  "filter": "(&(a=\\zz)(uid={user}))",
+  "error": "a \\ needs two hexadecimal digits after it, at 6"
+ },
+ {
+  "what": "a control character",
+  "filter": "(&(a=\u0001)(uid={user}))",
+  "error": "a control character, at 6"
+ },
+ {
+  "what": "an extensible match without a field or rule",
+  "filter": "(&(:=a)(uid={user}))",
+  "error": "a field's name was expected at 4"
+ },
+ {
+  "what": "an extensible match with dn alone",
+  "filter": "(&(:dn:=a)(uid={user}))",
+  "error": "a field's name was expected at 4"
+ },
+ {
+  "what": "17 terms",
+  "filter": "(&(a0=1)(a1=1)(a2=1)(a3=1)(a4=1)(a5=1)(a6=1)(a7=1)(a8=1)(a9=1)(a10=1)(a11=1)(a12=1)(a13=1)(a14=1)(a15=1)(uid={user}))",
+  "error": "more than 16 comparisons"
+ },
+ {
+  "what": "5 levels",
+  "filter": "(&(uid={user})(&(!(!(a=1)))(b=2)))",
+  "error": "more than 4 levels of brackets"
+ },
+ {
+  "what": "513 bytes",
+  "filter": "(&(a=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)(uid={user}))",
+  "error": "longer than 512 bytes"
+ }
+]

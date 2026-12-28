@@ -1,0 +1,53 @@
+# Private keys that may be in the public export (tools/export-public.sh), each by its exact
+# path and SHA-256 sum: "SUM  PATH", as sha256sum prints it. All were made for the tests, by
+# the programs in tools/opengear/fixture-gen, ssh-keygen or openssl, and open nothing. The
+# expected results beside them (public halves, certificates, stored files) belong to these very
+# keys, so they cannot be made at run time. Never add a key that is or was used anywhere else.
+# Text that only names a key's header is written in two parts in the source instead.
+b773003083c1694b07cd91fe8f354725ea05f9f9bfa82f24cb679a91662d67a1  console-c/tests/fixtures/aaa/key.pem
+0fa9768f90ce356a6f920f23b11d217a48138f7d10e3b7d8a8bdedafe2104923  console-c/tests/fixtures/aaa/other.pem
+24f69739e1e43bcd62e041dd5a6e359b58dee493413ee2e36ea71307337d5bda  console-c/tests/fixtures/mship/pki/unit-key.pem
+5efdba16b05dded6d59b92f3407f211a288f6472bc3c4516fe0ca41d94027411  console-c/tests/fixtures/sealed/state/clear/aaa-client.pem
+b773003083c1694b07cd91fe8f354725ea05f9f9bfa82f24cb679a91662d67a1  console-c/tests/fixtures/sealed/state/clear/aaa-key.new.pem
+a7e4ae33c6ff00ac10f0ed0cf655e39d028da581d8b8ade93996ef2014f76df0  console-c/tests/fixtures/sealed/state/clear/systems-secrets.json
+783661c396477f4c125b7241ef24849250b83b5a15cf5a02bff3e4558b9c1129  console-c/tests/fixtures/settings/backup.tar
+9e00a74f644f86c38ef62ccd2a94aae8e7da549f7fdcf146f3fb77ae59106b68  console-c/tests/fixtures/settings/pki/key.pem
+99706e19e0cf591120232817be2bc056624527a6941c6d531a65343d2be1364f  console-c/tests/fixtures/settings/pki/other-key.pem
+041e60b8076ef87219ab446fb584df7337a7e20ff707625f56a21c83cd589eb8  console-c/tests/fixtures/settings/state/tls-key.pem
+c0ea984b426087a1d9957724fcdd8c8c62cda282030c38aedbe2263a5d4f87b0  console-c/tests/fixtures/systems/keys/made/throwaway-test-key-made-ecdsa-384
+13364fa64b112425507035a6135a7f8e3bfcfc2099331b193c5bc017e3bf6635  console-c/tests/fixtures/systems/keys/made/throwaway-test-key-made-ecdsa-521
+12d63ad40003b30e6a7f603c37a9678a4a813950b348364364bfe99eb21e9aea  console-c/tests/fixtures/systems/keys/made/throwaway-test-key-made-rsa-2048
+fa921ee6c88a4ec051ec1dc036059e3e4d28fb61b121a474312a49a1510ce940  console-c/tests/fixtures/systems/keys/made/throwaway-test-key-made-rsa-3072
+595fba79c864b9b25372251f48ee4486f81d8751aeac0e510fd11cba4bb168ba  console-c/tests/fixtures/systems/keys/made/throwaway-test-key-made-rsa-4096
+df8292cf74c9a2ac4a2cc664d7c713d661237226136a37a22041b64507b85bc2  console-c/tests/fixtures/systems/keys/throwaway-test-key-ecdsa-p256-openssh
+f5e251c3ca81eb2b5b4040967b173c8070b24f5ee68cd05fa92f477830a74897  console-c/tests/fixtures/systems/keys/throwaway-test-key-ecdsa-p256-sec1.pem
+55de7622a6bb1b49a712010735946049f328c9e7cb76d602e3f11ceb2609be71  console-c/tests/fixtures/systems/keys/throwaway-test-key-ecdsa-p384-openssh
+c540c51e01918c31311e7b516289e8ca22ca598d47c9ce5a31ddbfce9bb91c3c  console-c/tests/fixtures/systems/keys/throwaway-test-key-ecdsa-p384-passphrase-openssh
+3e19f717fc1a057963fad037af5ed3e92cd83f13ef32e2f42106a0a5f704ac48  console-c/tests/fixtures/systems/keys/throwaway-test-key-ecdsa-p384-passphrase-sec1.pem
+d38170fb2fb380c54a19edbc01363becf34c98d7d685838edb0fc84ef1b594c8  console-c/tests/fixtures/systems/keys/throwaway-test-key-ecdsa-p384-pkcs8.pem
+97af553f5713ee5b4733f6f79a69b7850801d041a59b212b62c868c33aaa7080  console-c/tests/fixtures/systems/keys/throwaway-test-key-ecdsa-p521-sec1.pem
+9e11a0b36efad51f62ee57082e7d682bce851a63b5bea4b17c706ab5bdaf688b  console-c/tests/fixtures/systems/keys/throwaway-test-key-ed25519-openssh
+f0a37c6fd82d5f40038650b10cb70239b8c720a8a7d0fdce7a63330a68a4dd49  console-c/tests/fixtures/systems/keys/throwaway-test-key-ed25519-pkcs8.pem
+b78b14b18b30cc2a49084c40d6fffbfaa353a5f46e8bac2a7ed5ba8e74736ffc  console-c/tests/fixtures/systems/keys/throwaway-test-key-rsa-2048-openssh
+8721b2335e1f400e81b460f71aea5889c764255012ec76e7111757c25caabff2  console-c/tests/fixtures/systems/keys/throwaway-test-key-rsa-2048-passphrase-pkcs8.pem
+82899a5c6c023077fd9c8fed9cf2eb8d4569808e8df6004364e56d7788dbc4c6  console-c/tests/fixtures/systems/keys/throwaway-test-key-rsa-2048-pkcs1.pem
+4e8a5966d27d3d921be594eefa2329242ae0e0e1cc22c2e1df53308c964fa09f  console-c/tests/fixtures/systems/keys/throwaway-test-key-rsa-3072-pkcs8.pem
+8e38f9ecfb0e15e1e7e330fffbb4702f389a55b9255649ed7c6a5672c4119683  console-c/tests/fixtures/systems/store.txt
+c0ea984b426087a1d9957724fcdd8c8c62cda282030c38aedbe2263a5d4f87b0  console/internal/systems/testdata/keys/made/throwaway-test-key-made-ecdsa-384
+13364fa64b112425507035a6135a7f8e3bfcfc2099331b193c5bc017e3bf6635  console/internal/systems/testdata/keys/made/throwaway-test-key-made-ecdsa-521
+12d63ad40003b30e6a7f603c37a9678a4a813950b348364364bfe99eb21e9aea  console/internal/systems/testdata/keys/made/throwaway-test-key-made-rsa-2048
+fa921ee6c88a4ec051ec1dc036059e3e4d28fb61b121a474312a49a1510ce940  console/internal/systems/testdata/keys/made/throwaway-test-key-made-rsa-3072
+595fba79c864b9b25372251f48ee4486f81d8751aeac0e510fd11cba4bb168ba  console/internal/systems/testdata/keys/made/throwaway-test-key-made-rsa-4096
+df8292cf74c9a2ac4a2cc664d7c713d661237226136a37a22041b64507b85bc2  console/internal/systems/testdata/keys/throwaway-test-key-ecdsa-p256-openssh
+f5e251c3ca81eb2b5b4040967b173c8070b24f5ee68cd05fa92f477830a74897  console/internal/systems/testdata/keys/throwaway-test-key-ecdsa-p256-sec1.pem
+55de7622a6bb1b49a712010735946049f328c9e7cb76d602e3f11ceb2609be71  console/internal/systems/testdata/keys/throwaway-test-key-ecdsa-p384-openssh
+c540c51e01918c31311e7b516289e8ca22ca598d47c9ce5a31ddbfce9bb91c3c  console/internal/systems/testdata/keys/throwaway-test-key-ecdsa-p384-passphrase-openssh
+3e19f717fc1a057963fad037af5ed3e92cd83f13ef32e2f42106a0a5f704ac48  console/internal/systems/testdata/keys/throwaway-test-key-ecdsa-p384-passphrase-sec1.pem
+d38170fb2fb380c54a19edbc01363becf34c98d7d685838edb0fc84ef1b594c8  console/internal/systems/testdata/keys/throwaway-test-key-ecdsa-p384-pkcs8.pem
+97af553f5713ee5b4733f6f79a69b7850801d041a59b212b62c868c33aaa7080  console/internal/systems/testdata/keys/throwaway-test-key-ecdsa-p521-sec1.pem
+9e11a0b36efad51f62ee57082e7d682bce851a63b5bea4b17c706ab5bdaf688b  console/internal/systems/testdata/keys/throwaway-test-key-ed25519-openssh
+f0a37c6fd82d5f40038650b10cb70239b8c720a8a7d0fdce7a63330a68a4dd49  console/internal/systems/testdata/keys/throwaway-test-key-ed25519-pkcs8.pem
+b78b14b18b30cc2a49084c40d6fffbfaa353a5f46e8bac2a7ed5ba8e74736ffc  console/internal/systems/testdata/keys/throwaway-test-key-rsa-2048-openssh
+8721b2335e1f400e81b460f71aea5889c764255012ec76e7111757c25caabff2  console/internal/systems/testdata/keys/throwaway-test-key-rsa-2048-passphrase-pkcs8.pem
+82899a5c6c023077fd9c8fed9cf2eb8d4569808e8df6004364e56d7788dbc4c6  console/internal/systems/testdata/keys/throwaway-test-key-rsa-2048-pkcs1.pem
+4e8a5966d27d3d921be594eefa2329242ae0e0e1cc22c2e1df53308c964fa09f  console/internal/systems/testdata/keys/throwaway-test-key-rsa-3072-pkcs8.pem

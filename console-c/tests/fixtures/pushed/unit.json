@@ -1,0 +1,1304 @@
+{
+ "Note": "Made by go test ./internal/pushed -run Vectors -update.",
+ "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"0000000000000000000000000000012c\",\"n\":300,\"name\":\"zoe\",\"level\":\"operator\",\"hash\":\"$6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"keys\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA a comment\",\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]},{\"id\":\"00000000000000000000000000000002\",\"n\":2,\"name\":\"alice\",\"level\":\"operator\",\"hash\":\"$6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7\",\"n\":50000,\"name\":\"root2\",\"level\":\"admin\",\"keys\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]},{\"id\":\"00000000000000000000000000000005\",\"n\":5,\"name\":\"base\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000004\",\"n\":4,\"name\":\"nobody-yet\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000006\",\"n\":6,\"name\":\"mgr\",\"level\":\"operator\"}]}",
+ "Admins": true,
+ "Kept": "{\"mothership\":\"m\",\"admins\":true,\"users\":[{\"id\":\"0000000000000000000000000000012c\",\"n\":300,\"name\":\"zoe\",\"level\":\"operator\",\"hash\":\"$6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"keys\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]},{\"id\":\"00000000000000000000000000000002\",\"n\":2,\"name\":\"alice\",\"level\":\"operator\",\"hash\":\"$6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7\",\"n\":50000,\"name\":\"root2\",\"level\":\"admin\",\"keys\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]},{\"id\":\"00000000000000000000000000000005\",\"n\":5,\"name\":\"base\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000004\",\"n\":4,\"name\":\"nobody-yet\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000006\",\"n\":6,\"name\":\"mgr\",\"level\":\"operator\"}],\"list\":{\"key\":\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\",\"generation\":3,\"epoch\":2,\"run\":\"b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7\",\"position\":1152921504606846976,\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"made\":\"2026-12-25T20:00:00Z\",\"stored\":true}}\n",
+ "Own": "{\"next_uid\":2002,\"users\":[{\"name\":\"admin\",\"hash\":\"$6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"role\":\"admin\",\"uid\":2000},{\"name\":\"alice\",\"hash\":\"$6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"role\":\"user\",\"uid\":2001}]}\n",
+ "Passwd": "root:x:0:0:root:/root:/bin/sh\nbase:x:99:99:base:/:/bin/false\nother:x:10004:99::/:/bin/false\n",
+ "Group": "root:x:0:\nwheel:x:10:root\nconsole:x:1001:\n",
+ "Shadow": "root:*:::::::\nbase:*:::::::\n",
+ "OutPasswd": "root:x:0:0:root:/root:/bin/sh\nbase:x:99:99:base:/:/bin/false\nother:x:10004:99::/:/bin/false\nadmin:x:2000:1001:console user:/var/empty:/bin/sh\nalice:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\nmgr:x:10006:1001:mothership user 0000000000000000:/var/empty:/usr/lib/con-ng/ports-shell\nzoe:x:10300:1001:mothership user 0000000000000000:/var/empty:/usr/lib/con-ng/ports-shell\nroot2:x:60000:1001:mothership user a7a7a7a7a7a7a7a7:/var/empty:/bin/sh\n",
+ "OutGroup": "root:x:0:\nwheel:x:10:root,admin,root2\nconsole:x:1001:\n",
+ "OutShadow": "root:*:::::::\nbase:*:::::::\nadmin:$6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx::0:99999:7:::\nalice:$6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx::0:99999:7:::\nmgr:*::0:99999:7:::\nzoe:$6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx::0:99999:7:::\nroot2:*::0:99999:7:::\n",
+ "OutKeys": {
+  "root2": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
+  "zoe": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n"
+ },
+ "Left": [
+  "nobody-yet: its uid is taken",
+  "base: the name of one of the unit's own accounts"
+ ],
+ "Rights": [
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "none",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "none",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "none",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "none",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "watch",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "watch",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "watch",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "none",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "none",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "none",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "none",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "watch",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "watch",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "watch",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "viewer",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "none",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "none",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "none",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "none",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "watch",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "watch",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "watch",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "use",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "use",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "use",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "use",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "use",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "use",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "use",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "use",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "none",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "none",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "none",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "none",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "watch",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "watch",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "watch",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "use",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "use",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "use",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "use",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "use",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "use",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "use",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "operator",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "use",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "none",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "none",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "none",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "none",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "watch",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "watch",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "watch",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "use",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "use",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "use",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "use",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "manage",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "manage",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "manage",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "manage",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "none",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "none",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "none",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "none",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "watch",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "watch",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "watch",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "use",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "use",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "use",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "use",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "manage",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "manage",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "manage",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "manager",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "manage",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "none",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "none",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "none",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "none",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "none",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "watch",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "watch",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "watch",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "watch",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "watch",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "use",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "use",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "use",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "use",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "use",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "none",
+   "Role": "user",
+   "Port": "manage",
+   "System": "none",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "watch",
+   "Role": "user",
+   "Port": "manage",
+   "System": "watch",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "use",
+   "Role": "user",
+   "Port": "manage",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": false,
+   "Ports": "manage",
+   "Systems": "manage",
+   "Role": "user",
+   "Port": "manage",
+   "System": "use",
+   "USB": "none"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "none",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "watch",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "use",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "none",
+   "Systems": "manage",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "none",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "watch",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "use",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "watch",
+   "Systems": "manage",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "none",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "watch",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "use",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "use",
+   "Systems": "manage",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "none",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "watch",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "use",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  },
+  {
+   "Level": "admin",
+   "Admins": true,
+   "Ports": "manage",
+   "Systems": "manage",
+   "Role": "admin",
+   "Port": "manage",
+   "System": "manage",
+   "USB": "manage"
+  }
+ ],
+ "AlsoPushed": "mothership m also has a user alice with a right on this unit; it will count from then on"
+}

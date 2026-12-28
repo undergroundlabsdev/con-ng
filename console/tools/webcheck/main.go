@@ -114,7 +114,10 @@ func run(c config, out io.Writer) error {
 			cookie = k
 		}
 	}
-	if resp.StatusCode != http.StatusSeeOther || cookie == nil {
+	// The key the unit gives with the cookie, which proves that the login is this program's own;
+	// "" from a unit of an older version (it answered a login with 303, this one with 200).
+	key := resp.Header.Get("X-Con-Ng-Key")
+	if resp.StatusCode != http.StatusSeeOther && key == "" || cookie == nil {
 		return fmt.Errorf("login refused (HTTP %d)", resp.StatusCode)
 	}
 
@@ -131,6 +134,7 @@ func run(c config, out io.Writer) error {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", base.Scheme+"://"+base.Host)
 		req.Header.Set("Cookie", cookie.Name+"="+cookie.Value)
+		req.Header.Set("X-Con-Ng-Key", key)
 		resp, err := client.Do(req)
 		if err != nil {
 			return err
@@ -145,6 +149,7 @@ func run(c config, out io.Writer) error {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", base.Scheme+"://"+base.Host)
 		req.Header.Set("Cookie", cookie.Name+"="+cookie.Value)
+		req.Header.Set("X-Con-Ng-Key", key)
 		resp, err := client.Do(req)
 		if err != nil {
 			return err
@@ -159,6 +164,7 @@ func run(c config, out io.Writer) error {
 	if c.show {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base.JoinPath("/api/ports").String(), nil)
 		req.Header.Set("Cookie", cookie.Name+"="+cookie.Value)
+		req.Header.Set("X-Con-Ng-Key", key)
 		resp, err := client.Do(req)
 		if err != nil {
 			return err
@@ -199,6 +205,7 @@ func run(c config, out io.Writer) error {
 	h := http.Header{}
 	h.Set("Origin", base.Scheme+"://"+base.Host)
 	h.Set("Cookie", cookie.Name+"="+cookie.Value)
+	h.Set("X-Con-Ng-Key", key)
 	conn, resp, err := websocket.Dial(ctx, ws.String(), &websocket.DialOptions{HTTPClient: client, HTTPHeader: h})
 	if err != nil {
 		if resp != nil {

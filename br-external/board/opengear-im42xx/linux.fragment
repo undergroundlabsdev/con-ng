@@ -1,0 +1,304 @@
+# con-ng changes on top of ks8695_defconfig, for the Opengear IM42xx (KS8695P, ARM922T).
+# These are the options that built and booted the board record (2026-12-12). make
+# opengear-smoke checks that every line here is in the kernel's final configuration
+# (Kconfig drops an option whose dependencies are missing, without a word).
+
+# --- The board: the IM4216/IM4248 only ---
+CONFIG_MACH_IM42xx=y
+# CONFIG_MACH_KS8695 is not set
+# CONFIG_MACH_DSM320 is not set
+# The serial ports and the USB 2.0 controller are PCI devices.
+CONFIG_PCI=y
+# CONFIG_PCI_DEBUG is not set
+# The console: the KS8695's own UART (ttyAM0), at 115200 until the unit shows otherwise.
+# ks8695_defconfig's line (mem=32M, an initrd at a fixed address, ttyS0) does not fit; the
+# boot loader's line, when it gives one, still wins.
+CONFIG_SERIAL_KS8695=y
+CONFIG_SERIAL_KS8695_CONSOLE=y
+CONFIG_CMDLINE="console=ttyAM0,115200"
+CONFIG_CMDLINE_FROM_BOOTLOADER=y
+CONFIG_PRINTK_TIME=y
+
+# --- The 48 device ports: PCI UARTs (8250, Exar), up to 64 ---
+CONFIG_SERIAL_8250=y
+CONFIG_SERIAL_8250_PCI=y
+CONFIG_SERIAL_8250_EXAR=y
+CONFIG_SERIAL_8250_NR_UARTS=64
+CONFIG_SERIAL_8250_RUNTIME_UARTS=64
+
+# --- The clock: an ST M41T11 RTC on an I2C bus bit-banged on GPIO6 (SDA out), GPIO7 (SDA in)
+# and GPIO8 (SCL), registered by board-og.c (patch 0013) as the stock kernel does. Only the
+# driver this chip needs (rtc-ds1307 covers the M41T11); no other RTC driver, none of the
+# SLC's (MAX6900, DS1337 boards). The kernel does not set the clock itself (no HCTOSYS):
+# S01rtc does, only from a believable time; ntpd's events write it back (net-apply).
+CONFIG_I2C=y
+CONFIG_I2C_ALGOBIT=y
+# No /dev/i2c-N, and no I2C bus drivers of their own (the bus is board code).
+# CONFIG_I2C_CHARDEV is not set
+# CONFIG_I2C_HELPER_AUTO is not set
+CONFIG_RTC_CLASS=y
+# CONFIG_RTC_HCTOSYS is not set
+# CONFIG_RTC_SYSTOHC is not set
+CONFIG_RTC_INTF_DEV=y
+# The M41T11's 56 bytes of battery-backed RAM unused: no NVMEM for it (RTC_NVMEM selects it).
+# CONFIG_RTC_NVMEM is not set
+CONFIG_RTC_DRV_DS1307=y
+
+# --- The KS8695's network ports and watchdog ---
+CONFIG_NET_VENDOR_MICREL=y
+CONFIG_ARM_KS8695_ETHER=y
+CONFIG_WATCHDOG=y
+CONFIG_KS8695_WATCHDOG=y
+CONFIG_GPIOLIB=y
+CONFIG_IPV6=y
+
+# --- The two system LEDs (patch 0016): GPIO10 the top one, GPIO9 the bottom one, lit from the
+# board's start, then con-consoled panel's (/sys/class/leds): solid, blinking (the timer
+# trigger, which goes on without a program), and the top one blinking at a panic. The Erase
+# button (GPIO3) needs no option: con-consoled panel reads it through /dev/gpiochip0, which
+# GPIOLIB brings, so the input layer stays out. ---
+CONFIG_NEW_LEDS=y
+CONFIG_LEDS_CLASS=y
+CONFIG_LEDS_GPIO=y
+CONFIG_LEDS_TRIGGERS=y
+CONFIG_LEDS_TRIGGER_TIMER=y
+CONFIG_LEDS_TRIGGER_PANIC=y
+
+# --- USB: the 2.0 controller (EHCI on PCI), the 1.1 one (OHCI), storage ---
+CONFIG_USB_SUPPORT=y
+CONFIG_USB=y
+CONFIG_USB_EHCI_HCD=y
+CONFIG_USB_EHCI_PCI=y
+CONFIG_USB_OHCI_HCD=y
+CONFIG_USB_OHCI_HCD_PCI=y
+CONFIG_USB_STORAGE=y
+CONFIG_SCSI=y
+CONFIG_BLK_DEV_SD=y
+# The external USB port (the one the boot loader reads image.bin from): a Cypress SL811HS
+# on external I/O bank 2, registered by board-og.c (patch 0012) as the stock kernel does.
+# Built in: no hot-plug helper here loads a platform driver's module, and it is small.
+CONFIG_USB_SL811_HCD=y
+# USB consoles (owner, 2026-12-24): devices with a USB console and USB serial cables are ports.
+# These drivers alone, as modules, which usr/lib/con-ng/usb-serial loads when such an adapter
+# is there: CDC-ACM (Cisco, MCP2221), CP210x, FTDI, Prolific, CH34x. No generic driver (it
+# would take any device named to it), no console of the kernel's on them (that would need them
+# built in). No USB modems: an IMG's cellular modem would need USB_SERIAL_OPTION or
+# QMI_WWAN/CDC_MBIM, and PPP: not on an IM4248.
+CONFIG_USB_ACM=m
+CONFIG_USB_SERIAL=m
+CONFIG_USB_SERIAL_CP210X=m
+CONFIG_USB_SERIAL_FTDI_SIO=m
+CONFIG_USB_SERIAL_PL2303=m
+CONFIG_USB_SERIAL_CH341=m
+# CONFIG_USB_SERIAL_GENERIC is not set
+# CONFIG_USB_SERIAL_SIMPLE is not set
+
+# --- Filesystems: system images (SquashFS), settings and logs (ext4), USB sticks ---
+# SquashFS stays built in, for a system image in the flash (the stock firmware's root is an
+# XZ SquashFS there); XZ only (the stock image's, and this build's).
+CONFIG_SQUASHFS=y
+CONFIG_SQUASHFS_XZ=y
+# CONFIG_SQUASHFS_ZLIB is not set
+# CONFIG_SQUASHFS_ZSTD is not set
+# ext4 and FAT as modules: nothing mounts them at boot (the root filesystem is in RAM), and
+# together they are about 150 KB of the zImage. mount loads them by itself (the kernel
+# asks /sbin/modprobe for fs-ext4 / fs-vfat, which BusyBox finds in modules.alias).
+CONFIG_EXT4_FS=m
+# ext2 through the ext4 driver: ks8695_defconfig's own ext2 driver must go for that.
+# CONFIG_EXT2_FS is not set
+CONFIG_EXT4_USE_FOR_EXT2=y
+CONFIG_VFAT_FS=m
+CONFIG_EXFAT_FS=m
+# The character sets FAT mounts with by default (codepage 437, iocharset iso8859-1) and
+# exFAT's (utf8): without them a FAT stick does not mount ("codepage cp437 not found").
+CONFIG_NLS_CODEPAGE_437=m
+CONFIG_NLS_ISO8859_1=m
+CONFIG_NLS_UTF8=m
+# Loop devices: nothing uses them yet; modprobe loop first.
+CONFIG_BLK_DEV_LOOP=m
+# The SUSE tree does not build without swap (a backport); swap on the internal flash is a
+# safety net for 64 MB of RAM.
+CONFIG_SWAP=y
+
+# --- Starting: the root filesystem in RAM, devtmpfs ---
+# image.bin (make-imagebin.sh) carries the root filesystem as an XZ cpio beside the kernel,
+# not in it: U-Boot's gofsk copies at most 2 MiB of kernel. Its boot stub moves the archive
+# to 0x01000000 and adds initrd=0x01000000,8M to the command line, and the kernel unpacks it
+# as the initramfs (BLK_DEV_INITRD, RD_XZ). Its /init runs, so U-Boot's root=/dev/ram0 is
+# never used; without BLK_DEV_RAM (below) there is no RAM disk to fall back to either.
+CONFIG_BLK_DEV_INITRD=y
+# The limit of "/", the tmpfs the initramfs is unpacked into, in every kind of start (patch
+# 0025; the kernel's own rule, half of the free memory, is too little when the booted image is
+# kept). It takes only what is in it. tests/opengear/imagebin_check.py reads this line: it
+# fails when the files leave less than 2 MB of it, or it is more than the memory can hold.
+CONFIG_INITRAMFS_OPTIONS="size=20480k"
+CONFIG_RD_XZ=y
+# CONFIG_RD_GZIP is not set
+# CONFIG_RD_ZSTD is not set
+# CONFIG_RD_BZIP2 is not set
+# CONFIG_RD_LZMA is not set
+# CONFIG_RD_LZO is not set
+# CONFIG_RD_LZ4 is not set
+# CONFIG_BLK_DEV_RAM is not set
+# XZ for the kernel (the stock kernel's zImage is XZ too): about half the gzip size, and this
+# boot loader's TFTP loses packets, so the fewer blocks the better. Decompression at start is
+# slower on 166 MHz, but runs once. The kernel's own compression is Buildroot's choice
+# (BR2_LINUX_KERNEL_XZ in the defconfig): its fix-ups override these two lines, kept so the
+# smoke test sees the intent.
+CONFIG_KERNEL_XZ=y
+# CONFIG_KERNEL_GZIP is not set
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+CONFIG_KEXEC=y
+CONFIG_MODULES=y
+CONFIG_MODULE_UNLOAD=y
+
+# --- Staying up (owner, 2026-12-23): the console server must be reachable while other
+# equipment is down. An oops panics, and a panic restarts the unit after 10 s (no command
+# line needed); the hardware watchdog (KS8695_WATCHDOG, below) is armed by S99watchdog and
+# cannot be stopped once armed, so a dead feeder or a hung kernel resets the unit too. ---
+CONFIG_PANIC_ON_OOPS=y
+CONFIG_PANIC_TIMEOUT=10
+CONFIG_WATCHDOG_NOWAYOUT=y
+# Heap hardening: SLUB (SLAB_FREELIST_HARDENED needs it; ks8695_defconfig chose SLAB), its
+# freelists randomised and their pointers obfuscated, and copies to and from user space
+# checked against the object they touch. HARDENED_USERCOPY_FALLBACK stays (its default): a
+# copy from a cache without a whitelist warns rather than oopses, since an oops now restarts
+# the unit. The owner drops HARDENED_USERCOPY if it costs more than about 2 % on the unit.
+# CONFIG_SLAB is not set
+CONFIG_SLUB=y
+CONFIG_SLAB_FREELIST_RANDOM=y
+CONFIG_SLAB_FREELIST_HARDENED=y
+CONFIG_HARDENED_USERCOPY=y
+
+# --- What musl needs of the kernel on an ARMv4T ---
+# Its atomics and thread pointer go through the kernel's helpers at the top of memory (an
+# ARMv4T has no ldrex/strex and no TLS register). qemu-user provides them whatever this
+# says, so the tests cannot see their absence: this line and make opengear-smoke's check of
+# it are what keep them.
+CONFIG_KUSER_HELPERS=y
+# No vDSO (the option needs an ARMv7 anyway): musl makes the clock's system calls, as
+# under qemu with qemu-no-vdso.so.
+# CONFIG_VDSO is not set
+
+# --- Hardening the SSH server uses: its seccomp sandbox (openssh-lean) ---
+CONFIG_SECCOMP=y
+
+# --- The NOR flash (patch 0014): con-ng's image and settings, docs/superpowers/specs/
+# 2026-12-23-opengear-flash-install-design.md. The board code maps the boot loader's
+# contiguous window itself (0xfe0000 bytes) and registers its four partitions (U-Boot and
+# the boot configuration read only); about 75 KB of zImage, built in. ---
+CONFIG_MTD=y
+CONFIG_MTD_BLOCK=y
+CONFIG_MTD_CFI=y
+CONFIG_MTD_CFI_INTELEXT=y
+# Not the generic physmap driver: it sizes its map to a power of two (8 MiB of the 0xfe0000
+# window), and the CFI layer cuts the device to the map (hardware gate 1, 2026-12-23).
+# CONFIG_MTD_PHYSMAP is not set
+# The map's own access functions: throw-away reads before each access, as the stock kernel
+# does (patch 0014; without them the chip's ready bit was seen late, or not in time).
+CONFIG_MTD_COMPLEX_MAPPINGS=y
+# No partition parsers: the board's partitions are the only ones. The command line comes
+# from the flash's boot arguments, and cmdlinepart would let it redefine them.
+# CONFIG_MTD_CMDLINE_PARTS is not set
+# CONFIG_MTD_REDBOOT_PARTS is not set
+# No whole-chip device: U-Boot's block is reachable only through its read-only partition.
+# CONFIG_MTD_PARTITIONED_MASTER is not set
+# The chip answers CFI (28F128J3A, command set 0001); no JEDEC table is needed.
+# CONFIG_MTD_JEDECPROBE is not set
+# The settings partition's file system: zlib and rtime (the defaults), no summary nodes,
+# no extended attributes, no RUBIN (ks8695_defconfig's compression options).
+CONFIG_JFFS2_FS=y
+# CONFIG_JFFS2_SUMMARY is not set
+# CONFIG_JFFS2_FS_XATTR is not set
+# CONFIG_JFFS2_COMPRESSION_OPTIONS is not set
+
+# --- Out of the kernel, so the zImage stays under gofsk's 2 MiB (with all of the above
+# ks8695_defconfig's kernel is 2 246 792 bytes, this way 1 970 888) ---
+# CRAMFS: nothing to mount (the image's file system is an initramfs).
+# CONFIG_CRAMFS is not set
+# PC Card (YENTA with it): the IM4004's Cardbus slot; the IM42xx has none.
+# CONFIG_PCCARD is not set
+# NFS client: a module, as on the SLC (owner, 2026-12-09); nothing in the system mounts NFS.
+# Its root-over-NFS option goes with it.
+CONFIG_NFS_FS=m
+# USB keyboards and mice: nothing on a console server reads them. USB_HID defaults to y and
+# selects HID, so it goes first.
+# CONFIG_USB_HID is not set
+# CONFIG_HID is not set
+# Wireless: no wireless device. WLAN (the drivers' menu, default y) selects WIRELESS, so it
+# goes first.
+# CONFIG_WLAN is not set
+# CONFIG_WIRELESS is not set
+# Debugging the defconfig had on: mutex checks (slow, and their reports go nowhere here) and
+# the scheduler's /proc/sched_debug. DEBUG_LL (early console) and KALLSYMS stay.
+# CONFIG_DEBUG_MUTEXES is not set
+# CONFIG_SCHED_DEBUG is not set
+
+# --- The audit of 2026-12-23 (local/opengear-kconfig-audit.md): what neither the IM4248's
+# hardware nor con-ng's programs use. Most of it is only offered with EXPERT, which changes
+# nothing by itself (its other defaults are listed where they matter: NAMESPACES). ---
+CONFIG_EXPERT=y
+# No screen or keyboard: the virtual terminals and the input layer they pull in. The console
+# is ttyAM0.
+# CONFIG_VT is not set
+# CONFIG_INPUT is not set
+# No VGA device on the PCI bus.
+# CONFIG_VGA_ARB is not set
+# Old system calls and interfaces no program here makes: asynchronous I/O (both kinds),
+# file handles, sysfs(2), 16-bit uids, restartable sequences, SysV IPC (BusyBox's syslogd
+# runs without its shared-memory buffer), reading other processes' memory.
+# CONFIG_AIO is not set
+# CONFIG_IO_URING is not set
+# CONFIG_FHANDLE is not set
+# CONFIG_SYSFS_SYSCALL is not set
+# CONFIG_UID16 is not set
+# CONFIG_RSEQ is not set
+# CONFIG_SYSVIPC is not set
+# CONFIG_CROSS_MEMORY_ATTACH is not set
+# Namespaces: nothing on the unit makes one (the e2e tests' namespaces are the host's).
+# CONFIG_NAMESPACES is not set
+# Core dumps: no room to keep one and no debugger on the unit.
+# CONFIG_COREDUMP is not set
+# CONFIG_ELF_CORE is not set
+# The heap's address randomised too (COMPAT_BRK keeps it fixed for 1990s libc5 programs).
+# CONFIG_COMPAT_BRK is not set
+# Network: no SIT tunnel (IPv6 brings it by default), no kernel IP autoconfiguration (udhcpc
+# does DHCP), no sock_diag (no ss), no ethtool netlink (no ethtool).
+# CONFIG_IPV6_SIT is not set
+# CONFIG_IP_PNP is not set
+# CONFIG_INET_DIAG is not set
+# CONFIG_ETHTOOL_NETLINK is not set
+# SYN cookies, with net.ipv4.tcp_syncookies = 1 (sysctl.d): a flood of half-open connections
+# cannot fill SSH's or the web UI's listen queues (owner, 2026-12-23).
+CONFIG_SYN_COOKIES=y
+# Devices and drivers with nothing to drive: legacy BSD ptys, /dev/port, a hardware random
+# number generator (none on the KS8695), firmware loading (no driver here needs any), NVMEM.
+# CONFIG_LEGACY_PTYS is not set
+# CONFIG_DEVPORT is not set
+# CONFIG_HW_RANDOM is not set
+# CONFIG_FW_LOADER is not set
+# CONFIG_NVMEM is not set
+# CONFIG_SERIAL_8250_DEPRECATED_OPTIONS is not set
+# CONFIG_SCSI_PROC_FS is not set
+# /dev/mem stays for bring-up (BusyBox devmem reads registers), but not into RAM.
+CONFIG_STRICT_DEVMEM=y
+# One I/O scheduler is enough (mq-deadline, for the USB sticks).
+# CONFIG_MQ_IOSCHED_KYBER is not set
+# File-system extras: mandatory locks, dnotify (inotify stays).
+# CONFIG_MANDATORY_FILE_LOCKING is not set
+# CONFIG_DNOTIFY is not set
+# Decompressors: only XZ (the initramfs, the zImage, SquashFS), with the ARM filters only.
+# CONFIG_XZ_DEC_X86 is not set
+# CONFIG_XZ_DEC_POWERPC is not set
+# CONFIG_XZ_DEC_IA64 is not set
+# CONFIG_XZ_DEC_SPARC is not set
+# CRC32 a byte at a time: a 1 KiB table where slice-by-8 has 8 KiB per polynomial, which the
+# ARM922T's 8 KiB data cache cannot hold anyway.
+CONFIG_CRC32_SARWATE=y
+# CONFIG_CRC32_SLICEBY8 is not set
+# Debugging: memory-init checks and the miscellaneous ones go; DEBUG_KERNEL stays because
+# DEBUG_LL (the early console) needs it, and with it KALLSYMS (oopses with names),
+# BUG_VERBOSE (file and line), DEBUG_USER and the ARM unwinder (backtraces).
+# CONFIG_DEBUG_MISC is not set
+# CONFIG_DEBUG_MEMORY_INIT is not set

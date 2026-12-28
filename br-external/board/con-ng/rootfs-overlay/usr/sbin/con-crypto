@@ -3,11 +3,28 @@
 # The unit's choice of cryptography (the web UI's Crypto panel), as root on the unit (an
 # administrator: doas con-crypto ...):
 #
-#   con-crypto show      the TLS versions and groups of the web UI; the SSH key exchanges,
-#                          ciphers and MACs; whether every key exchange is post-quantum
+#   con-crypto show      the TLS versions, groups and ciphers of the web UI; the SSH key
+#                          exchanges, ciphers and MACs; whether every key exchange is
+#                          post-quantum; and why, if SSH does not have the choice
 #   con-crypto default   the defaults back: post-quantum first, the classic ones as a
-#                          fallback. For a choice that shuts every browser or SSH client
-#                          out: from the serial console (or SSH, if that still works). The
-#                          web UI takes it at its next connection, SSH within seconds.
+#                          fallback; AES-256 and AES-128 for the web UI. For a choice
+#                          that shuts every browser or SSH client out: from the serial
+#                          console (or SSH, if that still works). Waits until the web UI
+#                          and SSH have taken them; an error, with the reason, if not.
+#:
+case "${1:-}" in
+help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;;
+"") sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0" >&2; exit 1 ;;
+esac
 [ -d /var/lib/con-ng/console ] || { echo "con-crypto: the console service's state is not mounted (see the log, tag console)" >&2; exit 1; }
-exec /usr/sbin/con-consoled -state /var/lib/con-ng/console crypto "$@"
+/usr/sbin/con-consoled -state /var/lib/con-ng/console crypto "$@" || exit 1
+case "$1" in
+show) [ ! -s /run/con-ng/sshd-crypto.failed ] || sed 's/^/NOT IN FORCE: /' /run/con-ng/sshd-crypto.failed ;;
+default)
+    rc=0 # one that fails does not keep the other from being waited for
+    /usr/sbin/con-consoled -state /var/lib/con-ng/console crypto taken || rc=1
+    /usr/lib/con-ng/console-sync crypto || rc=1
+    exit $rc
+    ;;
+esac
+exit 0

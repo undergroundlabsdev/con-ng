@@ -1,0 +1,1006 @@
+# console-c port settings: what the Go service (console/internal/portcfg, GOARCH=386: a
+# 32-bit int as on the SLC) makes of each ports.json. Generated; one case per paragraph:
+#   in    the file (Go-quoted)
+#   count the number of ports
+#   err   Load's error (PATH for the file's path), or ok
+#   ssh   when ok, SSHAt of each port the file is written back with (the count, or more)
+#   out   when ok, what Save writes back (the ports, then those beyond the count) (Go-quoted)
+
+in ""
+count 4
+err PATH: unexpected end of JSON input
+
+in "   "
+count 4
+err PATH: unexpected end of JSON input
+
+in "{"
+count 4
+err PATH: unexpected end of JSON input
+
+in "{not json"
+count 4
+err PATH: invalid character 'n' looking for beginning of object key string
+
+in "[]"
+count 4
+err PATH: json: cannot unmarshal array into Go value of type portcfg.file
+
+in "null"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "5"
+count 4
+err PATH: json: cannot unmarshal number into Go value of type portcfg.file
+
+in "\"x\""
+count 4
+err PATH: json: cannot unmarshal string into Go value of type portcfg.file
+
+in "{\"ports\":5}"
+count 4
+err PATH: json: cannot unmarshal number into Go struct field file.ports of type []portcfg.fileEntry
+
+in "{\"ports\":{}}"
+count 4
+err PATH: json: cannot unmarshal object into Go struct field file.ports of type []portcfg.fileEntry
+
+in "{\"ports\":\"x\"}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.ports of type []portcfg.fileEntry
+
+in "{\"ports\":[5]}"
+count 4
+err PATH: json: cannot unmarshal number into file.ports.0 of type portcfg.fileEntry
+
+in "{\"ports\":[[]]}"
+count 4
+err PATH: json: cannot unmarshal array into file.ports.0 of type portcfg.fileEntry
+
+in "{\"ports\":[null]}"
+count 4
+err PATH: port 0
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}x"
+count 4
+err PATH: invalid character 'x' after top-level value
+
+in "{\"ports\":[{\"n\":1,\xff}]}"
+count 4
+err PATH: invalid character '\xff' looking for beginning of object key string
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},}]}"
+count 4
+err PATH: invalid character '}' looking for beginning of object key string
+
+in "{\"ports\":[{\"n\":\"1\"}]}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.ports.0.n of type int
+
+in "{\"ports\":[{\"n\":1.5}]}"
+count 4
+err PATH: json: cannot unmarshal number 1.5 into Go struct field file.ports.0.n of type int
+
+in "{\"ports\":[{\"n\":1.0}]}"
+count 4
+err PATH: json: cannot unmarshal number 1.0 into Go struct field file.ports.0.n of type int
+
+in "{\"ports\":[{\"n\":1e0}]}"
+count 4
+err PATH: json: cannot unmarshal number 1e0 into Go struct field file.ports.0.n of type int
+
+in "{\"ports\":[{\"n\":2147483648}]}"
+count 4
+err PATH: json: cannot unmarshal number 2147483648 into Go struct field file.ports.0.n of type int
+
+in "{\"ports\":[{\"n\":-2147483649}]}"
+count 4
+err PATH: json: cannot unmarshal number -2147483649 into Go struct field file.ports.0.n of type int
+
+in "{\"ports\":[{\"n\":99999999999999999999}]}"
+count 4
+err PATH: json: cannot unmarshal number 99999999999999999999 into Go struct field file.ports.0.n of type int
+
+in "{\"ports\":[{\"n\":true}]}"
+count 4
+err PATH: json: cannot unmarshal bool into Go struct field file.ports.0.n of type int
+
+in "{\"ports\":[{\"n\":null,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 0
+
+in "{\"ports\":[{\"n\":1,\"name\":5}]}"
+count 4
+err PATH: json: cannot unmarshal number into Go struct field file.ports.0.name of type string
+
+in "{\"ports\":[{\"n\":1,\"name\":[]}]}"
+count 4
+err PATH: json: cannot unmarshal array into Go struct field file.ports.0.name of type string
+
+in "{\"ports\":[{\"n\":1,\"name\":{}}]}"
+count 4
+err PATH: json: cannot unmarshal object into Go struct field file.ports.0.name of type string
+
+in "{\"ports\":[{\"n\":1,\"name\":true}]}"
+count 4
+err PATH: json: cannot unmarshal bool into Go struct field file.ports.0.name of type string
+
+in "{\"ports\":[{\"n\":1,\"off\":\"yes\"}]}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.ports.0.off of type bool
+
+in "{\"ports\":[{\"n\":1,\"off\":1}]}"
+count 4
+err PATH: json: cannot unmarshal number into Go struct field file.ports.0.off of type bool
+
+in "{\"ports\":[{\"n\":1,\"line\":5}]}"
+count 4
+err PATH: json: cannot unmarshal number into Go struct field file.ports.0.line of type port.Settings
+
+in "{\"ports\":[{\"n\":1,\"line\":[]}]}"
+count 4
+err PATH: json: cannot unmarshal array into Go struct field file.ports.0.line of type port.Settings
+
+in "{\"ports\":[{\"n\":1,\"line\":\"9600 8N1\"}]}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.ports.0.line of type port.Settings
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":\"9600\"}}]}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.ports.0.line.baud of type int
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600.0}}]}"
+count 4
+err PATH: json: cannot unmarshal number 9600.0 into Go struct field file.ports.0.line.baud of type int
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":1e3}}]}"
+count 4
+err PATH: json: cannot unmarshal number 1e3 into Go struct field file.ports.0.line.baud of type int
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8.0}}]}"
+count 4
+err PATH: json: cannot unmarshal number 8.0 into Go struct field file.ports.0.line.data_bits of type int
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"parity\":1}}]}"
+count 4
+err PATH: json: cannot unmarshal number into Go struct field file.ports.0.line.parity of type string
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"parity\":[\"N\"]}}]}"
+count 4
+err PATH: json: cannot unmarshal array into Go struct field file.ports.0.line.parity of type string
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"stop_bits\":true}}]}"
+count 4
+err PATH: json: cannot unmarshal bool into Go struct field file.ports.0.line.stop_bits of type int
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"stop_bits\":1.5}}]}"
+count 4
+err PATH: json: cannot unmarshal number 1.5 into Go struct field file.ports.0.line.stop_bits of type int
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"rtscts\":\"no\"}}]}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.ports.0.line.rtscts of type bool
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"rtscts\":0}}]}"
+count 4
+err PATH: json: cannot unmarshal number into Go struct field file.ports.0.line.rtscts of type bool
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":2147483648}}]}"
+count 4
+err PATH: json: cannot unmarshal number 2147483648 into Go struct field file.ports.0.line.baud of type int
+
+in "{\"ports\":[{\"n\":1,\"ssh_off\":1}]}"
+count 4
+err PATH: json: cannot unmarshal number into Go struct field file.ports.0.ssh_off of type bool
+
+in "{\"ports\":[{\"n\":1,\"ssh_port\":\"22\"}]}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.ports.0.ssh_port of type int
+
+in "{\"ports\":[{\"n\":1,\"ssh_port\":99999999999}]}"
+count 4
+err PATH: json: cannot unmarshal number 99999999999 into Go struct field file.ports.0.ssh_port of type int
+
+in "{\"ports\":[{\"n\":1,\"ssh_port\":22.5}]}"
+count 4
+err PATH: json: cannot unmarshal number 22.5 into Go struct field file.ports.0.ssh_port of type int
+
+in "{\"ports\":[{\"n\":1,\"log_off\":0}]}"
+count 4
+err PATH: json: cannot unmarshal number into Go struct field file.ports.0.log_off of type bool
+
+in "{\"ports\":[{\"n\":1,\"alerts\":\"x\"}]}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.ports.0.alerts of type []string
+
+in "{\"ports\":[{\"n\":1,\"alerts\":{}}]}"
+count 4
+err PATH: json: cannot unmarshal object into Go struct field file.ports.0.alerts of type []string
+
+in "{\"ports\":[{\"n\":1,\"alerts\":[1]}]}"
+count 4
+err PATH: json: cannot unmarshal number into file.ports.0.alerts.0 of type string
+
+in "{\"ports\":[{\"n\":1,\"alerts\":[\"a\",{}]}]}"
+count 4
+err PATH: json: cannot unmarshal object into file.ports.0.alerts.1 of type string
+
+in "{\"ports\":[{\"n\":1,\"alerts\":[\"a\",\"b\",true]}]}"
+count 4
+err PATH: json: cannot unmarshal bool into file.ports.0.alerts.2 of type string
+
+in "{\"ports\":[{\"n\":1,\"idle_min\":\"5\"}]}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.ports.0.idle_min of type int
+
+in "{\"ports\":[{\"n\":1,\"idle_min\":2147483648}]}"
+count 4
+err PATH: json: cannot unmarshal number 2147483648 into Go struct field file.ports.0.idle_min of type int
+
+in "{\"ports\":[{\"n\":1,\"device\":[]}]}"
+count 4
+err PATH: json: cannot unmarshal array into Go struct field file.ports.0.device of type string
+
+in "{\"ports\":[{\"n\":1,\"device\":5}]}"
+count 4
+err PATH: json: cannot unmarshal number into Go struct field file.ports.0.device of type string
+
+in "{\"Ports\":[{\"N\":1,\"Line\":{\"Baud\":\"x\"}}]}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.Ports.0.Line.Baud of type int
+
+in "{\"PORTS\":[{\"N\":\"1\"}]}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.PORTS.0.N of type int
+
+in "{\"ports\":[{\"n\":\"a\",\"name\":5}]}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.ports.0.n of type int
+
+in "{\"ports\":[{\"n\":1,\"name\":5},{\"n\":\"x\"}]}"
+count 4
+err PATH: json: cannot unmarshal number into Go struct field file.ports.0.name of type string
+
+in "{\"ports\":[{\"n\":0},{\"n\":\"x\"}]}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.ports.1.n of type int
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":\"a\",\"data_bits\":\"b\"}}]}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.ports.0.line.baud of type int
+
+in "{\"ports\":[{\"n\":1,\"alerts\":[1,2]}]}"
+count 4
+err PATH: json: cannot unmarshal number into file.ports.0.alerts.0 of type string
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}],\"ports\":5}"
+count 4
+err PATH: json: cannot unmarshal number into Go struct field file.ports of type []portcfg.fileEntry
+
+in "{\"ports\":[{\"n\":1,\"name\":\"a\"}],\"ports\":[{\"name\":5}]}"
+count 4
+err PATH: json: cannot unmarshal number into Go struct field file.ports.0.name of type string
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}},{\"n\":2,\"line\":{\"baud\":\"x\"}}]}"
+count 4
+err PATH: json: cannot unmarshal string into Go struct field file.ports.1.line.baud of type int
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1,\"rtscts\":null}}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":0,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 0
+
+in "{\"ports\":[{\"n\":-3,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port -3
+
+in "{\"ports\":[{\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 0
+
+in "{\"ports\":[{\"n\":-0,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 0
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}},{\"n\":0,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 0
+
+in "{\"ports\":[{\"n\":-1,\"name\":\"bad name\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port -1
+
+in "{\"ports\":[{\"n\":1}]}"
+count 4
+err PATH: port 1: speed 0 is not one the ports have
+
+in "{\"ports\":[{\"n\":1,\"line\":null}]}"
+count 4
+err PATH: port 1: speed 0 is not one the ports have
+
+in "{\"ports\":[{\"n\":1,\"line\":{}}]}"
+count 4
+err PATH: port 1: speed 0 is not one the ports have
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9601,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: speed 9601 is not one the ports have
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":460800,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: speed 460800 is not one the ports have
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":-1,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: speed -1 is not one the ports have
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":6,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: data bits must be 7 or 8
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":9,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: data bits must be 7 or 8
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"n\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: parity must be N, E or O
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: parity must be N, E or O
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"NE\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: parity must be N, E or O
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"M\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: parity must be N, E or O
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\\u0000\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: parity must be N, E or O
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":0}}]}"
+count 4
+err PATH: port 1: stop bits must be 1 or 2
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":3}}]}"
+count 4
+err PATH: port 1: stop bits must be 1 or 2
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":6,\"parity\":\"X\",\"stop_bits\":3}}]}"
+count 4
+err PATH: port 1: data bits must be 7 or 8
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":1,\"data_bits\":6,\"parity\":\"X\",\"stop_bits\":3}}]}"
+count 4
+err PATH: port 1: speed 1 is not one the ports have
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"X\",\"stop_bits\":3}}]}"
+count 4
+err PATH: port 1: parity must be N, E or O
+
+in "{\"ports\":[{\"n\":1,\"name\":\"a b\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "a b": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"<b>\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "<b>": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"x\\\"y\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "x\"y": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"\u00e9\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "é": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"\\u0000\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "\x00": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"a\u2028\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "a\u2028": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"a\xff\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "a�": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"\\ud800\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "�": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"a\\nb\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "a\nb": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"a\u00ad\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "a\u00ad": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"\U0001f600\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "😀": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"a\\\\b\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "a\\b": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"a\\u007f\\u0085\\t\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "a\x7f\u0085\t": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"a/b\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "a/b": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"a:b\",\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: port 1: the name "a:b": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"name\":\"bad name\",\"alerts\":[\"\"],\"device\":\"toaster\",\"idle_min\":-1,\"ssh_port\":22,\"line\":{}}]}"
+count 4
+err PATH: port 1: the name "bad name": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"t0\",\"t1\",\"t2\",\"t3\",\"t4\",\"t5\",\"t6\",\"t7\",\"t8\",\"t9\",\"t10\",\"t11\",\"t12\",\"t13\",\"t14\",\"t15\",\"t16\"]}]}"
+count 4
+err PATH: port 1: at most 16 texts to alert on
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"\"]}]}"
+count 4
+err PATH: port 1: a text to alert on is 1 to 64 characters: ""
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]}]}"
+count 4
+err PATH: port 1: a text to alert on is 1 to 64 characters: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u00e9\"]}]}"
+count 4
+err PATH: port 1: a text to alert on is 1 to 64 characters: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxé"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"a\\u0001\"]}]}"
+count 4
+err PATH: port 1: a text to alert on holds a control character: "a\x01"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"a\\u007f\"]}]}"
+count 4
+err PATH: port 1: a text to alert on holds a control character: "a\x7f"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"\\u0000\"]}]}"
+count 4
+err PATH: port 1: a text to alert on holds a control character: "\x00"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\u0000\"]}]}"
+count 4
+err PATH: port 1: a text to alert on holds a control character: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\x00"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\u0000\"]}]}"
+count 4
+err PATH: port 1: a text to alert on is 1 to 64 characters: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\x00"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"a\\tb\"]}]}"
+count 4
+err PATH: port 1: a text to alert on holds a control character: "a\tb"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"ok\",\"a\\nb\"]}]}"
+count 4
+err PATH: port 1: a text to alert on holds a control character: "a\nb"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"a\",null]}]}"
+count 4
+err PATH: port 1: a text to alert on is 1 to 64 characters: ""
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"\\u001f\"]}]}"
+count 4
+err PATH: port 1: a text to alert on holds a control character: "\x1f"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\ud800\"]}]}"
+count 4
+err PATH: port 1: a text to alert on is 1 to 64 characters: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx�"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"t0\",\"t1\",\"t2\",\"t3\",\"t4\",\"t5\",\"t6\",\"t7\",\"t8\",\"t9\",\"t10\",\"t11\",\"t12\",\"t13\",\"t14\",\"t15\",\"t16\"],\"device\":\"toaster\"}]}"
+count 4
+err PATH: port 1: at most 16 texts to alert on
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"\"],\"device\":\"toaster\"}]}"
+count 4
+err PATH: port 1: a text to alert on is 1 to 64 characters: ""
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"device\":\"toaster\"}]}"
+count 4
+err PATH: port 1: unknown device type "toaster"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"device\":\"JUNIPER\"}]}"
+count 4
+err PATH: port 1: unknown device type "JUNIPER"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"device\":\"juniper \"}]}"
+count 4
+err PATH: port 1: unknown device type "juniper "
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"device\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u00e9\\u0001\"}]}"
+count 4
+err PATH: port 1: unknown device type "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxé\x01"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"device\":\"toaster\",\"idle_min\":-1}]}"
+count 4
+err PATH: port 1: unknown device type "toaster"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"idle_min\":-1}]}"
+count 4
+err PATH: port 1: idle time -1 minutes: 0 (never) to 1440
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"idle_min\":1441}]}"
+count 4
+err PATH: port 1: idle time 1441 minutes: 0 (never) to 1440
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"idle_min\":-2147483648}]}"
+count 4
+err PATH: port 1: idle time -2147483648 minutes: 0 (never) to 1440
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"idle_min\":1441,\"ssh_port\":22}]}"
+count 4
+err PATH: port 1: idle time 1441 minutes: 0 (never) to 1440
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":-1}]}"
+count 4
+err PATH: port 1: TCP port -1: a TCP port is 1 to 65535
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":65536}]}"
+count 4
+err PATH: port 1: TCP port 65536: a TCP port is 1 to 65535
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":22}]}"
+count 4
+err PATH: port 1: TCP port 22 is the unit's own SSH
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":443}]}"
+count 4
+err PATH: port 1: TCP port 443 is the web UI
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":2147483647}]}"
+count 4
+err PATH: port 1: TCP port 2147483647: a TCP port is 1 to 65535
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":1},\"ssh_port\":443}]}"
+count 4
+err PATH: port 1: TCP port 443 is the web UI
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":22,\"ssh_off\":true}]}"
+count 4
+err PATH: port 1: TCP port 22 is the unit's own SSH
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3002},{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+err PATH: SSH to ports 1 and 2 would both be on TCP port 3002
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3002},{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_off\":true}]}"
+count 4
+ok
+ssh 3002 0 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"ssh_port\": 3002\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"ssh_off\": true\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3004}]}"
+count 4
+err PATH: SSH to ports 1 and 4 would both be on TCP port 3004
+
+in "{\"ports\":[{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":2222},{\"n\":4,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":2222}]}"
+count 4
+err PATH: SSH to ports 2 and 4 would both be on TCP port 2222
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3001},{\"n\":3,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3001}]}"
+count 4
+err PATH: SSH to ports 1 and 3 would both be on TCP port 3001
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"sw\"},{\"n\":3,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"sw\"}]}"
+count 4
+err PATH: ports 1 and 3 are both named "sw"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"sw\"},{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"SW\"}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"name\": \"sw\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"name\": \"SW\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"sw\",\"ssh_port\":3002},{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"sw\"}]}"
+count 4
+err PATH: SSH to ports 1 and 2 would both be on TCP port 3002
+
+in "{\"ports\":[{\"n\":4,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"a\"},{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"a\"}]}"
+count 4
+err PATH: ports 2 and 4 are both named "a"
+
+in "{\"ports\":[{\"n\":4,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3001}]}"
+count 4
+err PATH: SSH to ports 1 and 4 would both be on TCP port 3001
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"a\"},{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"b\"}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"name\": \"b\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"a\"},{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"a\"}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"name\": \"a\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3002},{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"ok\"},{\"n\":2,\"name\":\"bad name\"},{\"n\":3}]}"
+count 4
+err PATH: port 2: the name "bad name": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":10,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"bad name\"}]}"
+count 4
+err PATH: port 10: the name "bad name": at most 32 letters, digits, '.', '-' and '_'
+
+in "{\"ports\":[{\"n\":10}]}"
+count 4
+err PATH: port 10: speed 0 is not one the ports have
+
+in "{}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":null}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":3,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"three\"}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"name\": \"three\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"name\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"off\":true,\"line\":{\"baud\":230400,\"data_bits\":7,\"parity\":\"E\",\"stop_bits\":2,\"rtscts\":true},\"ssh_off\":true,\"ssh_port\":65535,\"log_off\":true,\"alerts\":[\"t0\",\"t1\",\"t2\",\"t3\",\"t4\",\"t5\",\"t6\",\"t7\",\"t8\",\"t9\",\"t10\",\"t11\",\"t12\",\"t13\",\"t14\",\"t15\"],\"idle_min\":1440,\"device\":\"juniper\"}]}"
+count 4
+ok
+ssh 0 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"name\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\n      \"off\": true,\n      \"line\": {\n        \"baud\": 230400,\n        \"data_bits\": 7,\n        \"parity\": \"E\",\n        \"stop_bits\": 2,\n        \"rtscts\": true\n      },\n      \"ssh_off\": true,\n      \"ssh_port\": 65535,\n      \"log_off\": true,\n      \"alerts\": [\n        \"t0\",\n        \"t1\",\n        \"t2\",\n        \"t3\",\n        \"t4\",\n        \"t5\",\n        \"t6\",\n        \"t7\",\n        \"t8\",\n        \"t9\",\n        \"t10\",\n        \"t11\",\n        \"t12\",\n        \"t13\",\n        \"t14\",\n        \"t15\"\n      ],\n      \"idle_min\": 1440,\n      \"device\": \"juniper\"\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":2,\"name\":\"ok.name_1-A\",\"line\":{\"baud\":300,\"data_bits\":8,\"parity\":\"O\",\"stop_bits\":1,\"rtscts\":false},\"ssh_port\":1,\"idle_min\":0,\"device\":\"\",\"alerts\":[]}]}"
+count 4
+ok
+ssh 3001 1 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"name\": \"ok.name_1-A\",\n      \"line\": {\n        \"baud\": 300,\n        \"data_bits\": 8,\n        \"parity\": \"O\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"ssh_port\": 1\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"name\":\"\",\"off\":false,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_off\":false,\"ssh_port\":0,\"log_off\":false,\"alerts\":null,\"idle_min\":0,\"device\":\"other\"}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"device\": \"other\"\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"PORTS\":[{\"N\":2,\"NAME\":\"x\",\"LINE\":{\"BAUD\":19200,\"Data_Bits\":7,\"PARITY\":\"E\",\"STOP_BITS\":2,\"RTSCTS\":true},\"SSH_OFF\":true,\"Log_Off\":true,\"IDLE_MIN\":5,\"DEVICE\":\"linux\",\"ALERTS\":[\"a\"],\"OFF\":true,\"SSH_PORT\":2222}]}"
+count 4
+ok
+ssh 3001 0 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"name\": \"x\",\n      \"off\": true,\n      \"line\": {\n        \"baud\": 19200,\n        \"data_bits\": 7,\n        \"parity\": \"E\",\n        \"stop_bits\": 2,\n        \"rtscts\": true\n      },\n      \"ssh_off\": true,\n      \"ssh_port\": 2222,\n      \"log_off\": true,\n      \"alerts\": [\n        \"a\"\n      ],\n      \"idle_min\": 5,\n      \"device\": \"linux\"\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"\u017fsh_port\":2222,\"alert\u017f\":[\"k\"]}]}"
+count 4
+ok
+ssh 2222 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"ssh_port\": 2222,\n      \"alerts\": [\n        \"k\"\n      ]\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"port\u017f\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"long-s\"}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"name\": \"long-s\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"a\",\"name\":\"b\"}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"name\": \"b\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":19200},\"line\":{\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 19200,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"a\",\"b\"],\"alerts\":[null]}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"alerts\": [\n        \"a\"\n      ]\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"a\",\"b\"],\"alerts\":[]}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"a\",\"b\"],\"alerts\":null}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"a\",\"b\"],\"alerts\":[\"c\",null,\"d\"]}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"alerts\": [\n        \"c\",\n        \"b\",\n        \"d\"\n      ]\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"a\"}],\"ports\":[{\"line\":{\"baud\":19200}}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"name\": \"a\",\n      \"line\": {\n        \"baud\": 19200,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"x\"}],\"ports\":null}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}},{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"b\"}],\"ports\":[{\"name\":\"z\"}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"name\": \"z\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"a\"},null]}"
+count 4
+err PATH: port 0
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"a\"}],\"ports\":[null]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"name\": \"a\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"a\",\"b\"],\"alerts\":[],\"alerts\":[null,null]}]}"
+count 4
+err PATH: port 1: a text to alert on is 1 to 64 characters: ""
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"a\",\"b\"],\"alerts\":[],\"alerts\":[null,null,null]}]}"
+count 4
+err PATH: port 1: a text to alert on is 1 to 64 characters: ""
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"a\",\"b\"],\"alerts\":null,\"alerts\":[null]}]}"
+count 4
+err PATH: port 1: a text to alert on is 1 to 64 characters: ""
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"a\"},{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"b\"}],\"ports\":[],\"ports\":[{},{}]}"
+count 4
+err PATH: port 0
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"a\"},{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"b\"}],\"ports\":[{}],\"ports\":[{},{},{}]}"
+count 4
+err PATH: port 0
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"a\"}],\"ports\":null,\"ports\":[{\"name\":\"b\"}]}"
+count 4
+err PATH: port 0
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":19200,\"data_bits\":7,\"parity\":\"E\",\"stop_bits\":2,\"rtscts\":true},\"line\":null,\"line\":{\"baud\":38400}}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 38400,\n        \"data_bits\": 7,\n        \"parity\": \"E\",\n        \"stop_bits\": 2,\n        \"rtscts\": true\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":null,\"line\":null,\"off\":null,\"alerts\":null,\"device\":null,\"idle_min\":null,\"ssh_port\":null}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"a\",\"name\":null}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"name\": \"a\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"extra\":{\"deep\":[1,{\"x\":null}]},\"more\":\"x\",\"ports\":5}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}],\"unknown\":[1,2,{\"a\":\"b\"}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"<a>&b \u2028\u2029 \\\" \\\\ / \u00e9 \U0001f600 \\ud800 \\u0085 ~\"]}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"alerts\": [\n        \"\\u003ca\\u003e\\u0026b \\u2028\\u2029 \\\" \\\\ / \u00e9 \U0001f600 \ufffd \u0085 ~\"\n      ]\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"raw \xff\xc3( \xe2\x82 bytes\"]}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"alerts\": [\n        \"raw \ufffd\ufffd( \ufffd\ufffd bytes\"\n      ]\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"alerts\": [\n        \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n      ]\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u00e9\"]}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"alerts\": [\n        \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u00e9\"\n      ]\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"alerts\":[\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\ud800\"]}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"alerts\": [\n        \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ufffd\"\n      ]\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":4,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"four\"},{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"two\"}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"name\": \"two\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"name\": \"four\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3001},{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3003},{\"n\":3,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3002}]}"
+count 4
+ok
+ssh 3001 3003 3002 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"ssh_port\": 3001\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"ssh_port\": 3003\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"ssh_port\": 3002\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3002},{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3001}]}"
+count 4
+ok
+ssh 3002 3001 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"ssh_port\": 3002\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"ssh_port\": 3001\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3002,\"ssh_off\":true},{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 4
+ok
+ssh 0 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"ssh_off\": true,\n      \"ssh_port\": 3002\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":115200,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1,\"rtscts\":true}}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 115200,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": true\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "\t\n\r {\"ports\":[]}\n"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"a\"}]}\n\n"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"name\": \"a\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1,\"baud\":38400}}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 38400,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1,\"BAUD\":57600}}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 57600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3003}]}"
+count 2
+ok
+ssh 3003 3002
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      },\n      \"ssh_port\": 3003\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3003},{\"n\":3,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 2
+err PATH: SSH to ports 1 and 3 would both be on TCP port 3003
+
+in "{\"ports\":[{\"n\":5,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3004}]}"
+count 2
+err PATH: SSH to ports 4 and 5 would both be on TCP port 3004
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"x\"},{\"n\":7,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"x\"}]}"
+count 2
+err PATH: ports 1 and 7 are both named "x"
+
+in "{\"ports\":[{\"n\":12,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"far-away\"},{\"n\":3,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"near\"}]}"
+count 8
+ok
+ssh 3001 3002 3003 3004 3005 3006 3007 3008 3009 3010 3011 3012
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"name\": \"near\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 5,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 6,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 7,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 8,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 9,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 10,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 11,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 12,\n      \"name\": \"far-away\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":48,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"last\"}]}"
+count 4
+ok
+ssh 3001 3002 3003 3004 3005 3006 3007 3008 3009 3010 3011 3012 3013 3014 3015 3016 3017 3018 3019 3020 3021 3022 3023 3024 3025 3026 3027 3028 3029 3030 3031 3032 3033 3034 3035 3036 3037 3038 3039 3040 3041 3042 3043 3044 3045 3046 3047 3048
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 5,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 6,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 7,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 8,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 9,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 10,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 11,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 12,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 13,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 14,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 15,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 16,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 17,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 18,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 19,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 20,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 21,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 22,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 23,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 24,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 25,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 26,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 27,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 28,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 29,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 30,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 31,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 32,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 33,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 34,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 35,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 36,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 37,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 38,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 39,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 40,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 41,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 42,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 43,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 44,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 45,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 46,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 47,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 48,\n      \"name\": \"last\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":48,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"last\"}]}"
+count 48
+ok
+ssh 3001 3002 3003 3004 3005 3006 3007 3008 3009 3010 3011 3012 3013 3014 3015 3016 3017 3018 3019 3020 3021 3022 3023 3024 3025 3026 3027 3028 3029 3030 3031 3032 3033 3034 3035 3036 3037 3038 3039 3040 3041 3042 3043 3044 3045 3046 3047 3048
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 5,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 6,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 7,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 8,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 9,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 10,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 11,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 12,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 13,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 14,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 15,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 16,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 17,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 18,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 19,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 20,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 21,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 22,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 23,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 24,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 25,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 26,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 27,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 28,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 29,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 30,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 31,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 32,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 33,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 34,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 35,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 36,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 37,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 38,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 39,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 40,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 41,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 42,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 43,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 44,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 45,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 46,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 47,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 48,\n      \"name\": \"last\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"one\"}]}"
+count 0
+ok
+ssh 3001
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"name\": \"one\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":3,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"three\"},{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1}}]}"
+count 0
+ok
+ssh 3001 3002 3003
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"name\": \"three\",\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{}"
+count 0
+ok
+ssh
+out "{\n  \"ports\": []\n}\n"
+
+in "{}"
+count 48
+ok
+ssh 3001 3002 3003 3004 3005 3006 3007 3008 3009 3010 3011 3012 3013 3014 3015 3016 3017 3018 3019 3020 3021 3022 3023 3024 3025 3026 3027 3028 3029 3030 3031 3032 3033 3034 3035 3036 3037 3038 3039 3040 3041 3042 3043 3044 3045 3046 3047 3048
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 2,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 3,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 4,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 5,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 6,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 7,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 8,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 9,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 10,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 11,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 12,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 13,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 14,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 15,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 16,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 17,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 18,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 19,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 20,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 21,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 22,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 23,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 24,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 25,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 26,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 27,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 28,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 29,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 30,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 31,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 32,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 33,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 34,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 35,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 36,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 37,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 38,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 39,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 40,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 41,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 42,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 43,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 44,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 45,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 46,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 47,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    },\n    {\n      \"n\": 48,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{}"
+count 1
+ok
+ssh 3001
+out "{\n  \"ports\": [\n    {\n      \"n\": 1,\n      \"line\": {\n        \"baud\": 9600,\n        \"data_bits\": 8,\n        \"parity\": \"N\",\n        \"stop_bits\": 1,\n        \"rtscts\": false\n      }\n    }\n  ]\n}\n"
+
+in "{\"ports\":[{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3001}]}"
+count 1
+err PATH: SSH to ports 1 and 2 would both be on TCP port 3001
+
+in "{\"ports\":[{\"n\":9,\"line\":{\"baud\":0}}]}"
+count 4
+err PATH: port 9: speed 0 is not one the ports have
+
+in "{\"ports\":[{\"n\":6,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"name\":\"six\"},{\"n\":4,\"line\":{\"baud\":0}}]}"
+count 5
+err PATH: port 4: speed 0 is not one the ports have
+
+in "{\"ports\":[{\"n\":30,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":3029}]}"
+count 16
+err PATH: SSH to ports 29 and 30 would both be on TCP port 3029
+

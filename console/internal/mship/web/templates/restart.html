@@ -1,0 +1,16 @@
+{{template "head" .Title}}
+<body class="admin">
+{{template "top" .}}
+<main>
+<nav class="path" aria-label="Path"><a href="/d/{{.ID}}">{{.Name}}</a> <span class="sep">›</span> restart</nav>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<h2>Restart {{.Name}}</h2>
+{{if not .Why}}<p>Its consoles are away for some minutes, and every session on its ports ends. {{.People}}</p>
+<form class="newform" method="post" action="/d/{{.ID}}/restart">
+<label class="check"><input type="checkbox" name="confirm" value="yes" required> Restart {{.Name}} now</label>
+<button class="danger" type="submit">Restart</button>
+</form>
+{{else}}<p>This unit takes no restart from mothership now. {{.Why}}</p>{{end}}
+</main>
+</body>
+</html>

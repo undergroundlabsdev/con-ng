@@ -1,0 +1,17 @@
+ms	ca	192.0.2.10		1800000000	ok abc123
+ms	ca	192.0.2.10	abc123	1800000000	ok abc123
+ms	ca	192.0.2.10	other	1800000000	err mothership's certificate names mothership abc123; this unit joined other
+ms-other-id	ca	192.0.2.10	abc123	1800000000	err mothership's certificate names mothership zzz999; this unit joined abc123
+ms-other-ca	ca	192.0.2.10		1800000000	err mothership's certificate: x509: certificate signed by unknown authority (possibly because of "x509: ML-DSA verification failure: mldsa: invalid signature" while trying to verify candidate authority certificate "mothership CA")
+ms-expired	ca	192.0.2.10		1800000000	err clock: mothership's certificate is not valid at this unit's time (current time 2027-01-15T08:00:00Z is after 2026-01-15T08:00:00Z): set the unit's clock
+ms-future	ca	192.0.2.10		1800000000	err clock: mothership's certificate is not valid at this unit's time (current time 2027-01-15T08:00:00Z is before 2028-01-15T07:55:00Z): set the unit's clock
+odd-host	ca3	ms.example		1800000000	ok 
+odd-host	ca3	other.example		1800000000	err mothership's certificate: x509: certificate is valid for ms.example, not other.example
+odd-host	ca3	ms.example	abc123	1800000000	err mothership's certificate names no mothership; this unit joined abc123
+odd-ip	ca3	192.0.2.10		1800000000	ok 
+odd-ip	ca3	2001:db8::1		1800000000	ok 
+odd-ip	ca3	192.0.2.11		1800000000	err mothership's certificate: x509: certificate is valid for 192.0.2.10, 2001:db8::1, not 192.0.2.11
+odd-two-ids	ca3	h		1800000000	err mothership's certificate names more than one mothership, or an empty ID
+odd-empty-id	ca3	h		1800000000	err mothership's certificate names more than one mothership, or an empty ID
+odd-client	ca3	h		1800000000	err mothership's certificate is not for a server
+odd-no-usage	ca3	h		1800000000	err mothership's certificate is not for a server

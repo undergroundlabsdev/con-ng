@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# For console-sync (root's; read with "."; the same file on both boards): LLDP and CDP sent, on a
+# unit with too little memory to listen for them. (One with enough runs con-neighbours instead,
+# which stays and does both: the SLC's console-sync asks which, once a start of the unit.)
+#
+# announce, once a round (2 s): every 60 s con-announce is started, which sends one frame of each
+# protocol on each chosen port and ends; between, there is no process. What to send is
+# RUN/net/neighbours (con-consoled network-files: con-announce's options on the first line,
+# "version" on the second if the version is to be told; no file: nothing is sent, and this costs
+# two looks). The SLC's begins with con-neighbours' -listen, which is passed over. What was sent
+# last is in RUN/announce.sent: when that changes, or ends, the neighbours are first told that
+# the unit goes (con-announce bye: a TTL of 0), and the new is sent a round later. announce_bye
+# does that at an ordered stop or restart (S70console stop), and announce_leaves before a port's
+# link is taken down: after that nothing gets out.
+#
+# con-announce runs beside the loop and is waited for only in those two. It ends itself after 5 s
+# at the latest; one that is still there after 10 s is killed; and while one is there no other is
+# started. RUN/announce.pid names it for another shell (the stop's, or the next console-sync), which
+# ends it first: a farewell is the last word.
+# On the Opengear it does not run while an image is written: con-flash stops S70console first, and
+# so this loop.
+AN_BIN=${CON_NG_ANNOUNCE:-/usr/libexec/con-ng/con-announce}
+AN_ROOT=$RUN/announce     # an empty folder of root's: con-announce's root directory
+AN_SENT=$RUN/announce.sent
+AN_LOG=$RUN/announce.log
+AN_PID=$RUN/announce.pid  # "PID START": START, its start in the kernel's ticks, tells it from a later one of that number
+AN_EVERY=60
+an_pid=""     # the con-announce that runs, and since when
+an_since=0
+an_due=-999   # the uptime of the next one; -999: at once
+an_said=""    # the trouble last logged: each once
+an_model=""
+
+# Of the board, and defined by its console-sync: announce_model puts the unit's model in an_model.
+announce_model() { an_model=con-ng; }
+
+# an_now: the uptime in NOW, without a process
+an_now() {
+    NOW=${CON_NG_NOW:-}
+    [ -n "$NOW" ] || { read -r NOW _ < /proc/uptime; NOW=${NOW%%.*}; }
+}
+
+# an_read FILE: its two lines in OPTS and VER, "" for none; OPTS without -listen
+an_read() {
+    OPTS="" VER=""
+    [ -s "$1" ] || return 0
+    { read -r OPTS; read -r VER; } < "$1"
+    case "$OPTS" in
+    "-listen "*" "*) OPTS=${OPTS#-listen * } ;;
+    "-listen "*) OPTS="" ;;
+    esac
+    return 0
+}
+
+# an_stat PID: AN_ST, the state of the process, and AN_AT, its start; false if there is none
+an_stat() {
+    read -r an_l 2> /dev/null < "/proc/$1/stat" || return 1
+    # shellcheck disable=SC2086 # split on purpose: the fields after the name
+    set -- ${an_l##*) }
+    AN_ST=$1 AN_AT=${20:-}
+}
+
+# an_kept: the con-announce AN_PID names still runs; its number in an_p
+an_kept() {
+    an_p="" an_at=""
+    read -r an_p an_at 2> /dev/null < "$AN_PID"
+    case "$an_p" in '' | *[!0-9]*) return 1 ;; esac
+    [ -n "$an_at" ] && an_stat "$an_p" && [ "$AN_ST" != Z ] && [ "$AN_AT" = "$an_at" ]
+}
+
+# an_end: that one ended, at once; waited for, 3 s at most
+an_end() {
+    an_i=0
+    while an_kept && [ $an_i -lt 3 ]; do
+        kill -KILL "$an_p" 2> /dev/null
+        ! an_kept || sleep 1
+        an_i=$((an_i + 1))
+    done
+    rm -f "$AN_PID"
+}
+
+# an_start [bye]: con-announce on OPTS and VER, beside this shell
+an_start() {
+    [ -n "$an_model" ] || announce_model
+    [ -d "$AN_ROOT" ] || mkdir -m 0555 "$AN_ROOT" 2> /dev/null
+    # shellcheck disable=SC2086 # OPTS is a list of options (network-files')
+    set -- "$@" -user con-neigh -dir "$AN_ROOT" -model "$an_model" $OPTS
+    if [ "$VER" = version ]; then
+        v=""
+        read -r v 2> /dev/null < "${CON_NG_ROOT_MARK:-/etc/con-ng-root}"
+        [ -z "$v" ] || set -- "$@" -version "$v"
+    fi
+    "$AN_BIN" "$@" > /dev/null 2> "$AN_LOG" < /dev/null &
+    an_pid=$!
+    an_since=$NOW
+    an_stat "$an_pid" && echo "$an_pid $AN_AT" > "$AN_PID"
+}
+
+# an_busy: con-announce still runs (as usb_busy); once it has ended, its trouble is logged
+an_busy() {
+    [ -n "$an_pid" ] || return 1
+    read -r me _ < /proc/self/stat
+    if read -r _ _ st parent _ 2> /dev/null < "/proc/$an_pid/stat" && [ "$parent" = "$me" ] && [ "$st" != Z ]; then
+        [ $((NOW - an_since)) -lt 10 ] || kill -KILL "$an_pid" 2> /dev/null
+        return 0
+    fi
+    wait "$an_pid" 2> /dev/null
+    rc=$?
+    an_pid=""
+    rm -f "$AN_PID"
+    m=""
+    read -r m 2> /dev/null < "$AN_LOG"
+    [ $rc = 0 ] || [ -n "$m" ] || m="con-announce ended with $rc"
+    [ "$m" = "$an_said" ] || [ -z "$m" ] || logger -t console "LLDP and CDP: $m"
+    an_said=$m
+    return 1
+}
+
+announce() {
+    [ -e "$NET/neighbours" ] || [ -e "$AN_SENT" ] || [ -n "$an_pid" ] || return 0
+    [ ! -e "$RUN/console.stopped" ] || return 0
+    an_now
+    ! an_busy || return 0
+    [ ! -e "$AN_PID" ] || an_end # a console-sync's before this one
+    an_read "$NET/neighbours"
+    want=$OPTS wantv=$VER
+    an_read "$AN_SENT"
+    if [ -n "$OPTS" ] && [ "$OPTS $VER" != "$want $wantv" ]; then
+        rm -f "$AN_SENT"
+        an_start bye
+        an_due=-999
+        return 0
+    fi
+    [ -n "$want" ] && [ "$NOW" -ge "$an_due" ] || return 0
+    # First what is said to be sent: whatever comes between, a stop takes it back.
+    [ -n "$OPTS" ] || printf '%s\n%s\n' "$want" "$wantv" > "$AN_SENT"
+    OPTS=$want VER=$wantv
+    # From the time it was due, not from now: the rounds' 2 s do not add up.
+    if [ $((NOW - an_due)) -lt $AN_EVERY ]; then an_due=$((an_due + AN_EVERY)); else an_due=$((NOW + AN_EVERY)); fi
+    an_start
+}
+
+# announce_bye: the farewell, the last thing sent: waited for, some seconds at most.
+announce_bye() {
+    an_read "$AN_SENT"
+    [ ! -e "$AN_SENT" ] || rm -f "$AN_SENT" # (asked every round on an SLC with enough memory)
+    [ -n "$OPTS" ] || return 0
+    an_end
+    an_now
+    an_start bye
+    an_due=-999
+    an_i=0
+    while [ $an_i -lt 7 ] && an_busy; do
+        sleep 1
+        an_i=$((an_i + 1))
+    done
+    [ $an_i -lt 7 ] || an_end
+    return 0
+}
+
+# announce_leaves PORT: its link is about to be taken down. If it is sent on, all is taken back; the
+# next round sends the rest again.
+announce_leaves() {
+    an_read "$AN_SENT"
+    case "$OPTS" in *"$1"*) announce_bye ;; esac
+}
+
+# announce_over: another program sends from now on (the SLC's con-neighbours): the farewell, if anything was
+# sent, and nothing of con-announce left; false while one is.
+announce_over() {
+    announce_bye
+    an_now
+    ! an_busy || return 1
+    [ ! -e "$AN_PID" ] || an_end
+    return 0
+}

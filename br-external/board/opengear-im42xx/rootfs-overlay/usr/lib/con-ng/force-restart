@@ -1,0 +1,55 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Restarts the unit even if something hangs (the internal USB drive, above all):
+#
+#   force-restart [-g] [-s]
+#       -g    only while /run/con-ng/boot-guard is there: S00second makes it at a start whose
+#             restart can lead somewhere; con-flash takes it away before it writes the flash
+#       -s    an ordinary restart first (the services stop, the settings are written out);
+#             forced if it has not come about after SOFT_LIMIT seconds
+#
+# The guard's lock (/run/con-ng/restart.lock): con-flash holds it from before its first erase to
+# the end of its writes, and this script takes it before it looks at the guard and keeps it to the
+# end. So a restart by this script never falls into a flash write, and no flash write starts once
+# it has been decided.
+#
+# Forced means: nothing of the file systems is waited for (reboot -n -f: without -n, BusyBox
+# writes everything out first, which a drive that does not answer holds up), and the watchdog's
+# feeder is ended before: should the kernel itself hang on the way (a driver's shutdown), the
+# hardware resets the unit within a minute.
+# The surroundings come from variables so that tests can replace them.
+RUN=${CON_NG_RUN:-/run/con-ng}
+REBOOT=${CON_NG_REBOOT:-reboot}
+PROC=${CON_NG_PROC:-/proc}
+WATCHDOG_PIDFILE=${CON_NG_WATCHDOG_PIDFILE:-/var/run/watchdog.pid}
+SOFT_LIMIT=${CON_NG_SOFT_LIMIT:-300}
+WAIT=${CON_NG_FORCE_WAIT:-5} # for what can still be written out
+HOLD=${CON_NG_FORCE_HOLD:-90}
+guarded="" soft=""
+for a; do
+    case "$a" in
+    -g) guarded=yes ;;
+    -s) soft=yes ;;
+    *) echo "usage: force-restart [-g] [-s]" >&2; exit 2 ;;
+    esac
+done
+trap '' HUP INT TERM
+mkdir -p "$RUN"
+( : >> "$RUN/restart.lock" ) 2> /dev/null && exec 8>> "$RUN/restart.lock" && flock 8
+[ -z "$guarded" ] || [ -e "$RUN/boot-guard" ] || exit 0
+if [ -n "$soft" ]; then
+    "$REBOOT"
+    sleep "$SOFT_LIMIT"
+fi
+# (beside this: a console that is held would keep it here)
+( echo "boot: restarting now, by force" >> "${CON_NG_CONSOLE:-/dev/console}" ) 2> /dev/null &
+sync &
+sleep "$WAIT"
+p=$(head -c 16 "$WATCHDOG_PIDFILE" 2> /dev/null)
+case "$p" in
+'' | *[!0-9]*) ;;
+*) [ "$(cat "$PROC/$p/comm" 2> /dev/null)" != watchdog ] || kill -9 "$p" 2> /dev/null ;;
+esac
+"$REBOOT" -n -f
+sleep "$HOLD"
+exit 0

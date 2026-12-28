@@ -36,7 +36,7 @@
 #      administrator also logs in on port 22 with the password and the ordinary user does
 #      not; off, neither does. Both users are removed.
 #  K15 the login notice: the text the web UI holds (its first line) is what SSH on port 22
-#      sends before the login, and the first line of /etc/motd (the console port's)
+#      sends before the login, and the first line of what the console port's getty shows
 #  K17 the SSH passwords switch: on, an ordinary user's password reaches a device port; off,
 #      passwords are refused on port 22 and on the device port while keys still work; then
 #      the switch is put back as it was
@@ -84,8 +84,8 @@ judge() {
         [ "$(get k14_doas)" = 0 ] && [ "$(get k14_user22)" = refused ] && [ "$(get k14_gone)" = gone ] &&
         [ "$(get k14_pw22)" = "$(get k14_pw22_want)" ] && [ "$(get k14_userpw22)" = refused ]; then ok K14
     else no K14 "root '$(get k14_root)', changed '$(get k14_putback)', admin in wheel '$(get k14_wheel)', doas gave uid '$(get k14_doas)', a user on port 22 '$(get k14_user22)', admin's password on port 22 '$(get k14_pw22)' (want '$(get k14_pw22_want)'), a user's '$(get k14_userpw22)', removed '$(get k14_gone)'"; fi
-    if [ "$(get k15_banner)" = seen ] && [ "$(get k15_motd)" = same ]; then ok K15
-    else no K15 "the notice's first line '$(get k15_line)': port 22's banner '$(get k15_banner)', /etc/motd '$(get k15_motd)'"; fi
+    if [ "$(get k15_banner)" = seen ] && [ "$(get k15_issue)" = same ]; then ok K15
+    else no K15 "the notice's first line '$(get k15_line)': port 22's banner '$(get k15_banner)', the console's /run/con-ng/issue '$(get k15_issue)'"; fi
     case "$(get k16_show)" in *"days left"*) ok K16 ;; *) no K16 "doas con-cert show: $(get k16_show)" ;; esac
     b=$(get k17_back)
     if [ "$(get k17_port_on)" = "let in" ] && [ "$(get k17_22_off)" = refused ] && [ "$(get k17_port_off)" = refused ] &&
@@ -398,13 +398,14 @@ web -call "DELETE /api/users/$uu" > /dev/null
 sleep 4
 if asroot "grep -q '^$ua:\|^$uu:' /etc/passwd"; then fact k14_gone "still there"; else fact k14_gone gone; fi
 
-# K15: the login notice, as the web UI holds it, sent by port 22 and in /etc/motd.
+# K15: the login notice, as the web UI holds it, sent by port 22 and first in the file the
+# console port's getty shows (/run/con-ng/issue, where "\" and "%" are doubled).
 line=$(web -call "GET /api/notice" | sed 's/^HTTP 200 //' | python3 -c 'import json,sys
 try: print(json.load(sys.stdin)["text"].split("\n")[0])
 except Exception: print("")')
 fact k15_line "$line"
 if [ -n "$line" ] && ssh -i "$HOME/.ssh/id_ed25519" $opts "root@$unit" true 2>&1 | grep -qF "$line"; then fact k15_banner seen; else fact k15_banner "not seen"; fi
-if [ -n "$line" ] && [ "$(asroot 'head -n 1 /etc/motd')" = "$line" ]; then fact k15_motd same; else fact k15_motd "$(asroot 'head -n 1 /etc/motd' 2>&1)"; fi
+if [ -n "$line" ] && [ "$(asroot 'head -n 1 /run/con-ng/issue')" = "$(printf '%s\n' "$line" | sed 's/\\/\\\\/g; s/%/%%/g')" ]; then fact k15_issue same; else fact k15_issue "$(asroot 'head -n 1 /run/con-ng/issue' 2>&1)"; fi
 
 cp "$facts" "$here/logs/check-console-last.txt"
 judge

@@ -111,6 +111,26 @@ func TestAlertIsOneEvent(t *testing.T) {
 	}
 }
 
+// An alert on a defined system names it by its label: "ALERT NET-A (core-sw): ...".
+func TestAlertNamesASystemByItsLabel(t *testing.T) {
+	ring := events.NewRing(50)
+	dir := t.TempDir()
+	record := audit.New(filepath.Join(dir, "audit.log"), 1<<20)
+	var logged []string
+	fire := alertFire(ring, record, func(f string, v ...any) { logged = append(logged, fmt.Sprintf(f, v...)) })
+	fire(101, "core-sw", "%SYS-2-MALLOCFAIL")
+	fire(3, "rtr-a", "%SYS-2-X")
+	text, _ := audit.Tail(filepath.Join(dir, "audit.log"), 10, "")
+	for _, want := range []string{"ALERT NET-A (core-sw): %SYS-2-MALLOCFAIL", "ALERT port 3 (rtr-a): %SYS-2-X"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the record lacks %q:\n%s", want, text)
+		}
+		if !strings.Contains(strings.Join(logged, "\n"), want) {
+			t.Errorf("the log lacks %q: %q", want, logged)
+		}
+	}
+}
+
 func TestAckEventCount(t *testing.T) {
 	ring := events.NewRing(50)
 	record := audit.New(filepath.Join(t.TempDir(), "audit.log"), 1<<20)
@@ -160,7 +180,11 @@ func fakeHwmon(t *testing.T, root string, files map[string]string) {
 func TestTempCrossings(t *testing.T) {
 	root := t.TempDir()
 	ring := events.NewRing(50)
-	w := &tempWatch{root: root, ring: ring}
+	path := filepath.Join(t.TempDir(), "audit.log")
+	record := audit.New(path, 1<<20)
+	defer record.Close()
+	var logged []string
+	w := &tempWatch{root: root, ring: ring, alert: unitAlert(ring, record, func(f string, v ...any) { logged = append(logged, fmt.Sprintf(f, v...)) })}
 	step := func(milli string, want ...string) {
 		t.Helper()
 		before := len(all(t, ring))
@@ -172,6 +196,10 @@ func TestTempCrossings(t *testing.T) {
 			if e.Kind == events.Alert {
 				if e.Port != 0 {
 					t.Errorf("alert on port %d", e.Port)
+				}
+				// How mothership tells it from the unit's other alerts (tempAlertText there).
+				if !strings.HasPrefix(e.Text, "the board's temperature is ") {
+					t.Errorf("the alert's text: %q", e.Text)
 				}
 				s = e.Kind
 			}
@@ -194,6 +222,14 @@ func TestTempCrossings(t *testing.T) {
 	step("79000", "temp:high")
 	step("66000")
 	step("60000", "temp:ok")
+	// The critical one, and only that, is in the service's log and the activity record too.
+	const want = "ALERT: the board's temperature is 86 C, over its critical limit 85 C"
+	if len(logged) != 1 || logged[0] != want {
+		t.Errorf("the log: %q", logged)
+	}
+	if b, _ := os.ReadFile(path); strings.Count(string(b), "ALERT") != 1 || !strings.Contains(string(b), want) {
+		t.Errorf("the activity record: %q", b)
+	}
 }
 
 func TestTempLimitsFromDriver(t *testing.T) {
@@ -252,7 +288,7 @@ func TestTakeStartReason(t *testing.T) {
 func TestTempLeavesCritToHigh(t *testing.T) {
 	root := t.TempDir()
 	ring := events.NewRing(50)
-	w := &tempWatch{root: root, ring: ring}
+	w := &tempWatch{root: root, ring: ring, alert: func(text, _ string) { ring.Add(events.Event{Kind: events.Alert, Text: text}) }}
 	step := func(milli string, want ...string) {
 		t.Helper()
 		before := len(all(t, ring))
@@ -277,4 +313,56 @@ func TestTempLeavesCritToHigh(t *testing.T) {
 	step("64000", "temp:ok")
 	step("86000", "temp:crit", "alert")
 	step("60000", "temp:ok")
+}
+
+// A record line's mark reaches the ring with it (the events of a system, their safe text,
+// a line that never leaves the unit); an alert or an acknowledgement of a system is marked
+// at its source too.
+func TestMarksReachTheRing(t *testing.T) {
+	ring := events.NewRing(50)
+	record := audit.New(filepath.Join(t.TempDir(), "audit.log"), 1<<20)
+	m, _ := eventPorts(t, 1)
+	wireEvents(ring, record, m)
+	record.RecordMarked(audit.AdminChange, "alice", "", "system NET-A defined: rtr, rtr.example, admin", audit.AboutWith(101, "system NET-A defined: rtr"))
+	record.RecordMarked(audit.AdminChange, "alice", "", "key k1 removed", audit.UnitOnly)
+	record.RecordMarked(audit.AdminChange, "alice", "", "user bob changed: systems NET-A use", audit.Mark{Plain: "user bob changed"})
+	record.Record(audit.AdminChange, "alice", "", "terminal on port 1")
+	alertFire(ring, record, func(string, ...any) {})(102, "sw", "%LINK-DOWN")
+	alertFire(ring, record, func(string, ...any) {})(1, "rtr", "%X")
+	m.OnAck(103, "bob", 2)
+	got := all(t, ring)
+	want := []events.Event{
+		{Kind: events.Activity, User: "alice", Text: "system NET-A defined: rtr, rtr.example, admin", System: 101, Safe: "system NET-A defined: rtr"},
+		{Kind: events.Activity, User: "alice", Text: "key k1 removed", UnitOnly: true},
+		{Kind: events.Activity, User: "alice", Text: "user bob changed: systems NET-A use", Plain: "user bob changed"},
+		{Kind: events.Activity, User: "alice", Text: "terminal on port 1"},
+		{Kind: events.Alert, Port: 102, Text: "%LINK-DOWN", System: 102},
+		{Kind: events.Alert, Port: 1, Text: "%X"},
+		{Kind: events.Ack, Port: 103, User: "bob", Count: 2, Text: "acknowledged 2 alerts", System: 103, Safe: "acknowledged 2 alerts"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("%d events: %+v", len(got), got)
+	}
+	for i := range want {
+		g := got[i]
+		g.Seq, g.Time = 0, time.Time{}
+		if g != want[i] {
+			t.Errorf("event %d: %+v, want %+v", i, g, want[i])
+		}
+	}
+}
+
+func TestColdStart(t *testing.T) {
+	root := t.TempDir()
+	if coldStart(root, "") {
+		t.Error("no uptime")
+	}
+	os.Mkdir(filepath.Join(root, "proc"), 0o755)
+	up := func(s string) { os.WriteFile(filepath.Join(root, "proc/uptime"), []byte(s), 0o644) }
+	if up("95.20 12.00\n"); !coldStart(root, "") || coldStart(root, "the log card was released") {
+		t.Error("95 s up")
+	}
+	if up("4000.00 12.00\n"); coldStart(root, "") {
+		t.Error("an hour up")
+	}
 }

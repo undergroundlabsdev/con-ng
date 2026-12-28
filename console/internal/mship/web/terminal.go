@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,11 +17,14 @@ import (
 
 	"github.com/coder/websocket"
 
+	"con-ng/console/internal/guard"
 	"con-ng/console/internal/mpolicy"
 	"con-ng/console/internal/mship/bookmarks"
 	"con-ng/console/internal/mship/link"
 	"con-ng/console/internal/mship/rights"
 	"con-ng/console/internal/mship/store"
+	"con-ng/console/internal/portops"
+	"con-ng/console/internal/portset"
 )
 
 // A port's terminal on mothership: a window on the front page (static/windows.js, with
@@ -39,8 +41,8 @@ import (
 // of it (128 KiB, over two minutes at 9600 bit/s).
 var termWriteTimeout = 30 * time.Second
 
-// endFrameWait bounds the end frame mothership sends the unit: best effort, as the stream
-// closes after it anyway.
+// endFrameWait bounds the end frame mothership sends the unit, a frame under way before it
+// included: best effort, as the stream closes after it anyway.
 const endFrameWait = 2 * time.Second
 
 // replacedWait bounds the wait for a person's older terminal on a port to end before the
@@ -67,6 +69,7 @@ const anotherTab = "opened in another tab"
 type termKey struct {
 	user, device string
 	port         int
+	usb          string // a USB console's id (port 0): its number is the unit's to change
 }
 
 // takeTerminal records b as the person's terminal on the port and gives the one it
@@ -91,26 +94,65 @@ func (s *Server) dropTerminal(k termKey, b *bridge) {
 	}
 }
 
-// the offer, and the port's number (from 1, at most the hello's count).
+// the offer, and the port's number (from 1, at most the hello's count; or a defined
+// system's, 101-116, for its terminal alone).
 type portTarget struct {
 	device store.Device
 	person rights.Level
-	offer  portOffer
+	offer  portOffer // for a system: its Level is the system offer's
 	n      int
+	system bool   // a defined system
+	usb    string // a USB console's id; its n is 0 until the unit has listed it (findTarget)
 }
 
-// targetOf finds the device and port a request's path names for the user: false (404) when
-// the user may not see the device, or it has no such port.
+// ref is the port in the addresses of its pages; called, in the log.
+func (t portTarget) ref() string    { return portRef(t.n, t.usb) }
+func (t portTarget) called() string { return calledPort(t.n) }
+
+// findTarget gives a USB console its number, as the unit lists it now. An error with noUSB: it is
+// not there.
+func (s *Server) findTarget(t *portTarget, name string) error {
+	if t.usb == "" {
+		return nil
+	}
+	p, err := s.findUSB(t.device.ID, name, t.offer, t.usb)
+	t.n = p.N
+	return err
+}
+
+// targetOf finds the device and serial port a request's path names for the user: false
+// (404) when the user may not see the device, or it has no such serial port.
 func (s *Server) targetOf(r *http.Request, me string) (portTarget, bool) {
-	var dd deviceData
-	var ok bool
-	s.DB.View(func(v *store.View) { dd, ok = s.deviceOf(v, me, r.PathValue("id")) })
+	return s.targetIn(r, me, false)
+}
+
+// targetIn is targetOf, with a defined system the person is offered as a target too when
+// systems is set (a terminal: the one thing done on a system from mothership), its offer's
+// Level then the systems'.
+func (s *Server) targetIn(r *http.Request, me string, systems bool) (t portTarget, ok bool) {
+	s.DB.View(func(v *store.View) { t, ok = s.targetOn(v, r, me, systems) })
+	return t, ok
+}
+
+// targetOn is targetIn on a View.
+func (s *Server) targetOn(v *store.View, r *http.Request, me string, systems bool) (portTarget, bool) {
+	dd, ok := s.deviceOf(v, me, r.PathValue("id"))
 	if !ok {
 		return portTarget{}, false
 	}
 	t := portTarget{device: dd.device, person: dd.level, offer: offerOf(dd.level, s.Reg.Live(dd.device.ID))}
-	n, err := strconv.Atoi(r.PathValue("n"))
-	if err != nil || n < 1 || strconv.Itoa(n) != r.PathValue("n") || dd.Hello == nil || n > dd.Hello.Unit.Ports {
+	n, usb, ok := parsePort(r.PathValue("n"))
+	if !ok || dd.Hello == nil || usb == "" && n < 1 {
+		return portTarget{}, false
+	}
+	switch {
+	case usb != "" && has(dd.Hello.Can, link.CanUSB):
+		t.usb = usb
+	case usb == "" && n <= dd.Hello.Unit.Ports && !portset.IsSystem(n):
+	case systems && portset.IsSystem(n) && t.offer.Systems > mpolicy.None:
+		t.system = true
+		t.offer = portOffer{Level: t.offer.Systems, Systems: t.offer.Systems}
+	default:
 		return portTarget{}, false
 	}
 	t.n = n
@@ -121,29 +163,39 @@ func (s *Server) targetOf(r *http.Request, me string) (portTarget, bool) {
 
 // portOf is the device and port a request's path names for a person who may see the port:
 // the device on a branch where the person has a level (ports take their unit's branch) and
-// a port number from 1 to 48, written as such. It never asks the unit: the window says
-// what the unit offers.
-func (s *Server) portOf(r *http.Request, me string) (store.Device, int, bool) {
-	d, _, ok := s.deviceLevel(me, r.PathValue("id"))
+// a port number from 1 to 48, or 101-116 (a defined system) of a unit whose last hello
+// offers systems, written as such. It never asks the unit: the window says what the unit
+// offers.
+func (s *Server) portOf(r *http.Request, me string) (d store.Device, n int, usb string, ok bool) {
+	d, _, ok = s.deviceLevel(me, r.PathValue("id"))
 	if !ok {
-		return store.Device{}, 0, false
+		return store.Device{}, 0, "", false
 	}
-	n, err := strconv.Atoi(r.PathValue("n"))
-	if err != nil || n < 1 || n > bookmarks.MaxPort || strconv.Itoa(n) != r.PathValue("n") {
-		return store.Device{}, 0, false
+	if n, usb, ok = parsePort(r.PathValue("n")); !ok {
+		return store.Device{}, 0, "", false
 	}
-	return d, n, true
+	switch {
+	case usb != "":
+	case n >= 1 && n <= bookmarks.MaxPort:
+	case portset.IsSystem(n):
+		if h := s.Reg.Live(d.ID).Hello; h == nil || h.Systems == "" {
+			return store.Device{}, 0, "", false
+		}
+	default:
+		return store.Device{}, 0, "", false
+	}
+	return d, n, usb, true
 }
 
 // portLink is GET /d/{id}/p/{n}: the port's link (constellation pages, links kept from
 // before) opens its terminal window on the front page (windows.js reads ?open=ID:N).
 func (s *Server) portLink(w http.ResponseWriter, r *http.Request, me string) {
-	d, n, ok := s.portOf(r, me)
+	d, n, usb, ok := s.portOf(r, me)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	http.Redirect(w, r, "/?open="+url.QueryEscape(d.ID)+":"+strconv.Itoa(n), http.StatusSeeOther)
+	http.Redirect(w, r, "/?open="+url.QueryEscape(d.ID)+":"+portRef(n, usb), http.StatusSeeOther)
 }
 
 // windowPort is a terminal window's header: the port as the strip shows a bookmark
@@ -151,6 +203,7 @@ func (s *Server) portLink(w http.ResponseWriter, r *http.Request, me string) {
 // (empty without an answer).
 type windowPort struct {
 	bookmarkJSON
+	Kind       string    `json:"kind"` // "serial", "usb", or "system": a defined system (no break, no bookmark)
 	Bookmarked bool      `json:"bookmarked"`
 	Attached   []whoIsOn `json:"attached"`
 }
@@ -165,7 +218,7 @@ type whoIsOn struct {
 // asks (through the ports cache, at most constAskWait); 404 for a port the person may not
 // see.
 func (s *Server) windowPortAPI(w http.ResponseWriter, r *http.Request, me string) {
-	d, n, ok := s.portOf(r, me)
+	d, n, usb, ok := s.portOf(r, me)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such port"})
 		return
@@ -177,12 +230,25 @@ func (s *Server) windowPortAPI(w http.ResponseWriter, r *http.Request, me string
 	})
 	a, got := s.askUnits(asksOf([]unitView{u}), s.nameOf(me))[d.ID]
 	p := s.bookmarkPort(u, a, got, n)
-	out := windowPort{bookmarkJSON: bookmarkJSON{Device: d.ID, Unit: d.Name, Port: n, Label: p.Label,
+	if usb != "" {
+		if p, ok = u.usbPortOf(a, got, usb); !ok { // the window waits for it; it is told nothing else
+			name := s.usbName(d.ID, usb)
+			p = treePort{Label: usbLabel(d.Name, 0, name), State: noUSB, Tags: []tagJSON{}, USB: usb, Bookmarked: u.marks.usb[usb]}
+		}
+		n = p.N
+	}
+	out := windowPort{bookmarkJSON: bookmarkJSON{Device: d.ID, Unit: d.Name, Port: n, USB: usb, Label: p.Label,
 		Online: u.live.Online, State: p.State, Alert: p.Alert, Access: p.Access, Tags: p.Tags},
-		Bookmarked: u.marks[n], Attached: []whoIsOn{}}
+		Kind: portops.Serial, Bookmarked: p.Bookmarked, Attached: []whoIsOn{}}
+	if portset.IsSystem(n) {
+		out.Kind = portops.System
+	}
+	if usb != "" {
+		out.Kind = portops.USBKind
+	}
 	if unansweredWhy(u, a, got) == "" {
 		for _, q := range a.ports {
-			if q.N != n {
+			if q.N != n || q.ID != usb && usb != "" {
 				continue
 			}
 			for _, at := range q.Attached {
@@ -230,9 +296,11 @@ func closeReason(why string) string {
 // terminalSocket is GET /ws/d/{id}/p/{n}: the terminal's WebSocket, as the unit's web UI
 // has it (binary messages are bytes both ways; the text "break" asks for a break), bridged
 // to a port stream on the unit's link, in frames. It needs mothership's own page as its
-// Origin and a whole login; the person's login and rights are looked at again every 2 s.
+// Origin and a whole login of a user who need not change the password; the person's login
+// and rights are looked at again every 2 s.
 func (s *Server) terminalSocket(w http.ResponseWriter, r *http.Request) {
 	if !sameOrigin(r) {
+		s.lone(r)
 		forbidden(w)
 		return
 	}
@@ -242,12 +310,19 @@ func (s *Server) terminalSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cookie := c.Value
-	se, ok := s.lookupID(cookie, true)
+	// A window that asks again by itself (for a USB console that was unplugged) is no use of the
+	// login: with such a tab open it still runs out at its time.
+	se, ok := s.lookup(r, r.URL.Query().Get("again") == "")
 	if !ok || se.half {
+		s.lone(r)
 		http.Error(w, "not logged in", http.StatusUnauthorized)
 		return
 	}
-	t, ok := s.targetOf(r, se.user)
+	if se.must {
+		http.Error(w, msgMust, http.StatusForbidden)
+		return
+	}
+	t, ok := s.targetIn(r, se.user, true)
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -260,7 +335,7 @@ func (s *Server) terminalSocket(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "mothership reaches no unit", http.StatusServiceUnavailable)
 		return
 	}
-	ws, err := websocket.Accept(w, r, nil) // it checks the Origin against the host once more
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{guard.Subprotocol}}) // it checks the Origin against the host once more
 	if err != nil {
 		return
 	}
@@ -269,13 +344,20 @@ func (s *Server) terminalSocket(w http.ResponseWriter, r *http.Request) {
 
 	name := s.nameOf(se.user)
 	access := t.offer.Level.String()
-	what := fmt.Sprintf("%s port %d (%s)", t.device.Name, t.n, access)
+	if err := s.findTarget(&t, name); err != nil {
+		ws.Close(websocket.StatusTryAgainLater, closeReason(unitText(err.Error())))
+		return
+	}
+	what := fmt.Sprintf("%s %s (%s)", t.device.Name, t.called(), access)
 
 	// The newer terminal replaces the person's older one on the port: that one ends first
 	// (a reload or a second tab works; the unit's stream and place are freed for this one).
 	b := &bridge{s: s, ws: ws, name: name, watch: t.offer.Level < mpolicy.Use, done: make(chan struct{}),
 		finished: make(chan struct{})}
 	key := termKey{user: se.user, device: t.device.ID, port: t.n}
+	if t.usb != "" {
+		key.port, key.usb = 0, t.usb
+	}
 	defer close(b.finished)
 	defer s.dropTerminal(key, b)
 	if older := s.takeTerminal(key, b); older != nil {
@@ -293,7 +375,7 @@ func (s *Server) terminalSocket(w http.ResponseWriter, r *http.Request) {
 	default:
 	}
 
-	st, err := s.Units.OpenPort(t.device.ID, link.PortHeader{Port: t.n, User: name, Access: access})
+	st, err := s.Units.OpenPort(t.device.ID, link.PortHeader{Port: t.n, USB: t.usb, User: name, Access: access})
 	if err != nil {
 		why := unitText(err.Error())
 		if _, after, ok := strings.Cut(why, "stream refused: "); ok {
@@ -318,6 +400,7 @@ type bridge struct {
 	name  string     // the person's
 	watch bool       // what the person sends goes nowhere
 	typed atomic.Bool
+	write atomic.Pointer[context.Context] // of the write to the browser under way, or the one that failed
 
 	endOnce  sync.Once
 	done     chan struct{}
@@ -333,6 +416,30 @@ func (b *bridge) end(code websocket.StatusCode, why, tell string) {
 		b.code, b.why, b.tell = code, why, tell
 		close(b.done)
 	})
+}
+
+// browserGone ends the terminal when its WebSocket fails: closed in the browser, or by a
+// write to it that ran out of time. Such a write closes the WebSocket, and the read of it
+// can see that before the write has returned.
+func (b *bridge) browserGone() {
+	if w := b.write.Load(); w != nil && errors.Is((*w).Err(), context.DeadlineExceeded) {
+		b.end(websocket.StatusGoingAway, "the browser did not keep up",
+			"ended on mothership: the browser did not keep up")
+		return
+	}
+	b.end(websocket.StatusNormalClosure, "closed in the browser", "closed by "+b.name)
+}
+
+// wrote does a write to the browser, which ctx bounds; one that fails ends the terminal.
+func (b *bridge) wrote(ctx context.Context, write func() error) error {
+	b.write.Store(&ctx)
+	err := write()
+	if err != nil {
+		b.browserGone()
+	} else {
+		b.write.Store(nil) // its time may still run out
+	}
+	return err
 }
 
 // streamEnded ends the terminal when its port stream ended without the unit's end frame:
@@ -412,16 +519,9 @@ func (b *bridge) run(cookie, userID string, t portTarget) {
 			switch f.Kind {
 			case link.FrameData:
 				wctx, done := context.WithTimeout(ctx, termWriteTimeout)
-				err := b.ws.Write(wctx, websocket.MessageBinary, f.Data)
-				late := errors.Is(wctx.Err(), context.DeadlineExceeded)
+				err := b.wrote(wctx, func() error { return b.ws.Write(wctx, websocket.MessageBinary, f.Data) })
 				done()
-				switch {
-				case err != nil && late:
-					b.end(websocket.StatusGoingAway, "the browser did not keep up",
-						"ended on mothership: the browser did not keep up")
-					return
-				case err != nil: // the browser closed it
-					b.end(websocket.StatusNormalClosure, "closed in the browser", "closed by "+b.name)
+				if err != nil {
 					return
 				}
 			case link.FrameEnd:
@@ -439,7 +539,7 @@ func (b *bridge) run(cookie, userID string, t portTarget) {
 		for {
 			typ, data, err := b.ws.Read(ctx)
 			if err != nil {
-				b.end(websocket.StatusNormalClosure, "closed in the browser", "closed by "+b.name)
+				b.browserGone()
 				return
 			}
 			if b.watch {
@@ -447,7 +547,7 @@ func (b *bridge) run(cookie, userID string, t portTarget) {
 			}
 			b.typed.Store(true)
 			if typ == websocket.MessageText {
-				if string(data) == "break" {
+				if string(data) == "break" { // a system's unit answers it with its reason
 					err = b.frame(link.FrameBreak, nil)
 				}
 			} else {
@@ -469,11 +569,10 @@ func (b *bridge) run(cookie, userID string, t portTarget) {
 
 	<-b.done
 	if b.tell != "" {
-		// Best effort, and soon: a write held up by a unit that does not read is cut short
-		// first (the deadline is the stream's), then the end frame gets as long.
+		// Best effort, and soon: one limit for a write held up by a unit that does not read
+		// and the end frame after it (which means nothing after a frame cut short).
 		b.st.SetWriteDeadline(time.Now().Add(endFrameWait))
 		b.stMu.Lock()
-		b.st.SetWriteDeadline(time.Now().Add(endFrameWait))
 		link.WriteFrame(b.st, link.Frame{Kind: link.FrameEnd, Data: []byte(b.tell)})
 		b.stMu.Unlock()
 	}

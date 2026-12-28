@@ -8,13 +8,16 @@ import (
 	"crypto/fips140"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,8 +25,12 @@ import (
 	"time"
 
 	"con-ng/console/internal/auth"
+	"con-ng/console/internal/neigh"
+	"con-ng/console/internal/neigh/neighfile"
 	"con-ng/console/internal/netcfg"
 	"con-ng/console/internal/notice"
+	"con-ng/console/internal/recoverycfg"
+	"con-ng/console/internal/systems"
 )
 
 func TestFIPSMode(t *testing.T) {
@@ -72,17 +79,6 @@ func TestRefusesToStart(t *testing.T) {
 		t.Error("a damaged users file was accepted")
 	}
 
-	// A damaged key is an error, and is not replaced.
-	dmg := stateDir(t, true)
-	os.WriteFile(filepath.Join(dmg, "tls-key.pem"), []byte("not a key"), 0o600)
-	os.WriteFile(filepath.Join(dmg, "tls-cert.pem"), []byte("not a certificate"), 0o600)
-	if err := run(ctx, config{state: dmg, listen: "127.0.0.1:0", sim: true}, io.Discard, nil); err == nil {
-		t.Error("a damaged TLS key was accepted")
-	}
-	if got, _ := os.ReadFile(filepath.Join(dmg, "tls-key.pem")); string(got) != "not a key" {
-		t.Error("a damaged TLS key was overwritten")
-	}
-
 	if err := run(ctx, config{state: stateDir(t, true), listen: "127.0.0.1:0"}, io.Discard, nil); err == nil ||
 		!strings.Contains(err.Error(), "-sim") {
 		t.Errorf("without -sim: %v", err)
@@ -103,8 +99,10 @@ func TestStartsWithDefaultAdmin(t *testing.T) {
 	if !ok || u.Role != auth.RoleAdmin || !u.MustChange {
 		t.Errorf("after the first start: %+v, %v; want the default administrator", u, ok)
 	}
-	if !strings.Contains(log.String(), "admin/admin") {
-		t.Errorf("the log does not tell of the default user: %s", log.String())
+	// The account named, never its password: the log goes to syslog and may be sent on.
+	if !strings.Contains(log.String(), "no users: made the default administrator admin, whose password must be changed at the first login") ||
+		strings.Contains(log.String(), "admin/admin") {
+		t.Errorf("the log does not tell of the default user, or tells its password: %s", log.String())
 	}
 }
 
@@ -157,6 +155,132 @@ func serveLog(t *testing.T, dir string, logTo io.Writer) string {
 		t.Fatal("the service did not start in 10 s")
 	}
 	return ""
+}
+
+// The service says that it has ended, in the file it is given, only once all is written, and never
+// when it failed; one left by an earlier service goes at the start.
+func TestSaysItHasEnded(t *testing.T) {
+	dir, file := stateDir(t, true), filepath.Join(t.TempDir(), "ended")
+	there := func() bool { _, err := os.Stat(file); return err == nil }
+	os.WriteFile(file, nil, 0o600)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready, done := make(chan string, 1), make(chan error, 1)
+	cfg := config{state: dir, listen: "127.0.0.1:0", attachSocket: filepath.Join(dir, "attach.sock"), sim: true, ended: file}
+	go func() { done <- run(ctx, cfg, io.Discard, ready) }()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	if there() {
+		t.Error("said while it runs")
+	}
+	cancel()
+	if err := <-done; err != nil || !there() {
+		t.Errorf("ended: %v, said: %v", err, there())
+	}
+	if got, _ := os.ReadFile(file); string(got) != fmt.Sprintf("%d\n", os.Getpid()) { // who has ended
+		t.Errorf("said by %q", got)
+	}
+	os.WriteFile(filepath.Join(dir, "tls-key.pem"), nil, 0o600)
+	os.Remove(filepath.Join(dir, "attach.sock"))
+	os.Mkdir(filepath.Join(dir, "attach.sock"), 0o700)
+	os.WriteFile(filepath.Join(dir, "attach.sock", "x"), nil, 0o600)
+	if err := run(context.Background(), cfg, io.Discard, nil); err == nil || there() {
+		t.Errorf("failed: %v, said: %v", err, there())
+	}
+}
+
+// What a port sent last and its log could not take is said with it.
+func TestSaysWhatTheLogsMiss(t *testing.T) {
+	dir, logs, file := stateDir(t, true), t.TempDir(), filepath.Join(t.TempDir(), "ended")
+	os.WriteFile(filepath.Join(logs, "port-01"), nil, 0o600) // no folder can be made there
+	os.Mkdir(filepath.Join(dir, "audit.log"), 0o700)         // nor a file here
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready, done := make(chan string, 1), make(chan error, 1)
+	cfg := config{state: dir, listen: "127.0.0.1:0", attachSocket: filepath.Join(dir, "attach.sock"), sim: true, ended: file, logs: logs, logsMax: 10}
+	go func() { done <- run(ctx, cfg, io.Discard, ready) }()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond) // the simulated devices have said who they are
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("%d\nthe last lines of the activity record could not be written, nor those of these port logs, as the log storage reported an error: 1\n", os.Getpid())
+	if got, _ := os.ReadFile(file); string(got) != want {
+		t.Errorf("said %q, not %q", got, want)
+	}
+}
+
+// The logs are waited for as well when the web server ends by itself, with an error: that is no stop, and
+// the end is not noted.
+func TestWaitsForTheLogsAfterAnError(t *testing.T) {
+	dir, logs, file := stateDir(t, true), t.TempDir(), filepath.Join(t.TempDir(), "ended")
+	os.WriteFile(filepath.Join(logs, "port-01"), nil, 0o600) // no folder can be made there
+	ready, done := make(chan string, 1), make(chan error, 1)
+	var said bytes.Buffer
+	cfg := config{state: dir, listen: "127.0.0.1:0", attachSocket: filepath.Join(dir, "attach.sock"), sim: true, ended: file, logs: logs, logsMax: 10}
+	go func() { done <- run(t.Context(), cfg, &said, ready) }()
+	var addr string
+	select {
+	case addr = <-ready:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond) // the simulated devices have said who they are
+	for fd := range 200 {              // its listener breaks
+		if sa, err := syscall.Getsockname(fd); err == nil {
+			if in, ok := sa.(*syscall.SockaddrInet4); ok && strings.HasSuffix(addr, fmt.Sprintf(":%d", in.Port)) {
+				syscall.Shutdown(fd, syscall.SHUT_RDWR)
+			}
+		}
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("no error")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("it goes on")
+	}
+	if want := "the last lines of these port logs could not be written, as the log storage reported an error: 1\n"; !strings.Contains(said.String(), want) {
+		t.Errorf("not said: %q in %q", want, said.String())
+	}
+	if _, err := os.Stat(file); err == nil {
+		t.Error("the end is noted")
+	}
+}
+
+// So is what was kept while the log card was still being checked: it is lost.
+func TestSaysWhatTheCheckLoses(t *testing.T) {
+	dir, file := stateDir(t, true), filepath.Join(t.TempDir(), "ended")
+	state := filepath.Join(t.TempDir(), "logcard.state")
+	os.WriteFile(state, []byte("checking\n"), 0o600)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready, done := make(chan string, 1), make(chan error, 1)
+	cfg := config{state: dir, listen: "127.0.0.1:0", attachSocket: filepath.Join(dir, "attach.sock"), sim: true, ended: file, logs: t.TempDir(), logsMax: 10, logsState: state}
+	go func() { done <- run(ctx, cfg, io.Discard, ready) }()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("%d\nthe last lines of these port logs could not be written, as the log storage was not ready: 1, ", os.Getpid())
+	if got, _ := os.ReadFile(file); !strings.HasPrefix(string(got), want) {
+		t.Errorf("said %q, not %q", got, want)
+	}
 }
 
 func TestServesOverTLS13Only(t *testing.T) {
@@ -536,6 +660,110 @@ func TestListeners(t *testing.T) {
 	}
 }
 
+// listener-for-system: a defined system with SSH on gets its inetd line and its place in the
+// gate's list, as a serial port; one with SSH off (the default) none; a system whose SSH
+// would be on a serial port's TCP port is refused whole.
+func TestListenersForSystems(t *testing.T) {
+	dir := stateDir(t, true)
+	devs := t.TempDir()
+	for i := 0; i < 2; i++ {
+		os.WriteFile(filepath.Join(devs, fmt.Sprintf("tty%d", i)), nil, 0o600)
+	}
+	st, err := systems.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []systems.Def{
+		{N: 101, Name: "core-sw", Host: "sw.example", TCPPort: 22, Username: "a"},
+		{N: 102, Name: "edge", Host: "192.0.2.7", TCPPort: 22, Username: "a", SSHOff: true},
+		{N: 105, Name: "far", Host: "192.0.2.8", TCPPort: 22, Username: "a", SSHPort: 4105},
+	} {
+		if err := st.Set(d, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := t.TempDir()
+	conf, gate := filepath.Join(out, "inetd.conf"), filepath.Join(out, "ssh-ports")
+	cfg := config{state: dir, ports: filepath.Join(devs, "tty%d")}
+	var msg bytes.Buffer
+	if err := command(cfg, []string{"listeners", conf, gate}, nil, &msg); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := os.ReadFile(conf)
+	want := "# SSH to the device ports: made by con-consoled listeners from the port settings.\n" +
+		"3001\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 1\n" +
+		"3002\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 2\n" +
+		"3101\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 101\n" +
+		"4105\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 105\n"
+	if string(c) != want {
+		t.Errorf("inetd.conf:\n%s\nwant:\n%s", c, want)
+	}
+	if g, _ := os.ReadFile(gate); string(g) != "0BB9\n0BBA\n0C1D\n1009\n" {
+		t.Errorf("the gate's ports: %q", g)
+	}
+	// A system on serial port 2's TCP port (M1): the serial port keeps it, the system's
+	// listener is left out with one line naming both, every other listener is written.
+	if err := st.Set(systems.Def{N: 105, Name: "far", Host: "192.0.2.8", TCPPort: 22, Username: "a", SSHPort: 3002}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	msg.Reset()
+	if err := command(cfg, []string{"listeners", conf, gate}, nil, &msg); err != nil {
+		t.Fatalf("a clash: %v", err)
+	}
+	if want := "listeners: SSH to port 2 and NET-E would both be on TCP port 3002: the serial port keeps it; NET-E has no SSH listener\n"; msg.String() != want {
+		t.Errorf("said %q, want %q", msg.String(), want)
+	}
+	wantClash := "# SSH to the device ports: made by con-consoled listeners from the port settings.\n" +
+		"3001\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 1\n" +
+		"3002\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 2\n" +
+		"3101\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 101\n"
+	if again, _ := os.ReadFile(conf); string(again) != wantClash {
+		t.Errorf("inetd.conf after a clash:\n%s\nwant:\n%s", again, wantClash)
+	}
+	if g, _ := os.ReadFile(gate); string(g) != "0BB9\n0BBA\n0C1D\n" {
+		t.Errorf("the gate's ports after a clash: %q", g)
+	}
+}
+
+// listeners reads the definitions alone, never the secrets (a secrets file it could not use
+// changes nothing); definitions it cannot read are no systems, said, and the serial ports'
+// listeners are made all the same.
+func TestListenersSystemsDefinitionsOnly(t *testing.T) {
+	dir := stateDir(t, true)
+	devs := t.TempDir()
+	os.WriteFile(filepath.Join(devs, "tty0"), nil, 0o600)
+	st, err := systems.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Set(systems.Def{N: 101, Name: "core-sw", Host: "sw.example", TCPPort: 22, Username: "a"}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, systems.SecretsFile), []byte("{damaged"), 0o644)
+	out := t.TempDir()
+	conf, gate := filepath.Join(out, "inetd.conf"), filepath.Join(out, "ssh-ports")
+	cfg := config{state: dir, ports: filepath.Join(devs, "tty%d")}
+	var msg bytes.Buffer
+	if err := command(cfg, []string{"listeners", conf, gate}, nil, &msg); err != nil {
+		t.Fatalf("with a secrets file it cannot use: %v", err)
+	}
+	if c, _ := os.ReadFile(conf); !strings.Contains(string(c), "ssh-gate 101\n") {
+		t.Errorf("inetd.conf:\n%s", c)
+	}
+	os.WriteFile(filepath.Join(dir, systems.File), []byte("{damaged"), 0o600)
+	msg.Reset()
+	if err := command(cfg, []string{"listeners", conf, gate}, nil, &msg); err != nil {
+		t.Fatalf("with definitions it cannot read: %v", err)
+	}
+	c, _ := os.ReadFile(conf)
+	if !strings.Contains(string(c), "ssh-gate 1\n") || strings.Contains(string(c), "ssh-gate 101") {
+		t.Errorf("inetd.conf:\n%s", c)
+	}
+	if !strings.Contains(msg.String(), "the defined systems") || !strings.Contains(msg.String(), "no SSH to them") {
+		t.Errorf("said: %q", msg.String())
+	}
+}
+
 func TestNetworkFiles(t *testing.T) {
 	dir := stateDir(t, false)
 	src := filepath.Join(dir, "network.json")
@@ -578,6 +806,317 @@ func TestNetworkFiles(t *testing.T) {
 	}
 }
 
+// The log storage as S70console says it is, and the wait for the end of its check.
+func TestFollowLogs(t *testing.T) {
+	quiet := log.New(io.Discard, "", 0)
+	next := func(t *testing.T, got chan string, want string) {
+		t.Helper()
+		select {
+		case d := <-got:
+			if d != want {
+				t.Fatalf("ready says %q, want %q", d, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("never said %q", want)
+		}
+	}
+	still := func(t *testing.T, got chan string, when string) {
+		t.Helper()
+		select {
+		case d := <-got:
+			t.Fatalf("%s: ready says %q", when, d)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	start := func(t *testing.T, state string) (config, chan string) {
+		dir := t.TempDir()
+		cfg := config{logs: filepath.Join(dir, "logs"), logsMax: 1, logsState: filepath.Join(dir, "state")}
+		if state != "" {
+			os.WriteFile(cfg.logsState, []byte(state+"\n"), 0o644)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		got := make(chan string, 4)
+		go followLogs(ctx, cfg, 5*time.Millisecond, quiet, func(d string) { got <- d })
+		return cfg, got
+	}
+	if got := logsStateNow(config{}); got != "none" {
+		t.Errorf("no -logs: %s", got)
+	}
+	if got := logsStateNow(config{logs: "x"}); got != "mounted" {
+		t.Errorf("no state file named: %s", got)
+	}
+	t.Run("mounted", func(t *testing.T) {
+		cfg, got := start(t, "checking")
+		os.Mkdir(cfg.logs, 0o755) // mounted, its folders not yet as they should be
+		still(t, got, "while it is checked")
+		os.WriteFile(cfg.logsState, []byte("mounted\n"), 0o644)
+		next(t, got, cfg.logs)
+	})
+	// "none" is not the last word: a card mounted later (by another run of the start script,
+	// or by hand) is used, whatever the file says; said off once, not at every look.
+	t.Run("none, then mounted", func(t *testing.T) {
+		cfg, got := start(t, "checking")
+		still(t, got, "while it is checked")
+		os.WriteFile(cfg.logsState, []byte("none\n"), 0o644)
+		next(t, got, "")
+		still(t, got, "with no card")
+		os.Mkdir(cfg.logs, 0o755)
+		next(t, got, cfg.logs)
+	})
+	t.Run("mounted without its folder", func(t *testing.T) {
+		cfg, got := start(t, "mounted")
+		next(t, got, "")
+		os.Symlink(t.TempDir(), cfg.logs) // never through a link
+		still(t, got, "a link")
+		os.Remove(cfg.logs)
+		os.Mkdir(cfg.logs, 0o755)
+		next(t, got, cfg.logs)
+	})
+	// A file that cannot be read, or says something else, does not say that it is mounted; but
+	// if it stays so, the folder itself decides.
+	t.Run("unreadable", func(t *testing.T) {
+		for _, state := range []string{"", "x"} {
+			cfg, got := start(t, state)
+			if s := logsStateNow(cfg); s != "unknown" {
+				t.Fatalf("%q: %s", state, s)
+			}
+			os.Mkdir(cfg.logs, 0o755)
+			next(t, got, cfg.logs)
+		}
+	})
+}
+
+// The whole service with no log card at its start: the page's status and the activity log
+// say that the ports are not logged, and a card that comes later is used, and said.
+func TestLogsOffIsSaid(t *testing.T) {
+	dir := stateDir(t, true)
+	cfg := config{state: dir, listen: "127.0.0.1:0", sim: true, attachSocket: filepath.Join(dir, "attach.sock"),
+		logs: filepath.Join(t.TempDir(), "logs"), logsMax: 1, logsState: filepath.Join(t.TempDir(), "state")}
+	os.WriteFile(cfg.logsState, []byte("none\n"), 0o644)
+	ctx, cancel := context.WithCancel(context.Background())
+	ready, done := make(chan string, 1), make(chan error, 1)
+	go func() { done <- run(ctx, cfg, io.Discard, ready) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-ready:
+	case err := <-done:
+		done <- err
+		t.Fatal(err)
+	}
+	said := func(text string) bool {
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if b, _ := os.ReadFile(filepath.Join(dir, "audit.log")); strings.Contains(string(b), text) {
+				return true
+			}
+		}
+		return false
+	}
+	if !said("port logs off: no log card in use") {
+		t.Error("the activity log does not say that logging is off")
+	}
+	os.Mkdir(cfg.logs, 0o755)
+	if !said("port logs on: the log card is in use") {
+		t.Error("a card mounted later is not used, or not said")
+	}
+}
+
+// eth1's DHCP server: con-net sets it and takes it away, and root's files hold udhcpd's
+// configuration only while it is set.
+// rootKeeps does root's part (console-sync) for a change that is kept at once: applied and good
+// as soon as it is there with its confirmation. The function returned ends it.
+func rootKeeps(t *testing.T, cfg config) (stop func()) {
+	t.Helper()
+	end, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		for {
+			select {
+			case <-end:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+			c, err := netcfg.Load(filepath.Join(cfg.state, "network.json"))
+			id, _ := os.ReadFile(filepath.Join(cfg.state, "network.confirm"))
+			good, _ := netcfg.Load(cfg.netGood)
+			if err == nil && c.Trial != "" && c.Trial != good.Trial && strings.TrimSpace(string(id)) == c.Trial {
+				netcfg.Save(cfg.netGood, c)
+				os.WriteFile(filepath.Join(filepath.Dir(cfg.netTrial), "net-taken"), []byte(c.Trial+"\n"), 0o644)
+				os.Remove(filepath.Join(cfg.state, "network.confirm"))
+			}
+		}
+	}()
+	return func() { close(end); <-ended }
+}
+
+// con-net's neighbours: the settings, what root starts con-neighbours from, and the list.
+func TestNetNeighbours(t *testing.T) {
+	dir := stateDir(t, false)
+	cfg := config{state: dir, netTrial: filepath.Join(t.TempDir(), "net-trial"), netGood: filepath.Join(t.TempDir(), "network.good.json")}
+	was := neighboursFile
+	neighboursFile = filepath.Join(t.TempDir(), "neighbours.json")
+	defer func() { neighboursFile = was }()
+	var msg bytes.Buffer
+	run := func(args ...string) string {
+		t.Helper()
+		msg.Reset()
+		if err := command(cfg, append([]string{"net"}, args...), nil, &msg); err != nil {
+			t.Errorf("%v: %v", args, err)
+		}
+		return msg.String()
+	}
+	files := func() string {
+		t.Helper()
+		out := t.TempDir()
+		if err := command(cfg, []string{"network-files", filepath.Join(dir, "network.json"), out}, nil, &msg); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(filepath.Join(out, "neighbours"))
+		return string(b)
+	}
+	if got := files(); got != "-listen eth0,eth1\n" {
+		t.Errorf("nothing set: %q", got)
+	}
+	if got := run("show"); !strings.Contains(got, "heard on eth0 and eth1, LLDP sent on no port, CDP sent on no port") {
+		t.Errorf("show: %s", got)
+	}
+	stop := rootKeeps(t, cfg)
+	run("lldp", "eth0", "on")
+	run("cdp", "eth1", "on")
+	run("send-version", "on")
+	stop()
+	run("listen", "eth1", "off")
+	if got := files(); got != "-listen eth0 -lldp eth0 -cdp eth1\nversion\n" {
+		t.Errorf("set: %q", got)
+	}
+	run("dhcp", "eth0") // another change keeps them
+	if got := files(); got != "-listen eth0 -lldp eth0 -cdp eth1\nversion\n" {
+		t.Errorf("after another change: %q", got)
+	}
+	for _, bad := range [][]string{{"lldp", "eth2", "on"}, {"lldp", "eth0", "yes"}, {"send-version", "maybe"}} {
+		if err := command(cfg, append([]string{"net"}, bad...), nil, &msg); err == nil {
+			t.Errorf("%v: taken", bad)
+		}
+	}
+	if got := run("neighbours"); !strings.Contains(got, "does not run") {
+		t.Errorf("no file: %s", got)
+	}
+	now := neighfile.Uptime()
+	tab := neigh.NewTable("eth0", "eth1")
+	os.WriteFile(neighboursFile, tab.JSON(now), 0o600)
+	if got := run("neighbours"); !strings.Contains(got, "no neighbour heard yet") {
+		t.Errorf("none: %s", got)
+	}
+	n, err := neigh.Parse(neigh.Self{Port: "Gi1/0/7", Name: "sw1"}.LLDPFrame(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab.Hear("eth0", n, now)
+	os.WriteFile(neighboursFile, tab.JSON(now), 0o600)
+	if got := run("neighbours"); !strings.Contains(got, "eth0  sw1  port Gi1/0/7") {
+		t.Errorf("one: %s", got)
+	}
+	run("listen", "eth0", "off")
+	if got := run("neighbours"); !strings.Contains(got, "no port is listened on") {
+		t.Errorf("off: %s", got)
+	}
+
+	// Too little memory: it only sends, and says so in the C service's words.
+	defer func() { memInfo = "" }()
+	memInfo = filepath.Join(t.TempDir(), "meminfo")
+	const none = "There is no list of neighbours: this unit has too little memory to listen for them, so it only sends.\n"
+	if got := run("neighbours"); got != none+"LLDP sent on eth0, CDP sent on eth1, with the exact version (every 60 seconds)\n" {
+		t.Errorf("too little memory: %q", got)
+	}
+	before, _ := os.ReadFile(filepath.Join(dir, "network.json"))
+	if err := command(cfg, []string{"net", "listen", "eth0", "on"}, nil, &msg); err == nil || err.Error() != "this unit has too little memory to listen for neighbours: it only sends" {
+		t.Errorf("listen, with too little memory: %v", err)
+	}
+	if now, _ := os.ReadFile(filepath.Join(dir, "network.json")); !bytes.Equal(before, now) {
+		t.Error("listen, refused, changed the settings")
+	}
+	if got := run("show"); !strings.Contains(got, "neighbours (LLDP and CDP): LLDP sent on eth0, CDP sent on eth1") {
+		t.Errorf("show, with too little memory: %s", got)
+	}
+	c, _ := netcfg.Load(filepath.Join(dir, "network.json"))
+	netcfg.Save(cfg.netGood, c) // confirmed
+	os.WriteFile(filepath.Join(filepath.Dir(cfg.netTrial), "net-taken"), []byte(c.Trial+"\n"), 0o644)
+	stop = rootKeeps(t, cfg)
+	run("lldp", "eth0", "off")
+	run("cdp", "eth1", "off")
+	run("send-version", "off")
+	stop()
+	if got := run("neighbours"); got != none+"LLDP sent on no port, CDP sent on no port\n" {
+		t.Errorf("too little memory, nothing sent: %q", got)
+	}
+}
+
+func TestNetDHCPServer(t *testing.T) {
+	dir := stateDir(t, false)
+	cfg := config{state: dir, netTrial: filepath.Join(t.TempDir(), "net-trial"), netGood: filepath.Join(t.TempDir(), "network.good.json")}
+	var msg bytes.Buffer
+	run := func(args ...string) error {
+		msg.Reset()
+		return command(cfg, append([]string{"net"}, args...), nil, &msg)
+	}
+	files := func() string {
+		t.Helper()
+		out := t.TempDir()
+		if err := command(cfg, []string{"network-files", filepath.Join(dir, "network.json"), out}, nil, &msg); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(filepath.Join(out, "udhcpd-eth1.conf"))
+		return string(b)
+	}
+	if err := run("dhcp-server", "eth1", "192.168.250.100", "192.168.250.199"); err == nil || err.Error() != "eth1: a DHCP server only on a socket with a fixed address" {
+		t.Errorf("no fixed address: %v", err)
+	}
+	if err := run("static", "eth1", "192.168.250.1/24"); err != nil {
+		t.Fatal(err)
+	}
+	if got := files(); got != "" {
+		t.Errorf("a server nobody set: %q", got)
+	}
+	if err := run("dhcp-server", "eth1", "192.168.250.100", "192.168.250.199"); err != nil {
+		t.Fatal(err)
+	}
+	if got := files(); !strings.Contains(got, "start 192.168.250.100\nend 192.168.250.199\n") {
+		t.Errorf("udhcpd's file: %q", got)
+	}
+	// Neither the wanted settings nor root's copy (what a confirmation keeps) holds the server
+	// where an older version refuses the whole file for it (netcfg.FileJSON).
+	out := t.TempDir()
+	if err := command(cfg, []string{"network-files", filepath.Join(dir, "network.json"), out}, nil, &msg); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join(dir, "network.json"), filepath.Join(out, "settings.json")} {
+		data, _ := os.ReadFile(p)
+		var old netcfg.Config // as an older version reads it
+		if err := json.Unmarshal(data, &old); err != nil || !strings.Contains(string(data), "192.168.250.199") {
+			t.Fatalf("%s: %v %s", p, err, data)
+		}
+		if err := old.ValidateFor([]string{netcfg.OfferAcceptRA}); err != nil {
+			t.Errorf("%s: an older version refuses it: %v", filepath.Base(p), err)
+		}
+	}
+	if err := run("dhcp-server", "eth0", "10.0.0.2", "10.0.0.3"); err == nil || err.Error() != "eth0: a DHCP server only on eth1" {
+		t.Errorf("eth0: %v", err)
+	}
+	if err := run("dhcp-server", "eth1", "off"); err != nil {
+		t.Fatal(err)
+	}
+	if got := files(); got != "" {
+		t.Errorf("turned off: %q", got)
+	}
+	// The front panel's "eth1 to DHCP" (con-net dhcp eth1) takes the server away with the address.
+	if err := run("dhcp-server", "eth1", "192.168.250.100", "192.168.250.199"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("dhcp", "eth1"); err != nil {
+		t.Errorf("eth1 to DHCP with a server set: %v", err)
+	}
+}
+
 // con-net rollback MINUTES is a change like the others; the message names the time of the
 // settings in force (the confirmed ones), which the change is on trial for.
 func TestNetRollbackCommand(t *testing.T) {
@@ -588,14 +1127,17 @@ func TestNetRollbackCommand(t *testing.T) {
 		msg.Reset()
 		return command(cfg, append([]string{"net"}, args...), nil, &msg)
 	}
-	if err := run("rollback", "6"); err != nil {
+	stop := rootKeeps(t, cfg)
+	err := run("rollback", "6")
+	stop()
+	if err != nil {
 		t.Fatal(err)
 	}
 	c, err := netcfg.Load(filepath.Join(dir, "network.json"))
 	if err != nil || c.RollbackMinutes != 6 || c.Trial == "" {
 		t.Fatalf("after rollback 6: %+v %v", c, err)
 	}
-	if !strings.Contains(msg.String(), "2 minutes") || !strings.Contains(msg.String(), "con-net confirm") {
+	if msg.String() != "saved\n" {
 		t.Errorf("the message: %s", msg.String())
 	}
 	for _, a := range []string{"1", "3", "12", "x", "-2", ""} {
@@ -603,10 +1145,14 @@ func TestNetRollbackCommand(t *testing.T) {
 			t.Errorf("rollback %q was accepted", a)
 		}
 	}
-	if err := run("rollback"); err == nil {
-		t.Error("rollback with no time was accepted")
+	if err := run("rollback"); err != nil || msg.String() != "rollback time: 6 minutes\n" {
+		t.Errorf("rollback alone: %v %q", err, msg.String())
 	}
-	// Show: the time the trial uses (the confirmed settings'), and the one set.
+	// Show: the time the trial uses (the confirmed settings'), and the one set, which another change
+	// can bring with it.
+	os.Remove(cfg.netGood)
+	c.Trial, c.DNS = "another", []string{"192.0.2.53"}
+	netcfg.Save(filepath.Join(dir, "network.json"), c)
 	if err := run("show"); err != nil || !strings.Contains(msg.String(), "rollback time: 2 minutes (6 from the next change, once this one is confirmed)") {
 		t.Errorf("show: %v %s", err, msg.String())
 	}
@@ -638,13 +1184,13 @@ func TestNetCommands(t *testing.T) {
 		t.Errorf("no word of confirming: %s", msg.String())
 	}
 	first := c.Trial
-	for _, args := range [][]string{{"hostname", "core-rack"}, {"dns", "1.1.1.1", "9.9.9.9"}, {"ntp", "203.0.113.31"}, {"dhcp", "eth1"}, {"off", "eth1"}} {
+	for _, args := range [][]string{{"dns", "1.1.1.1", "9.9.9.9"}, {"dns", "off"}, {"dns", "1.1.1.1", "9.9.9.9"}, {"dhcp", "eth1"}, {"off", "eth1"}} {
 		if err := run(args...); err != nil {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
 	c, _ = netcfg.Load(filepath.Join(dir, "network.json"))
-	if c.Hostname != "core-rack" || len(c.DNS) != 2 || len(c.NTP) != 1 || c.Eth1.Mode != "off" || c.Trial == first {
+	if len(c.DNS) != 2 || c.Eth1.Mode != "off" || c.Trial == first {
 		t.Errorf("after the changes: %+v", c)
 	}
 	for _, args := range [][]string{{"off", "eth0"}, {"static", "eth2", "10.0.0.2/24"}, {"hostname", "-bad"}, {"static", "eth1", "10.0.0.2"}} {
@@ -656,22 +1202,232 @@ func TestNetCommands(t *testing.T) {
 	if err := run(); err == nil {
 		t.Error("net with nothing after it was accepted")
 	}
+	os.WriteFile(filepath.Join(filepath.Dir(trial), "net-taken"), []byte(c.Trial+"\n"), 0o644) // taken up, and undone since
 	if err := run("confirm"); err != nil || !strings.Contains(msg.String(), "nothing") {
 		t.Errorf("confirm with nothing on trial: %v %q", err, msg.String())
 	}
 	if _, err := os.Stat(filepath.Join(dir, "network.confirm")); err == nil {
 		t.Error("confirm with nothing on trial wrote a confirmation")
 	}
-	os.WriteFile(trial, []byte(c.Trial+" 99999999999\n"), 0o644)
+	os.WriteFile(trial, []byte(c.Trial+" 999999999\n"), 0o644)
 	if err := run("confirm"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, "network.confirm")); strings.TrimSpace(string(got)) != c.Trial {
 		t.Errorf("confirm wrote %q, want the trial %q", got, c.Trial)
 	}
-	if err := run("show"); err != nil || !strings.Contains(msg.String(), "core-rack") {
+	if err := run("show"); err != nil || !strings.Contains(msg.String(), "\nDNS servers: 1.1.1.1, 9.9.9.9\n") || strings.Contains(msg.String(), "{") || !strings.Contains(msg.String(), "\n  address now: ") {
 		t.Errorf("show: %v %s", err, msg.String())
 	}
+}
+
+// A second change made before root has taken the first one up builds on it, however long that
+// takes; the panel's, which is kept at once, does not: nobody has confirmed the first.
+func TestNetSecondChange(t *testing.T) {
+	dir, runDir := stateDir(t, false), t.TempDir()
+	cfg := config{state: dir, netTrial: filepath.Join(runDir, "net-trial"), netGood: filepath.Join(runDir, "network.good.json")}
+	g := netcfg.Default()
+	g.Hostname, g.Trial = "good-one", "aa"
+	netcfg.Save(cfg.netGood, g)
+	netcfg.Save(filepath.Join(dir, "network.json"), g)
+	os.WriteFile(filepath.Join(runDir, "net-taken"), []byte("aa\n"), 0o644)
+	change := func(args ...string) {
+		t.Helper()
+		if err := command(cfg, append([]string{"net"}, args...), nil, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-time.Minute) // (a slow round)
+		os.Chtimes(filepath.Join(dir, "network.json"), old, old)
+	}
+	change("dns", "192.0.2.53")
+	change("static", "eth1", "192.0.2.1/24")
+	if c, _ := netcfg.Load(filepath.Join(dir, "network.json")); c.Eth1.Mode != "static" || len(c.DNS) != 1 {
+		t.Errorf("the second change dropped the first: %+v", c)
+	}
+	netKeep(cfg, "eth1", 0, io.Discard)
+	if c, _ := netcfg.Load(filepath.Join(dir, "network.json")); c.Hostname != "good-one" || len(c.DNS) != 0 || c.Eth1.Mode != "dhcp" {
+		t.Errorf("the panel's change is made on one that nobody has confirmed: %+v", c)
+	}
+}
+
+// What cannot cut anybody off is kept at once, and "saved" is said when it is; not while another
+// change waits, which would be kept with it.
+func TestNetKeptAtOnce(t *testing.T) {
+	dir := stateDir(t, false)
+	cfg := config{state: dir, netTrial: filepath.Join(t.TempDir(), "net-trial"), netGood: filepath.Join(t.TempDir(), "network.good.json")}
+	var msg bytes.Buffer
+	run := func(args ...string) error {
+		msg.Reset()
+		return command(cfg, append([]string{"net"}, args...), nil, &msg)
+	}
+	stop := rootKeeps(t, cfg)
+	for _, c := range []struct {
+		args []string
+		show string
+	}{
+		{[]string{"hostname", "core-rack"}, "core-rack"},
+		{[]string{"ntp", "192.0.2.1", "192.0.2.2"}, "192.0.2.1, 192.0.2.2"},
+		{[]string{"syslog", "192.0.2.3"}, "192.0.2.3"},
+		{[]string{"rollback", "4"}, "rollback time: 4 minutes"},
+		{[]string{"lldp", "eth0", "on"}, "send LLDP: eth0 on, eth1 off"},
+		{[]string{"cdp", "eth1", "on"}, "send CDP: eth0 off, eth1 on"},
+		{[]string{"send-version", "on"}, "on"},
+		{[]string{"ntp", "off"}, "none"},
+		{[]string{"syslog", "off"}, "none"},
+	} {
+		if err := run(c.args...); err != nil || msg.String() != "saved\n" {
+			t.Errorf("%v: %v %q", c.args, err, msg.String())
+		}
+		if err := run(c.args[0]); err != nil || !strings.Contains(msg.String(), c.show) {
+			t.Errorf("%v, then shown: %v %q", c.args, err, msg.String())
+		}
+	}
+	stop()
+	if err := run("dns"); err != nil || msg.String() != "DNS servers: those DHCP gives\n" {
+		t.Errorf("dns alone: %v %q", err, msg.String())
+	}
+	if err := run("dns", "192.0.2.53"); err != nil || !strings.Contains(msg.String(), "con-net confirm") {
+		t.Fatalf("dns: %v %q", err, msg.String())
+	}
+	before, _ := os.ReadFile(filepath.Join(dir, "network.json"))
+	if err := run("hostname", "other"); err != netcfg.ErrOnTrial {
+		t.Errorf("a host name while a change waits: %v", err)
+	}
+	after, _ := os.ReadFile(filepath.Join(dir, "network.json"))
+	if _, err := os.Stat(filepath.Join(dir, "network.confirm")); err == nil || !bytes.Equal(before, after) {
+		t.Error("the refused change was written, or confirmed the one that waits")
+	}
+}
+
+// Nobody applies the change: that is said, and not "saved".
+func TestNetKeptNotApplied(t *testing.T) {
+	defer func(d time.Duration) { netConfirmWait = d }(netConfirmWait)
+	netConfirmWait = 200 * time.Millisecond
+	cfg := config{state: stateDir(t, false), netTrial: filepath.Join(t.TempDir(), "net-trial"), netGood: filepath.Join(t.TempDir(), "network.good.json")}
+	var msg bytes.Buffer
+	if err := command(cfg, []string{"net", "hostname", "x1"}, nil, &msg); err == nil || !strings.Contains(err.Error(), "not applied yet") || msg.Len() != 0 {
+		t.Errorf("%v %q", err, msg.String())
+	}
+}
+
+// A confirmation given while the rollback is running does not say that the change is kept.
+func TestNetConfirmTooLate(t *testing.T) {
+	dir, runDir := stateDir(t, false), t.TempDir()
+	cfg := config{state: dir, netTrial: filepath.Join(runDir, "net-trial"), netGood: filepath.Join(runDir, "network.good.json")}
+	if err := command(cfg, []string{"net", "dns", "192.0.2.53"}, nil, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := netcfg.Load(filepath.Join(dir, "network.json"))
+	os.WriteFile(cfg.netTrial, []byte(c.Trial+" 0\n"), 0o644)
+	os.WriteFile(filepath.Join(runDir, "net-taken"), []byte(c.Trial+"\n"), 0o644)
+	var msg bytes.Buffer
+	err := command(cfg, []string{"net", "confirm"}, nil, &msg)
+	if err == nil || !strings.Contains(err.Error(), "undone, not confirmed") || strings.Contains(msg.String(), "kept") {
+		t.Errorf("%v %q", err, msg.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "network.confirm")); err == nil {
+		t.Error("too late, and written")
+	}
+}
+
+// A confirmation that comes before root has taken the change up waits for it.
+func TestNetConfirmWaits(t *testing.T) {
+	defer func(d time.Duration) { netConfirmWait = d }(netConfirmWait)
+	const nothing = "nothing waits to be confirmed\n"
+	setup := func(t *testing.T) (dir, id string, root func(name, text string), confirm func() (string, error)) {
+		dir = stateDir(t, false)
+		runDir := t.TempDir()
+		cfg := config{state: dir, netTrial: filepath.Join(runDir, "net-trial"), netGood: filepath.Join(runDir, "network.good.json")}
+		if err := command(cfg, []string{"net", "dns", "192.0.2.53"}, nil, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		c, err := netcfg.Load(filepath.Join(dir, "network.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		root = func(name, text string) {
+			if err := os.WriteFile(filepath.Join(runDir, name), []byte(text), 0o644); err != nil {
+				t.Error(err)
+			}
+		}
+		confirm = func() (string, error) {
+			var msg bytes.Buffer
+			err := command(cfg, []string{"net", "confirm"}, nil, &msg)
+			return msg.String(), err
+		}
+		return dir, c.Trial, root, confirm
+	}
+	written := func(dir string) string {
+		b, _ := os.ReadFile(filepath.Join(dir, "network.confirm"))
+		return strings.TrimSpace(string(b))
+	}
+	t.Run("taken up later", func(t *testing.T) {
+		netConfirmWait = 20 * time.Second
+		dir, id, root, confirm := setup(t)
+		root("net-trial", "other 999999999\n") // the change before it, confirmed a moment ago
+		root("net-taken", "other\n")
+		// (Written longer ago than an undone change is told by: root's round was slow.)
+		old := time.Now().Add(-time.Minute)
+		os.Chtimes(filepath.Join(dir, "network.json"), old, old)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			time.Sleep(700 * time.Millisecond)
+			root("net-trial", id+" 999999999\n")
+			root("net-taken", id+"\n")
+		}()
+		said, err := confirm()
+		<-done
+		if err != nil || !strings.HasSuffix(said, "confirmed: kept from now on\n") || written(dir) != id {
+			t.Errorf("%q %v, written %q, want %q", said, err, written(dir), id)
+		}
+	})
+	t.Run("never taken up", func(t *testing.T) {
+		netConfirmWait = 300 * time.Millisecond
+		dir, _, _, confirm := setup(t)
+		said, err := confirm()
+		if err == nil || !strings.Contains(err.Error(), "not applied yet: try again") || strings.Contains(said, "nothing") || written(dir) != "" {
+			t.Errorf("%q %v, written %q", said, err, written(dir))
+		}
+	})
+	t.Run("over at once", func(t *testing.T) {
+		netConfirmWait = 20 * time.Second
+		dir, id, root, confirm := setup(t)
+		begun := time.Now()
+		root("net-taken", id+"\n") // rolled back, or refused
+		if said, err := confirm(); err != nil || said != nothing {
+			t.Errorf("rolled back: %q %v", said, err)
+		}
+		c, _ := netcfg.Load(filepath.Join(dir, "network.json"))
+		root("net-taken", "")
+		b, _ := netcfg.FileJSON(c)
+		root("network.good.json", string(b)) // confirmed
+		if said, err := confirm(); err != nil || said != nothing {
+			t.Errorf("confirmed: %q %v", said, err)
+		}
+		if d := time.Since(begun); d > 5*time.Second || written(dir) != "" {
+			t.Errorf("after %v, written %q", d, written(dir))
+		}
+	})
+	t.Run("a newer change", func(t *testing.T) {
+		netConfirmWait = 20 * time.Second
+		dir, _, root, confirm := setup(t)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			time.Sleep(700 * time.Millisecond)
+			c, _ := netcfg.Load(filepath.Join(dir, "network.json"))
+			c.Trial = "newer"
+			netcfg.Save(filepath.Join(dir, "network.json"), c)
+			root("net-trial", "newer 999999999\n")
+			root("net-taken", "newer\n")
+		}()
+		said, err := confirm()
+		<-done
+		if err == nil || !strings.Contains(err.Error(), "newer change") || written(dir) != "" {
+			t.Errorf("%q %v, written %q", said, err, written(dir))
+		}
+	})
 }
 
 func TestLogsOption(t *testing.T) {
@@ -698,6 +1454,10 @@ func TestLogsOption(t *testing.T) {
 			t.Fatalf("did not start: %v", err)
 		case <-time.After(10 * time.Second):
 			t.Fatal("did not start")
+		}
+		// That there is no storage is said by followLogs, a goroutine of its own that nothing waits for.
+		for end := time.Now().Add(10 * time.Second); !strings.Contains(log.String(), c.want+logs) && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
 		}
 		cancel()
 		<-done
@@ -733,9 +1493,8 @@ func TestNetStartsFromWhatRuns(t *testing.T) {
 	bad.Hostname, bad.Trial = "bad-one", "bb"
 	bad.Eth1 = netcfg.Iface{Mode: "static", Address: "192.0.2.1/24"}
 	netcfg.Save(filepath.Join(dir, "network.json"), bad)
-	old := time.Now().Add(-time.Minute)
-	os.Chtimes(filepath.Join(dir, "network.json"), old, old)
 	cfg := config{state: dir, netTrial: filepath.Join(t.TempDir(), "net-trial"), netGood: good}
+	os.WriteFile(filepath.Join(filepath.Dir(cfg.netTrial), "net-taken"), []byte("bb\n"), 0o644)
 	var msg bytes.Buffer
 	if err := command(cfg, []string{"net", "dns", "1.1.1.1"}, nil, &msg); err != nil {
 		t.Fatal(err)
@@ -814,6 +1573,37 @@ func TestRootPassword(t *testing.T) {
 	}
 }
 
+// With one half of the TLS pair (a deletion cut short) or a damaged one the service starts, and
+// the activity record says what became of the certificate.
+func TestStartsWithoutAUsablePair(t *testing.T) {
+	for _, half := range []bool{true, false} {
+		dir := stateDir(t, true)
+		os.WriteFile(filepath.Join(dir, "tls-key.pem"), []byte("not a key"), 0o600)
+		if !half {
+			os.WriteFile(filepath.Join(dir, "tls-cert.pem"), []byte("not a certificate"), 0o600)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		ready := make(chan string, 1)
+		done := make(chan error, 1)
+		go func() {
+			done <- run(ctx, config{state: dir, listen: "127.0.0.1:0", sim: true}, io.Discard, ready)
+		}()
+		select {
+		case <-ready:
+		case err := <-done:
+			t.Fatalf("half %v: did not start: %v", half, err)
+		case <-time.After(60 * time.Second):
+			t.Fatalf("half %v: not ready", half)
+		}
+		log, _ := os.ReadFile(filepath.Join(dir, "audit.log"))
+		if !strings.Contains(string(log), "a new self-signed one was made") {
+			t.Errorf("half %v: the activity record: %s", half, log)
+		}
+		cancel()
+		<-done
+	}
+}
+
 // A users file that cannot be used still gives accounts with root's password (and no
 // users), never the image's own, where root has none; the error is still returned.
 func TestAccountsWithoutUsers(t *testing.T) {
@@ -835,6 +1625,29 @@ func TestAccountsWithoutUsers(t *testing.T) {
 	}
 }
 
+// putOnTrial is console-sync's part of a change to DHCP on eth0: it puts the change wanted
+// on trial, whenever that comes, until stop, which waits for it to end.
+func putOnTrial(t *testing.T, dir, trial string) (stop func()) {
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-quit:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			if c, err := netcfg.Load(filepath.Join(dir, "network.json")); err == nil && c.Eth0.Mode == "dhcp" {
+				if err := os.WriteFile(trial, []byte(c.Trial+" 999999999\n"), 0o600); err != nil {
+					t.Error(err)
+				}
+				return
+			}
+		}
+	}()
+	return func() { close(quit); <-done }
+}
+
 // The front panel's "ethN to DHCP": the change goes in as con-net makes it, and is
 // confirmed as soon as root has it on trial (nobody at the panel can confirm it elsewhere);
 // the other settings stay. Root never taking it up within the wait is an error.
@@ -845,24 +1658,20 @@ func TestNetKeep(t *testing.T) {
 	if err := command(cfg, []string{"net", "static", "eth0", "10.0.0.2/24", "10.0.0.1"}, nil, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if err := command(cfg, []string{"net", "hostname", "core-rack"}, nil, io.Discard); err != nil {
+	if err := command(cfg, []string{"net", "dns", "192.0.2.53"}, nil, io.Discard); err != nil {
 		t.Fatal(err)
 	}
+	b, _ := os.ReadFile(filepath.Join(dir, "network.json"))
+	os.WriteFile(cfg.netGood, b, 0o600) // confirmed
 	// console-sync's part: the wanted change put on trial a moment later.
-	go func() {
-		for i := 0; i < 50; i++ {
-			time.Sleep(20 * time.Millisecond)
-			if c, err := netcfg.Load(filepath.Join(dir, "network.json")); err == nil && c.Eth0.Mode == "dhcp" {
-				os.WriteFile(trial, []byte(c.Trial+" 999999\n"), 0o600)
-				return
-			}
-		}
-	}()
-	if err := netKeep(cfg, "eth0", 5*time.Second, io.Discard); err != nil {
+	stop := putOnTrial(t, dir, trial)
+	err := netKeep(cfg, "eth0", time.Minute, io.Discard)
+	stop()
+	if err != nil {
 		t.Fatal(err)
 	}
 	c, _ := netcfg.Load(filepath.Join(dir, "network.json"))
-	if c.Eth0.Mode != "dhcp" || c.Eth0.Address != "" || c.Hostname != "core-rack" {
+	if c.Eth0.Mode != "dhcp" || c.Eth0.Address != "" || len(c.DNS) != 1 {
 		t.Errorf("after the panel's change: %+v", c)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "network.confirm")); strings.TrimSpace(string(b)) != c.Trial {
@@ -884,35 +1693,29 @@ func TestNetKeepDuringTrial(t *testing.T) {
 	trial := filepath.Join(t.TempDir(), "net-trial")
 	good := filepath.Join(t.TempDir(), "network.good.json")
 	cfg := config{state: dir, netTrial: trial, netGood: good}
-	// The good settings: eth0 fixed, host name core-rack.
+	// The good settings: eth0 fixed, a DNS server.
 	if err := command(cfg, []string{"net", "static", "eth0", "10.0.0.2/24", "10.0.0.1"}, nil, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if err := command(cfg, []string{"net", "hostname", "core-rack"}, nil, io.Discard); err != nil {
+	if err := command(cfg, []string{"net", "dns", "192.0.2.53"}, nil, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "network.json"))
 	os.WriteFile(good, b, 0o600)
-	// A change on trial: another host name.
-	if err := command(cfg, []string{"net", "hostname", "on-trial"}, nil, io.Discard); err != nil {
+	// A change on trial: other DNS servers.
+	if err := command(cfg, []string{"net", "dns", "192.0.2.54"}, nil, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	c, _ := netcfg.Load(filepath.Join(dir, "network.json"))
-	os.WriteFile(trial, []byte(c.Trial+" 999999\n"), 0o600)
-	go func() {
-		for i := 0; i < 50; i++ {
-			time.Sleep(20 * time.Millisecond)
-			if c, err := netcfg.Load(filepath.Join(dir, "network.json")); err == nil && c.Eth0.Mode == "dhcp" {
-				os.WriteFile(trial, []byte(c.Trial+" 999999\n"), 0o600)
-				return
-			}
-		}
-	}()
-	if err := netKeep(cfg, "eth0", 5*time.Second, io.Discard); err != nil {
+	os.WriteFile(trial, []byte(c.Trial+" 999999999\n"), 0o600)
+	stop := putOnTrial(t, dir, trial)
+	err := netKeep(cfg, "eth0", time.Minute, io.Discard)
+	stop()
+	if err != nil {
 		t.Fatal(err)
 	}
 	c, _ = netcfg.Load(filepath.Join(dir, "network.json"))
-	if c.Eth0.Mode != "dhcp" || c.Hostname != "core-rack" {
+	if c.Eth0.Mode != "dhcp" || !slices.Equal(c.DNS, []string{"192.0.2.53"}) {
 		t.Errorf("the panel's change made on the change on trial: %+v", c)
 	}
 }
@@ -939,6 +1742,21 @@ func TestNoticeCopy(t *testing.T) {
 	}
 	if fi, _ := os.Stat(out); fi.Mode().Perm() != 0o644 {
 		t.Errorf("mode %v", fi.Mode().Perm())
+	}
+	for _, n := range []int{notice.MaxLen - 1, notice.MaxLen, notice.MaxLen + 1} {
+		text := strings.Repeat("n", n) + "\n"
+		os.WriteFile(src, []byte(text), 0o600)
+		want := text
+		if n > notice.MaxLen {
+			want = ""
+		}
+		if got := run(); got != want {
+			t.Errorf("a notice of %d bytes: %d copied", n, len(got))
+		}
+		os.WriteFile(src, []byte(strings.Repeat("n", n%2)+strings.Repeat("é", n/2)+"\n"), 0o600)
+		if got := run(); got != "" {
+			t.Errorf("a notice of %d bytes with é: %d copied", n, len(got))
+		}
 	}
 	os.WriteFile(src, []byte("bad \x1b[2J\n"), 0o600)
 	if got := run(); got != "" {
@@ -980,8 +1798,8 @@ func TestNoticeCopy(t *testing.T) {
 // settings-backup writes the archive (root's own, private), settings-restore checks one
 // whole and writes it into the state, the network settings on a trial of their own.
 func TestSettingsCommands(t *testing.T) {
-	dir := stateDir(t, false)
-	if err := command(config{state: dir}, []string{"net", "hostname", "core-rack"}, nil, io.Discard); err != nil {
+	dir := stateDir(t, true)
+	if err := command(config{state: dir}, []string{"net", "dns", "192.0.2.53"}, nil, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(dir, "notice.txt"), []byte("Before.\n"), 0o600)
@@ -994,19 +1812,284 @@ func TestSettingsCommands(t *testing.T) {
 	}
 	before, _ := netcfg.Load(filepath.Join(dir, "network.json"))
 	os.WriteFile(filepath.Join(dir, "notice.txt"), []byte("Changed.\n"), 0o600)
+	given := filepath.Join(dir, auth.RightsFile) // what the login servers gave, to the users as they were
+	os.WriteFile(given, []byte(`{"users":{}}`), 0o600)
 	var msg bytes.Buffer
 	if err := command(config{state: dir}, []string{"settings-restore", out}, nil, &msg); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(given); err == nil {
+		t.Error("the rights the servers gave are still there")
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "notice.txt")); string(b) != "Before.\n" {
 		t.Errorf("not restored: %q", b)
 	}
 	after, _ := netcfg.Load(filepath.Join(dir, "network.json"))
-	if after.Hostname != "core-rack" || after.Trial == "" || after.Trial == before.Trial {
-		t.Errorf("the network settings: %+v (want the host name, on a new trial)", after)
+	if len(after.DNS) != 1 || after.Trial == "" || after.Trial == before.Trial {
+		t.Errorf("the network settings: %+v (want the DNS server, on a new trial)", after)
 	}
 	os.WriteFile(out, []byte("junk"), 0o600)
 	if err := command(config{state: dir}, []string{"settings-restore", out}, nil, io.Discard); err == nil {
 		t.Error("junk restored")
+	}
+}
+
+// The defined systems are ports from the start; their clients' run-time folder (beside the
+// attach socket) is made private and emptied of what a former run left.
+func TestSystemsAtStart(t *testing.T) {
+	dir := stateDir(t, true)
+	st, err := systems.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{101, 107} {
+		if err := st.Set(systems.Def{N: n, Name: fmt.Sprintf("sw%d", n), Host: "sw.example", TCPPort: 22, Username: "netops", SSHOff: true}, "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := filepath.Join(dir, "systems")
+	os.Mkdir(run, 0o755)
+	os.WriteFile(filepath.Join(run, "101.key"), []byte("a key left behind"), 0o600)
+	var log syncBuffer
+	serveLog(t, dir, &log)
+	if !strings.Contains(log.String(), "defined systems: 101, 107") {
+		t.Errorf("log: %s", log.String())
+	}
+	if fi, err := os.Stat(run); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("the systems' run-time folder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(run, "101.key")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a key file from before is still there: %v", err)
+	}
+}
+
+// A systems file that cannot be used (damaged definitions, or secrets others may read) does
+// not stop the service: it starts with no systems, the serial ports served, says why as an
+// alert (the log and the activity record), and leaves the file as it is.
+func TestStartsWithDamagedSystems(t *testing.T) {
+	for _, tc := range []struct {
+		file, body string
+		mode       os.FileMode
+	}{{systems.File, "{damaged", 0o600}, {systems.SecretsFile, `{"systems":{}}`, 0o644}} {
+		dir := stateDir(t, true)
+		st, err := systems.Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Set(systems.Def{N: 101, Name: "sw", Host: "sw.example", TCPPort: 22, Username: "netops", SSHOff: true}, "admin"); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, tc.file)
+		os.WriteFile(path, []byte(tc.body), tc.mode)
+		os.Chmod(path, tc.mode)
+		var log syncBuffer
+		serveLog(t, dir, &log)
+		l := log.String()
+		if !strings.Contains(l, "ALERT: the defined systems could not be loaded: ") || !strings.Contains(l, tc.file) {
+			t.Errorf("%s: log: %s", tc.file, l)
+		}
+		if !strings.Contains(l, "16 simulated ports") || strings.Contains(l, "defined systems: 101") {
+			t.Errorf("%s: log: %s", tc.file, l)
+		}
+		if b, _ := os.ReadFile(path); string(b) != tc.body {
+			t.Errorf("%s was changed: %q", tc.file, b)
+		}
+		if rec, _ := os.ReadFile(filepath.Join(dir, "audit.log")); !strings.Contains(string(rec), "ALERT: the defined systems could not be loaded: ") {
+			t.Errorf("%s: the activity record: %s", tc.file, rec)
+		}
+	}
+}
+
+// The accounts command adds the recovery account only while scp and sftp are on, leaves it
+// out (saying why) when the setting cannot be read or a user has its name, and writes the
+// other accounts all the same.
+func TestAccountsRecovery(t *testing.T) {
+	dir := stateDir(t, false)
+	base := t.TempDir()
+	os.WriteFile(filepath.Join(base, "passwd"), []byte("root:x:0:0:root:/root:/bin/sh\n"), 0o644)
+	os.WriteFile(filepath.Join(base, "group"), []byte("root:x:0:\nwheel:x:10:root\nconsole:x:1001:\n"), 0o644)
+	os.WriteFile(filepath.Join(base, "shadow"), []byte("root:*:::::::\n"), 0o600)
+	out := filepath.Join(t.TempDir(), "accounts")
+	cfg := config{state: dir, accountsBase: base, accountsOut: out, group: "console"}
+	var msg bytes.Buffer
+	if err := command(cfg, []string{"passwd", "alice"}, strings.NewReader("pw\n"), &msg); err != nil {
+		t.Fatal(err)
+	}
+	passwd := func() string {
+		t.Helper()
+		msg.Reset()
+		if err := command(cfg, []string{"accounts"}, nil, &msg); err != nil {
+			t.Fatal(err)
+		}
+		p, _ := os.ReadFile(filepath.Join(out, "passwd"))
+		if !strings.Contains(string(p), "alice:x:2000:") {
+			t.Errorf("the users were not written: %q", p)
+		}
+		// The service's account is in the recovery store's group, device account or not.
+		if g, _ := os.ReadFile(filepath.Join(out, "group")); !strings.HasSuffix(string(g), "\nrecovery:x:1990:consoled\n") {
+			t.Errorf("group: %q", g)
+		}
+		return string(p)
+	}
+	set := func(on bool) {
+		t.Helper()
+		c := recoverycfg.Default()
+		c.SFTPEnabled, c.SFTPHash = on, "$6$x$y"
+		if err := recoverycfg.Save(filepath.Join(dir, recoverycfg.File), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p := passwd(); strings.Contains(p, "recovery:") {
+		t.Errorf("no setting: %q", p)
+	}
+	set(false)
+	if p := passwd(); strings.Contains(p, "recovery:") {
+		t.Errorf("sftp off: %q", p)
+	}
+	set(true)
+	if p := passwd(); !strings.Contains(p, "recovery:x:1990:1990:") {
+		t.Errorf("sftp on: %q", p)
+	}
+	if s, _ := os.ReadFile(filepath.Join(out, "shadow")); !strings.Contains(string(s), "recovery:$6$x$y:") {
+		t.Errorf("shadow: %q", s)
+	}
+
+	os.WriteFile(filepath.Join(dir, recoverycfg.File), []byte("{broken"), 0o600)
+	if p := passwd(); strings.Contains(p, "recovery:") || !strings.Contains(msg.String(), "recovery account") {
+		t.Errorf("a broken setting: %q, said %q", p, msg.String())
+	}
+
+	// A user made before the name was reserved: the user stays, the device account does not.
+	set(true)
+	users, err := os.ReadFile(filepath.Join(dir, "users.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "users.json"), bytes.ReplaceAll(users, []byte(`"alice"`), []byte(`"recovery"`)), 0o600)
+	msg.Reset()
+	if err := command(cfg, []string{"accounts"}, nil, &msg); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := os.ReadFile(filepath.Join(out, "passwd"))
+	if !strings.Contains(string(p), "recovery:x:2000:") || strings.Contains(string(p), ":1990:") || !strings.Contains(msg.String(), "recovery account") {
+		t.Errorf("a user named recovery: %q, said %q", p, msg.String())
+	}
+}
+
+// con-net ra sets a socket's router advertisements; dhcp, static and off keep the choice.
+func TestNetRA(t *testing.T) {
+	dir := stateDir(t, false)
+	cfg := config{state: dir, netTrial: filepath.Join(t.TempDir(), "net-trial"), netGood: filepath.Join(t.TempDir(), "network.good.json")}
+	var msg bytes.Buffer
+	run := func(args ...string) error {
+		msg.Reset()
+		return command(cfg, append([]string{"net"}, args...), nil, &msg)
+	}
+	load := func() netcfg.Config {
+		t.Helper()
+		c, err := netcfg.LoadFor(filepath.Join(dir, "network.json"), netcfg.SLCOffers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if err := run("show"); err != nil || !strings.Contains(msg.String(), "router advertisements: eth0 accepted, eth1 not accepted\n") {
+		t.Errorf("show: %v %s", err, msg.String())
+	}
+	for _, args := range [][]string{{"ra", "eth0", "off"}, {"ra", "eth1", "on"}, {"dhcp", "eth1"}, {"static", "eth0", "10.0.0.2/24"}} {
+		if err := run(args...); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	c := load()
+	if c.Eth0.AcceptsRA("eth0") || !c.Eth1.AcceptsRA("eth1") || c.Eth1.Mode != "dhcp" {
+		t.Errorf("after the changes: %+v", c)
+	}
+	if err := run("off", "eth1"); err != nil || !load().Eth1.AcceptsRA("eth1") {
+		t.Errorf("off lost the choice: %v", err)
+	}
+	for _, args := range [][]string{{"ra", "eth2", "on"}, {"ra", "eth0", "maybe"}, {"ra", "eth0"}} {
+		if err := run(args...); err == nil {
+			t.Errorf("%v was accepted", args)
+		}
+	}
+}
+
+// A user with the name of one of the unit's own accounts, made before it was the unit's or in
+// a restored backup, stops nobody else's accounts from being written: that one is left out,
+// the service account stays, and what to do is said.
+func TestAccountsLeaveOutTheUnitsNames(t *testing.T) {
+	dir := stateDir(t, false)
+	base := t.TempDir()
+	basePasswd := "root:x:0:0:root:/root:/bin/sh\nuplink:x:104:104:con-ng link to mothership:/:/bin/false\n"
+	os.WriteFile(filepath.Join(base, "passwd"), []byte(basePasswd), 0o644)
+	os.WriteFile(filepath.Join(base, "group"), []byte("root:x:0:\nwheel:x:10:root\nconsole:x:1001:\nuplink:x:104:\n"), 0o644)
+	os.WriteFile(filepath.Join(base, "shadow"), []byte("root:*:::::::\nuplink:*:::::::\n"), 0o600)
+	out := filepath.Join(t.TempDir(), "accounts")
+	cfg := config{state: dir, accountsBase: base, accountsOut: out, group: "console"}
+	t.Cleanup(func() { auth.SetAccountsBase("") })
+	// uplink an administrator; root as an Opengear's backup has it, with uid 0.
+	os.WriteFile(filepath.Join(dir, "users.json"), []byte(`{"users":[{"name":"root","hash":"$6$x$r","role":"admin","uid":0},`+
+		`{"name":"uplink","hash":"$6$x$u","role":"admin","uid":2000}],"next_uid":2001}`), 0o600)
+	var msg bytes.Buffer
+	if err := command(cfg, []string{"passwd", "alice"}, strings.NewReader("pw\n"), &msg); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(out, "passwd")); !strings.HasPrefix(string(got), basePasswd+"alice:x:") || strings.Count(string(got), "\n") != 3 {
+		t.Errorf("passwd: %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(out, "shadow")); !strings.HasPrefix(string(got), "root:*:::::::\nuplink:*:::::::\nalice:$6$") {
+		t.Errorf("shadow: %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(out, "group")); !strings.Contains(string(got), "wheel:x:10:root\n") {
+		t.Errorf("group: %q", got)
+	}
+	for _, n := range []string{"root", "uplink"} {
+		if want := auth.LeftOutText(n) + "\n"; strings.Count(msg.String(), want) != 1 {
+			t.Errorf("not said, once: %q\n%s", want, msg.String())
+		}
+	}
+	if err := command(cfg, []string{"role", "alice", "admin"}, nil, &msg); err != nil {
+		t.Fatal(err)
+	}
+	msg.Reset()
+	for _, n := range []string{"uplink", "root"} {
+		if err := command(cfg, []string{"deluser", n}, nil, &msg); err != nil {
+			t.Errorf("deluser %s: %v", n, err)
+		}
+	}
+	msg.Reset()
+	if err := command(cfg, []string{"accounts"}, nil, &msg); err != nil || msg.Len() != 0 {
+		t.Errorf("after the deletion: %v, said %q", err, msg.String())
+	}
+}
+
+// Such a user is said at each start: to the administrators (the activity record) and in the
+// log.
+func TestLeftOutUserIsSaidAtTheStart(t *testing.T) {
+	dir, base := stateDir(t, true), t.TempDir()
+	os.WriteFile(filepath.Join(base, "passwd"), []byte("root:x:0:0::/:/bin/sh\nadmin:x:104:104::/:/bin/false\n"), 0o644)
+	t.Cleanup(func() { auth.SetAccountsBase("") })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready, done := make(chan string, 1), make(chan error, 1)
+	var log syncBuffer
+	go func() {
+		done <- run(ctx, config{state: dir, listen: "127.0.0.1:0", attachSocket: filepath.Join(dir, "attach.sock"), sim: true, accountsBase: base}, &log, ready)
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("the service did not start: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the service did not start in 30 s")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	rec, _ := os.ReadFile(filepath.Join(dir, "audit.log"))
+	if want := auth.LeftOutText("admin"); !strings.Contains(string(rec), want) || !strings.Contains(log.String(), want) {
+		t.Errorf("not said: record %s\nlog %s", rec, log.String())
 	}
 }

@@ -2,15 +2,19 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # The shell of every console user but administrators whose password is set
 # (console/internal/sysacct). SSH to a device port runs its forced command through the
-# user's shell, as: ports-shell -c "/usr/bin/con-attach N" (N the device port, or -ssh).
+# user's shell, as: ports-shell -c "/usr/bin/con-attach -no-leave N" (N the device port, 101 to 116
+# for a defined system, 201 to 216 for a USB console, or -ssh).
 # That, and nothing else, is run: a login at the serial console, or any other command,
 # is refused.
 attach=${CON_NG_ATTACH:-/usr/bin/con-attach}
 if [ $# -eq 2 ] && [ "$1" = -c ]; then
-    case "$2" in
-    "/usr/bin/con-attach -ssh") exec "$attach" -ssh ;;
-    "/usr/bin/con-attach "[1-9] | "/usr/bin/con-attach "[1-9][0-9]) exec "$attach" "${2#/usr/bin/con-attach }" ;;
-    esac
+    port=${2#/usr/bin/con-attach }
+    if [ "$port" != "$2" ]; then
+        # An SSH session: every key is the device's, also without the option (an older forced command).
+        case "${port#-no-leave }" in
+        -ssh | [1-9] | [1-9][0-9] | 10[1-9] | 11[0-6] | 20[1-9] | 21[0-6]) exec "$attach" -no-leave "${port#-no-leave }" ;;
+        esac
+    fi
 fi
 echo "This account is for the device ports only: SSH to a port, or the web UI." >&2
 exit 1

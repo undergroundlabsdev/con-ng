@@ -1,0 +1,12 @@
+{
+  "keys": [
+    {
+      "name": "LAB",
+      "type": "imported",
+      "public": "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBJaNrqMqK/o4aqTArwLT7rJU6EwbF5NCZaTCLpulDeqQsc0ZT+n6sN107jfxNUUSuErU458k8Y5qmmK59iiFlUL4BfBVPdKpna+QpTfL5DAozlGkCM6JLXSn7qhezjF+oQ== LAB",
+      "fingerprint": "SHA256:d9dK8T1NIceqBacN+17htpdyJ+O0D/C9LSeYKbObn0c",
+      "made": "2026-12-26T03:08:52.400231997Z",
+      "by": "root1"
+    }
+  ]
+}

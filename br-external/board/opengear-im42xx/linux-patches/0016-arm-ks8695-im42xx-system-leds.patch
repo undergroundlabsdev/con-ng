@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Wed, 23 Dec 2026 00:00:04 +0000
+Subject: [PATCH] ARM: ks8695: IM42xx: the two system LEDs
+
+GPIO10 (top) and GPIO9 (bottom), active low, as leds-gpio devices, both
+lit from their registration on (the system is starting). The top one
+blinks at a panic. What they show later is con-consoled panel's.
+
+---
+--- a/arch/arm/mach-ks8695/board-og.c
++++ b/arch/arm/mach-ks8695/board-og.c
+@@ -30,6 +30,7 @@
+ #include <linux/mutex.h>
+ #include <linux/string.h>
+ #include <linux/fs.h>
++#include <linux/leds.h>
+ #include <asm/mach-types.h>
+ #include <asm/mach/arch.h>
+ #include <asm/mach/map.h>
+@@ -844,6 +845,48 @@
+ }
+ device_initcall(og_im42xx_i2c_init);
+ #endif
++
++#if IS_BUILTIN(CONFIG_LEDS_GPIO)
++/*
++ * IM42xx system LEDs, green, lit when their pin is low: GPIO10 the top one,
++ * GPIO9 the bottom one.  Both are lit from here on: the system is starting.
++ * con-consoled panel then drives them through /sys/class/leds (in normal
++ * running the top one solid and the bottom one blinking, by the timer
++ * trigger, as the stock kernel's ledman does).  The top one blinks when the
++ * kernel panics; both go out when the unit restarts.
++ *
++ * The Erase button (GPIO3, pressed is low) has no driver here: con-consoled
++ * panel reads the pin through the GPIO character device.
++ */
++static const struct gpio_led og_im42xx_leds[] = {
++	{
++		.name			= "con-ng:green:power",
++		.gpio			= 10,
++		.active_low		= 1,
++		.default_state		= LEDS_GPIO_DEFSTATE_ON,
++		.panic_indicator	= 1,
++	},
++	{
++		.name			= "con-ng:green:heartbeat",
++		.gpio			= 9,
++		.active_low		= 1,
++		.default_state		= LEDS_GPIO_DEFSTATE_ON,
++	},
++};
++
++static struct gpio_led_platform_data og_im42xx_leds_data = {
++	.num_leds	= ARRAY_SIZE(og_im42xx_leds),
++	.leds		= og_im42xx_leds,
++};
++
++static struct platform_device og_im42xx_leds_dev = {
++	.name		= "leds-gpio",
++	.id		= -1,
++	.dev		= {
++		.platform_data	= &og_im42xx_leds_data,
++	},
++};
++#endif
+ #endif
+ 
+ static void __init og_init(void)
+@@ -874,6 +917,9 @@
+ 		i2c_register_board_info(0, og_im42xx_i2c_devices,
+ 					ARRAY_SIZE(og_im42xx_i2c_devices));
+ #endif
++#if IS_BUILTIN(CONFIG_LEDS_GPIO)
++		platform_device_register(&og_im42xx_leds_dev);
++#endif
+ 	}
+ #endif
+ }

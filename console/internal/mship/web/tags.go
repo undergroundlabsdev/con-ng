@@ -3,8 +3,10 @@
 package web
 
 import (
+	"con-ng/console/internal/portlabel"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"regexp"
@@ -107,7 +109,7 @@ func (s *Server) tagsView(w http.ResponseWriter, status int, me string, nf tagFo
 		var rows []chip
 		for _, t := range v.Tags() {
 			c := chipOf(t)
-			c.Ports, c.Constellations = tags.Uses(v, t.ID)
+			c.Ports, c.Constellations = tags.Uses(v, t.ID, s.usbThere)
 			rows = append(rows, c)
 		}
 		data["Tags"] = rows
@@ -134,7 +136,7 @@ func (s *Server) createTag(w http.ResponseWriter, r *http.Request, me string) {
 	err := form(w, r)
 	nf := tagForm{Name: r.PostFormValue("name"), Color: r.PostFormValue("color"), Comment: r.PostFormValue("comment")}
 	if err == nil {
-		_, err = tags.Create(s.DB, me, nf.Name, nf.Color, nf.Comment)
+		_, err = tags.Create(s.saving(r), me, nf.Name, nf.Color, nf.Comment)
 	}
 	s.tagDone(w, r, me, nf, err, "tag "+strings.TrimSpace(nf.Name)+" made")
 }
@@ -160,7 +162,7 @@ func (s *Server) editTag(w http.ResponseWriter, r *http.Request, me string) {
 	err := form(w, r)
 	name := r.PostFormValue("name")
 	if err == nil {
-		err = tags.Edit(s.DB, me, t.ID, name, r.PostFormValue("color"), r.PostFormValue("comment"))
+		err = tags.Edit(s.saving(r), me, t.ID, name, r.PostFormValue("color"), r.PostFormValue("comment"))
 	}
 	s.tagDone(w, r, me, tagForm{}, err, "tag "+t.Name+" edited (now "+strings.TrimSpace(name)+")")
 }
@@ -176,7 +178,7 @@ func (s *Server) deleteTag(w http.ResponseWriter, r *http.Request, me string) {
 		err = badForm("Tick the box to confirm the deletion.")
 	}
 	if err == nil {
-		err = tags.Delete(s.DB, me, t.ID)
+		err = tags.Delete(s.saving(r), me, t.ID)
 	}
 	s.tagDone(w, r, me, tagForm{}, err, "tag "+t.Name+" deleted")
 }
@@ -186,8 +188,13 @@ func (s *Server) deleteTag(w http.ResponseWriter, r *http.Request, me string) {
 // portTagRow is a port's line in the device page's port tags.
 type portTagRow struct {
 	N    int
+	USB  string // a USB console's id
 	Tags []chip
 }
+
+// Ref is the port in addresses; Called, its number as it is shown ("USB-1").
+func (r portTagRow) Ref() string    { return portRef(r.N, r.USB) }
+func (r portTagRow) Called() string { return portlabel.Label(r.N) }
 
 // portTagRows lists a device's ports with their tags: every port of the unit, as its last
 // hello counted them (none known: none), and any port beyond them that carries tags.
@@ -198,18 +205,48 @@ func portTagRows(v *store.View, d store.Device, unitPorts int) []portTagRow {
 		if p > unitPorts && len(d.PortTags[p]) == 0 {
 			continue
 		}
-		row := portTagRow{N: p}
-		for _, id := range d.PortTags[p] {
-			if t, ok := v.Tag(id); ok {
-				row.Tags = append(row.Tags, chipOf(t))
-			}
-		}
-		slices.SortFunc(row.Tags, func(a, b chip) int {
-			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
-		})
-		rows = append(rows, row)
+		rows = append(rows, portTagRow{N: p, Tags: chipsOf(v, d.PortTags[p])})
 	}
 	return rows
+}
+
+func chipsOf(v *store.View, ids []uint16) (out []chip) {
+	for _, id := range ids {
+		if t, ok := v.Tag(id); ok {
+			out = append(out, chipOf(t))
+		}
+	}
+	sortChips(out)
+	return out
+}
+
+// usbTagRows are the unit's USB consoles that are there, as far as its last answer tells.
+func (s *Server) usbTagRows(v *store.View, d store.Device) []portTagRow {
+	var rows []portTagRow
+	s.usbMu.Lock()
+	seen := maps.Clone(s.usbSeen[d.ID].there)
+	s.usbMu.Unlock()
+	for id, n := range seen {
+		if s.usbThere(d.ID, id) {
+			rows = append(rows, portTagRow{N: n, USB: id, Tags: chipsOf(v, tags.USBTags(d, id))})
+		}
+	}
+	slices.SortFunc(rows, func(a, b portTagRow) int { return a.N - b.N })
+	return rows
+}
+
+// tagPort is the port that a form or a query of the tag picker names: a serial port, or a USB
+// console that is there now.
+func (s *Server) tagPort(me string, d store.Device, text string) (n int, usb string, err error) {
+	if _, usb, ok := parsePort(text); ok && usb != "" {
+		p, err := s.findUSB(d.ID, s.nameOf(me), offerOf(rights.Admin, s.Reg.Live(d.ID)), usb)
+		if err != nil {
+			return 0, "", badForm(sentence(unitText(err.Error())))
+		}
+		return p.N, usb, nil
+	}
+	n, err = portNumber(text)
+	return n, "", err
 }
 
 // portNumber reads a port's number from a form or query: 1 to 48.
@@ -226,8 +263,8 @@ func portNumber(s string) (int, error) {
 
 // pickerView draws a port's tag picker: every tag, those in on ticked, with an error from
 // the last form if there is one.
-func (s *Server) pickerView(w http.ResponseWriter, status int, me string, d store.Device, port int, on []uint16, errText string) {
-	data := map[string]any{"Me": s.viewerOf(me), "Error": errText, "N": port, "Max": tags.MaxOnPort,
+func (s *Server) pickerView(w http.ResponseWriter, status int, me string, d store.Device, port int, usb string, on []uint16, errText string) {
+	data := map[string]any{"Me": s.viewerOf(me), "Error": errText, "Called": calledPort(port), "Ref": portRef(port, usb), "USB": usb != "", "Max": tags.MaxOnPort,
 		"ID": d.ID, "Name": d.Name}
 	s.DB.View(func(v *store.View) {
 		data["Path"] = pathOf(v, d.Branch)
@@ -264,12 +301,16 @@ func (s *Server) portTagsPage(w http.ResponseWriter, r *http.Request, me string)
 	if !ok {
 		return
 	}
-	port, err := portNumber(r.URL.Query().Get("port"))
+	port, usb, err := s.tagPort(me, d, r.URL.Query().Get("port"))
 	if err != nil {
 		s.deviceView(w, r, statusOf(err), me, d.ID, err.Error())
 		return
 	}
-	s.pickerView(w, http.StatusOK, me, d, port, d.PortTags[port], "")
+	on := d.PortTags[port]
+	if usb != "" {
+		on = tags.USBTags(d, usb)
+	}
+	s.pickerView(w, http.StatusOK, me, d, port, usb, on, "")
 }
 
 // setPortTags is POST /d/{id}/tags: port N's tags are the ticked ones (none: no tags).
@@ -280,8 +321,9 @@ func (s *Server) setPortTags(w http.ResponseWriter, r *http.Request, me string) 
 	}
 	err := form(w, r)
 	var port int
+	var usb string
 	if err == nil {
-		port, err = portNumber(r.PostFormValue("port"))
+		port, usb, err = s.tagPort(me, d, r.PostFormValue("port"))
 	}
 	if err != nil {
 		s.deviceView(w, r, statusOf(err), me, d.ID, err.Error())
@@ -297,16 +339,24 @@ func (s *Server) setPortTags(w http.ResponseWriter, r *http.Request, me string) 
 		ids = append(ids, uint16(n))
 	}
 	if err == nil {
-		err = tagRefusal(tags.SetPortTags(s.DB, me, d.ID, port, ids))
+		if usb != "" {
+			err = tagRefusal(tags.SetUSBTags(s.saving(r), me, d.ID, usb, ids))
+		} else {
+			err = tagRefusal(tags.SetPortTags(s.saving(r), me, d.ID, port, ids))
+		}
 	}
 	if err != nil {
-		s.pickerView(w, statusOf(err), me, d, port, ids, err.Error())
+		s.pickerView(w, statusOf(err), me, d, port, usb, ids, err.Error())
 		return
 	}
 	var names []string
 	s.DB.View(func(v *store.View) {
 		x, _ := v.Device(d.ID)
-		for _, id := range x.PortTags[port] {
+		set := x.PortTags[port]
+		if usb != "" {
+			set = tags.USBTags(x, usb)
+		}
+		for _, id := range set {
 			t, _ := v.Tag(id)
 			names = append(names, t.Name)
 		}
@@ -315,6 +365,6 @@ func (s *Server) setPortTags(w http.ResponseWriter, r *http.Request, me string) 
 	if len(names) > 0 {
 		what = strings.Join(names, ", ")
 	}
-	s.logf("web: tags of port %d of %s set: %s (by %s from %s)", port, d.Name, what, s.nameOf(me), addrOf(r))
+	s.logf("web: tags of %s of %s set: %s (by %s from %s)", calledPort(port), d.Name, what, s.nameOf(me), addrOf(r))
 	http.Redirect(w, r, "/d/"+d.ID, http.StatusSeeOther)
 }

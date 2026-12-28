@@ -1,8 +1,10 @@
 {{template "head" "log in"}}
 <body class="login">
 <main>
-<img class="logo" src="/static/logo.svg" alt="" width="96" height="96">
+<img class="logo" src="{{static "/static/logo.svg"}}" alt="" width="96" height="96">
 <h1>mothership</h1>
+{{if .Notice}}<pre class="notice">{{.Notice}}</pre>
+{{end}}<noscript><p>mothership needs JavaScript.</p></noscript>
 <form method="post" action="/login">
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 <label>User name <input name="name" autocomplete="username" autofocus required></label>

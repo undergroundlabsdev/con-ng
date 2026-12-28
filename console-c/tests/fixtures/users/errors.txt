@@ -1,0 +1,38 @@
+# console-c user store: refused changes on go-written.json and their Go texts. Generated.
+role bob wizard	unknown role "wizard" (admin or user)
+role nobody-here admin	no user "nobody-here"
+delete nobody-here	no user "nobody-here"
+keys nobody-here	no user "nobody-here"
+keys alice "ssh-rsa AAAAB3NzaC1yc2E="	an SSH key must be of type ssh-ed25519 (the only one the unit takes), without options; this one starts "ssh-rsa"
+keys alice "command=\"sh\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g"	an SSH key must be of type ssh-ed25519 (the only one the unit takes), without options; this one starts "command=\"sh\""
+keys alice "ssh-ed25519 !!!!"	the key itself is not an ssh-ed25519 public key
+keys alice "ssh-ed25519 AAAAB3NzaC1yc2E="	the key itself is not an ssh-ed25519 public key
+keys alice "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g a\x1bb"	an SSH key line holds a control character
+keys alice ""	an SSH key line is the key type, the key, and perhaps a comment
+keys alice "ssh-ed25519"	an SSH key line is the key type, the key, and perhaps a comment
+keys alice "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g"	an SSH key line holds a control character
+keys alice "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g\x7f"	an SSH key line holds a control character
+keys alice "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g="	the key itself is not an ssh-ed25519 public key
+keys alice "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwd"	the key itself is not an ssh-ed25519 public key
+keys alice "\u00e9 x"	an SSH key must be of type ssh-ed25519 (the only one the unit takes), without options; this one starts "é"
+keys alice "ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"	the key itself is not an ssh-ed25519 public key
+password nobody-here	a new user needs a role
+password Bad	"Bad" cannot be a user name (lower-case letters, digits, _ and -, starting with a letter or _, at most 32)
+password "a\n"	"a\n" cannot be a user name (lower-case letters, digits, _ and -, starting with a letter or _, at most 32)
+password "\u00f6"	"ö" cannot be a user name (lower-case letters, digits, _ and -, starting with a letter or _, at most 32)
+password root	"root" is one of the unit's own accounts and cannot be a user
+password alice empty	the password is empty
+password alice 129	the password is too long
+reset nobody-here	no user "nobody-here"
+reset alice empty	the password is empty
+create alice	there is already a user "alice"
+create root	"root" is one of the unit's own accounts and cannot be a user
+create sshd	"sshd" is one of the unit's own accounts and cannot be a user
+create gus wizard	unknown role "wizard"
+create gus port 0	there is no port 0
+create gus port 49	there is no port 49
+create gus port 2 2	port 2 is there twice
+create gus rsa	an SSH key must be of type ssh-ed25519 (the only one the unit takes), without options; this one starts "ssh-rsa"
+create gus empty	the password is empty
+create Gus	"Gus" cannot be a user name (lower-case letters, digits, _ and -, starting with a letter or _, at most 32)
+create 33	"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" cannot be a user name (lower-case letters, digits, _ and -, starting with a letter or _, at most 32)

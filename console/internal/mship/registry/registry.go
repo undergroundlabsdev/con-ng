@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -57,12 +58,12 @@ const renewEvery = time.Hour
 
 // ErrEnrolRefused is what every refusal of Enrol is or wraps; its message is what a unit
 // learns about a failed enrolment. A failure of the storage is not one.
-var ErrEnrolRefused = errors.New("enrolment refused: unknown device, wrong, spent or expired code")
+var ErrEnrolRefused = errors.New("join refused: unknown unit name, or a wrong, used or expired join code")
 
 // badEnrolRequest is a refusal of Enrol for the request itself; it matches ErrEnrolRefused.
 type badEnrolRequest struct{ err error }
 
-func (e badEnrolRequest) Error() string        { return "enrolment refused: " + e.err.Error() }
+func (e badEnrolRequest) Error() string        { return "join refused: " + e.err.Error() }
 func (e badEnrolRequest) Unwrap() error        { return e.err }
 func (e badEnrolRequest) Is(target error) bool { return target == ErrEnrolRefused }
 
@@ -70,13 +71,38 @@ func (e badEnrolRequest) Is(target error) bool { return target == ErrEnrolRefuse
 // (zero: not linked since mothership started), and Hello and Health are what the unit last
 // told. Addr is the address (HOST:PORT) the current link, or offline the last, came from.
 type Live struct {
+	Conn     uint64 // the link's number (NextConn)
 	Online   bool
 	Since    time.Time
 	Addr     string
 	Hello    *link.Hello
 	Health   *link.Health
 	HealthAt time.Time
+	Users    *Users // of the users for units; nil: the unit has said nothing of them
 }
+
+// Users is where a unit stands with the users that mothership gives. It is replaced, never changed.
+type Users struct {
+	State   UsersState
+	Why     string // refused, held: in words
+	Key     string // the SHA-384 of the key it offers, 96 hex digits
+	Have    *link.UsersHave
+	Count   int // of the list that it has, or would get
+	LeftOut int // more than it takes
+}
+
+// UsersState is Users.State.
+type UsersState string
+
+const (
+	UsersOff     UsersState = "off"     // the switch on the unit is off
+	UsersUnread  UsersState = "unread"  // what it says cannot be read, or is of another form
+	UsersWaiting UsersState = "waiting" // its key is not accepted
+	UsersHeld    UsersState = "held"    // it has a list that this database did not make
+	UsersSending UsersState = "sending" // sent, or about to be, and not taken yet
+	UsersCurrent UsersState = "current"
+	UsersRefused UsersState = "refused" // not taken; tried again, or at the next change
+)
 
 type liveEntry struct {
 	conn uint64
@@ -158,6 +184,22 @@ func serialOf(der []byte) (string, error) {
 // AddDevice adds a device called name on the branch (the Root branch if branchID is empty)
 // and returns its enrolment code, XXXX-XXXX-XXXX-XXXX, good for 24 hours and one use.
 func (r *Registry) AddDevice(by, name, branchID string, now time.Time) (string, error) {
+	return r.On(r.db).AddDevice(by, name, branchID, now)
+}
+
+// Edits are the changes of devices a person makes, made on the database they were asked
+// for with (Registry.On).
+type Edits struct {
+	r  *Registry
+	db *store.DB
+}
+
+// On gives the Registry's edits made on db: its own database, checked for the person who
+// makes them (store.DB.Checked).
+func (r *Registry) On(db *store.DB) Edits { return Edits{r, db} }
+
+// AddDevice is Registry.AddDevice.
+func (e Edits) AddDevice(by, name, branchID string, now time.Time) (string, error) {
 	if !auth.ValidName(name) {
 		return "", ErrBadName
 	}
@@ -165,7 +207,7 @@ func (r *Registry) AddDevice(by, name, branchID string, now time.Time) (string, 
 	if err != nil {
 		return "", err
 	}
-	err = r.db.Update(by, func(tx *store.Tx) error {
+	err = e.db.Update(by, func(tx *store.Tx) error {
 		if _, ok := tx.DeviceByName(name); ok {
 			return fmt.Errorf("%w: %q", ErrNameTaken, name)
 		}
@@ -216,7 +258,7 @@ func (r *Registry) Enrol(req link.EnrolRequest, now time.Time) ([]byte, error) {
 		if err != nil {
 			return err
 		}
-		d.CertSerial, d.PrevSerial, d.Enrolled = serial, "", true
+		d.CertSerial, d.PrevSerial, d.Enrolled, d.Joined = serial, "", true, now.Unix()
 		d.CodeHash, d.CodeTries, d.CodeExpires = "", 0, time.Time{}
 		if err := tx.Put(d); err != nil {
 			return err
@@ -364,7 +406,13 @@ func (r *Registry) renew(deviceID string, csrDER []byte, now time.Time) ([]byte,
 
 // RemoveDevice deletes the device and then calls OnRemove.
 func (r *Registry) RemoveDevice(by, deviceID string) error {
-	err := r.db.Update(by, func(tx *store.Tx) error {
+	return r.On(r.db).RemoveDevice(by, deviceID)
+}
+
+// RemoveDevice is Registry.RemoveDevice.
+func (e Edits) RemoveDevice(by, deviceID string) error {
+	r := e.r
+	err := e.db.Update(by, func(tx *store.Tx) error {
 		if _, ok := tx.Device(deviceID); !ok {
 			return ErrNoDevice
 		}
@@ -393,11 +441,17 @@ func (r *Registry) RemoveDevice(by, deviceID string) error {
 // OnRemove is called, to drop the device's link. Its live state is kept: the device still
 // exists, and its link's end marks it offline.
 func (r *Registry) NewJoinCode(by, deviceID string, now time.Time) (string, error) {
+	return r.On(r.db).NewJoinCode(by, deviceID, now)
+}
+
+// NewJoinCode is Registry.NewJoinCode.
+func (e Edits) NewJoinCode(by, deviceID string, now time.Time) (string, error) {
+	r := e.r
 	code, err := newCode()
 	if err != nil {
 		return "", err
 	}
-	err = r.db.Update(by, func(tx *store.Tx) error {
+	err = e.db.Update(by, func(tx *store.Tx) error {
 		d, ok := tx.Device(deviceID)
 		if !ok {
 			return ErrNoDevice
@@ -424,10 +478,15 @@ func (r *Registry) NewJoinCode(by, deviceID string, now time.Time) (string, erro
 // nothing goes by that name. A unit joining again with a new code gives the new name.
 // The device's own name is no change and no refusal.
 func (r *Registry) RenameDevice(by, deviceID, name string) error {
+	return r.On(r.db).RenameDevice(by, deviceID, name)
+}
+
+// RenameDevice is Registry.RenameDevice.
+func (e Edits) RenameDevice(by, deviceID, name string) error {
 	if !auth.ValidName(name) {
 		return ErrBadName
 	}
-	return r.db.Update(by, func(tx *store.Tx) error {
+	return e.db.Update(by, func(tx *store.Tx) error {
 		d, ok := tx.Device(deviceID)
 		if !ok {
 			return ErrNoDevice
@@ -451,7 +510,7 @@ func (r *Registry) SetOnline(deviceID string, conn uint64, addr string, h link.H
 	if e := r.live[deviceID]; e != nil && e.conn > conn {
 		return
 	}
-	r.live[deviceID] = &liveEntry{conn: conn, Live: Live{Online: true, Since: now, Addr: addr, Hello: &h}}
+	r.live[deviceID] = &liveEntry{conn: conn, Live: Live{Conn: conn, Online: true, Since: now, Addr: addr, Hello: &h}}
 }
 
 // SetPolicy records the unit's policy for mothership, sent on its link when it changes
@@ -470,6 +529,78 @@ func (r *Registry) SetPolicy(deviceID string, conn uint64, p map[string]string) 
 		h.Policy[k] = v
 	}
 	e.Hello = &h
+}
+
+// SetSystems records the device's setting systems (as a policy message gave it) in its
+// last hello, if it came on the device's current connection while it is open.
+func (r *Registry) SetSystems(deviceID string, conn uint64, v string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.live[deviceID]
+	if e == nil || e.conn != conn || !e.Online || e.Hello == nil {
+		return
+	}
+	h := *e.Hello
+	h.Systems = v
+	e.Hello = &h
+}
+
+// unitWords are the words of a unit's can that may change while its link is up: those of its
+// switches.
+var unitWords = []string{link.CanRestart, link.CanUpdate, link.CanUSB}
+
+// SetCan records the words the unit says now (a message can), in its last hello, if it came on
+// the device's current connection while it is open: of them only unitWords, the others stay as
+// in the hello.
+func (r *Registry) SetCan(deviceID string, conn uint64, words []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.live[deviceID]
+	if e == nil || e.conn != conn || !e.Online || e.Hello == nil {
+		return
+	}
+	h := *e.Hello
+	h.Can = WithWords(h.Can, words)
+	e.Hello = &h
+}
+
+// WithWords is can with those of unitWords that now has, and no others of them.
+func WithWords(can, now []string) []string {
+	var out []string
+	for _, w := range can {
+		if !slices.Contains(unitWords, w) {
+			out = append(out, w)
+		}
+	}
+	for _, w := range unitWords {
+		if slices.Contains(now, w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// SetUsers records where the unit stands with mothership's users, if conn is the device's current
+// connection and open.
+func (r *Registry) SetUsers(deviceID string, conn uint64, u Users) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.live[deviceID]; e != nil && e.conn == conn && e.Online {
+		e.Users = &u
+	}
+}
+
+// UsersWait are the linked units that wait for a person before they get their users.
+func (r *Registry) UsersWait() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var ids []string
+	for id, e := range r.live {
+		if e.Online && e.Users != nil && (e.Users.State == UsersWaiting || e.Users.State == UsersHeld) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // SetHealth records the device's latest health report, if it came on the device's current

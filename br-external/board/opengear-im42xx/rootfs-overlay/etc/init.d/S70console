@@ -1,0 +1,620 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Start the console service (con-consoled, in C) and SSH to the device ports, for the
+# Opengear: the SLC's S70console (board/con-ng/rootfs-overlay/etc/init.d/S70console) without
+# the front panel, the card's checks, the FPGA and the log card.
+#
+#  1. the service's state (/var/lib/con-ng/console, its own and private) and its port logs
+#     (/var/lib/con-ng/logs, at most 2 MB of earlier days'): the state on the NOR flash's
+#     settings partition when S10settings mounted it there (else in RAM), the port logs in RAM
+#     (a tmpfs then) until con-usb (S15usb) has the internal USB drive in use; the ports' devices given to the group dialout (mode 0660), which the
+#     service's account is in;
+#  2. the service's users written out as system accounts and laid over /etc/accounts (if
+#     that fails, the image's own accounts stay in force and SSH to the ports lets no one in);
+#  2a. the network as last confirmed (console-sync boot): a change that was on trial, never
+#     confirmed, is dropped (S40network applied the same settings at boot: nothing changes
+#     then);
+#  3. the service, as its own account (consoled), with the port logs and the web UI, started
+#     again whenever it ends; with no users at all it makes the factory default administrator
+#     root, password default, which must be changed (in the web UI) before SSH takes it (keys
+#     still work). Its web socket is RUN/web/web.sock, in a folder only the service and
+#     lighttpd may enter (consoled:lighttpd 0750): the socket itself is 0666, the folder is
+#     what keeps everyone else out (con-consoled is root-equivalent, design §5.7);
+#     The defined systems (NET-A to NET-P) are the service's: it starts an SSH client
+#     (/usr/libexec/con-ng/ssh) for each one open, with its files in RUN/console/systems;
+#  3a. lighttpd started again (S60lighttpd restart) once that socket is there, by a waiter
+#     in the background (at most CON_NG_WEB_WAIT s, 30; stop leaves it to end by itself).
+#     S60lighttpd runs before this script, and lighttpd answers 503 by itself while the
+#     socket is missing and for a few seconds after a try that failed (W §10 backend-retry):
+#     the first browser after a boot would get 503s; a lighttpd started after the socket is
+#     there goes straight to the service;
+#  4. root's half of the service (usr/lib/con-ng/console-sync), which writes the users out as
+#     system accounts again whenever they change, the listeners when the port settings,
+#     the USB consoles or the defined systems change, and applies a network change on trial; it
+#     also loads a USB serial adapter's modules and gives its tty to the service (usb-serial);
+#     and it runs con-proxyd and con-proxydial, for the systems reached through a TCP port of this
+#     unit: only in an image that has them, and only while there is such a system. Each has an
+#     account of its own (conproxy, condial), in no other group;
+#  5. inetd, which gives each SSH connection to a device port an SSH server of its own,
+#     through ssh-gate (8 at once), on the listeners made from the port settings,
+#     the USB consoles and the defined systems (/run/con-ng/inetd.conf), or on /etc/inetd.conf (3001-3048) if they could not be made.
+#
+#  6. con-uplink (the link to mothership), only when the unit has joined one (JOINED, the
+#     service's own record) and the service is not stopped. It faces the network, and the service's
+#     account is as good as root: so it has an account of its own (uplink, in no other
+#     group), with a directory of its own for the enrolment and the unit's key
+#     (/var/lib/con-ng/uplink; the group console may look whether a name is there, no more),
+#     one for its status (RUN/uplink), and the service's mothership socket in a folder
+#     nobody else may enter (RUN/mothership). That account may be taken over: root never
+#     walks, removes, renames or changes the owner of anything by path in its directories (one
+#     in there can become a link to anywhere meanwhile), nor trusts what is there; FILES
+#     (uplink-files) does the work, as that account. A unit enrolled while both had one account
+#     has its enrolment moved at the next start. `uplink` makes it match the enrolment, as the SLC's: for con-mothership after a join or a leave,
+#     and for console-sync when the enrolment comes or goes (the web UI's join and leave).
+#
+# The ports are /dev/ttyS0 for port 1 to /dev/ttyS47 for port 48 (CON_NG_PORTS, CON_NG_FIRST:
+# the 48 UARTs are the only 8250 ports of this kernel. Stock's has one more before them, at
+# 0xf4000000, so there port 1, the UART at 0x64000000, is ttyS1). What happens goes to the
+# console and to the log (tags console and consoled). The surroundings come from variables so that tests can
+# replace them.
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+RSTORE=${CON_NG_RECOVERY_STORE:-/usr/lib/con-ng/recovery-store}
+SYNC=${CON_NG_CONSOLE_SYNC:-/usr/lib/con-ng/console-sync}
+SYNC_PAUSE=${CON_NG_SYNC_PAUSE:-30}
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+UPSTATE=${CON_NG_UPLINK_DIR:-/var/lib/con-ng/uplink}
+LOGS=${CON_NG_LOGS_DIR:-/var/lib/con-ng/logs}
+RUN=${CON_NG_RUN:-/run/con-ng}
+WEB_FILES=${CON_NG_WEB_FILES:-/usr/share/con-ng/web}
+S60=${CON_NG_S60:-/etc/init.d/S60lighttpd}
+WEB_WAIT=${CON_NG_WEB_WAIT:-30}
+PORTS=${CON_NG_PORTS:-/dev/ttyS%d}
+FIRST=${CON_NG_FIRST:-0}
+INETD=${CON_NG_INETD:-inetd}
+ACCOUNTS_MNT=${CON_NG_ACCOUNTS_MNT:-/etc/accounts}
+PROC=${CON_NG_PROC:-/proc}
+KILLALL=${CON_NG_KILLALL:-killall}
+STOP_WAIT=${CON_NG_STOP_WAIT:-30}
+PROXYD=${CON_NG_PROXYD:-/usr/libexec/con-ng/con-proxyd}          # (only in an image that has them)
+PROXYDIAL=${CON_NG_PROXYDIAL:-/usr/libexec/con-ng/con-proxydial}
+UPLINK=${CON_NG_UPLINK:-/usr/bin/con-uplink}
+FILES=${CON_NG_UPLINK_FILES:-/usr/lib/con-ng/uplink-files}
+JOINED=$STATE/mothership-joined
+PUBLIC=${CON_NG_PUBLIC_DIRS:-/tmp /dev/shm}
+# What the service's score is when memory runs out (oom_score_adj; -1000: never ended): long
+# after the sessions' programs, and not -1000, so that the kernel always has one to choose.
+OOM=${CON_NG_OOM_SCORE:--900}
+PIDFILE=$RUN/console.pid
+WEBSOCK=$RUN/web/web.sock
+
+say() {
+    echo "console: $*" > "${CON_NG_CONSOLE:-/dev/console}"
+    logger -t console "$*"
+}
+
+# start_of PID: AT, when that process began, in the kernel's ticks ("": it is not there): this tells it from a later
+# one that has got its number.
+start_of() {
+    AT=""
+    { read -r l_ < "/proc/$1/stat"; } 2> /dev/null || return 0
+    # shellcheck disable=SC2086 # the fields after the name
+    set -- ${l_##*) }
+    AT=${20:-}
+}
+# with_start PID...: "PID:START" for each, for running.
+with_start() { for p in "$@"; do start_of "$p"; echo "$p:$AT"; done; }
+# running PID[:START]...: one of them at least is still there (with START: the same process, not a later
+# one with its number).
+running() {
+    for p in "$@"; do
+        kill -0 "${p%%:*}" 2> /dev/null || continue
+        case "$p" in *:*) start_of "${p%%:*}"; [ "$AT" = "${p#*:}" ] || continue ;; esac
+        return 0
+    done
+    return 1
+}
+
+# named PIDFILE WORD: the number in PIDFILE, if that process has WORD in its command line. (One that was killed
+# leaves its pid file, and the number may be another program's by now.)
+named() {
+    p=$(head -c 16 "$1" 2> /dev/null)
+    case "$p" in '' | *[!0-9]*) return 1 ;; esac
+    case "$({ tr '\0' ' ' < "/proc/$p/cmdline"; } 2> /dev/null)" in *"$2"*) echo "$p" ;; *) return 1 ;; esac
+}
+
+# uplink_pids: con-uplink as this script starts it (its command line ends in -user
+# uplink; a join or a leave by con-mothership has more after it).
+uplink_pids() {
+    for p in "$PROC"/[0-9]*; do
+        case "$({ tr '\0' ' ' < "$p/cmdline"; } 2> /dev/null)" in
+        *uplink\ -state\ "$UPSTATE"\ *\ -user\ uplink\ ) echo "${p##*/}" ;;
+        esac
+    done
+}
+
+# uplink_loop_pids: this script's loop that keeps con-uplink running (found by its command
+# line: setsid may have made another process than the one started). Not one of con-uplink's
+# account that calls itself so.
+uplink_loop_pids() {
+    for p in "$PROC"/[0-9]*; do
+        case "$({ tr '\0' ' ' < "$p/cmdline"; } 2> /dev/null)" in
+        *S70console\ uplink-loop\ )
+            who "${p##*/}" 2> /dev/null
+            [ -n "$UID_" ] && [ "$UID_" = "$(id -u uplink 2> /dev/null)" ] || echo "${p##*/}"
+            ;;
+        esac
+    done
+}
+
+# who PID: its parent and its account (PPID_, UID_), as the kernel has them; empty if it is gone.
+who() {
+    PPID_="" UID_=""
+    while read -r key val _; do
+        case "$key" in
+        PPid:) PPID_=$val ;;
+        Uid:) UID_=$val; break ;;
+        esac
+    done < "$PROC/$1/status"
+}
+
+# uptime_s: seconds on the clock that no time server moves.
+uptime_s() { cut -d. -f1 /proc/uptime; }
+
+# uplink_loop: con-uplink, started again whenever it ends, while the unit has joined:
+# after 5 s, and twice as long each time it did not run for a minute, up to a minute.
+uplink_loop() {
+    first=${CON_NG_UPLINK_WAIT:-5}
+    wait=$first
+    while [ -f "$JOINED" ]; do
+        began=$(uptime_s)
+        "$UPLINK" -state "$UPSTATE" -status "$RUN/uplink/uplink.json" \
+            -mothership-socket "$RUN/mothership/mothership.sock" -uplink-socket "$RUN/uplink/uplink.sock" \
+            -ports "$PORTS" -first "$FIRST" -user uplink > /dev/null 2>&1
+        [ $(($(uptime_s) - began)) -lt 60 ] || wait=$first
+        sleep "$wait"
+        wait=$((wait * 2))
+        [ "$wait" -le 60 ] || wait=60
+    done
+}
+
+# uplink_dirs: con-uplink's directories (the parents are root's). The one for its status is a
+# small filesystem of its own: what it writes is RAM, which the ports need too.
+uplink_dirs() {
+    install -d -o uplink -g console -m 0710 "$UPSTATE"
+    install -d -m 0755 "$RUN"
+    install -d -o consoled -g uplink -m 0750 "$RUN/mothership"
+    if ! mountpoint -q "$RUN/uplink"; then
+        mkdir -p "$RUN/uplink"
+        mount -t tmpfs -o size=128k,nr_inodes=32,mode=0750,nosuid,nodev,noexec tmpfs "$RUN/uplink" 2> /dev/null ||
+            say "con-uplink's status has no filesystem of its own: it could fill the RAM"
+    fi
+    install -d -o uplink -g console -m 0750 "$RUN/uplink"
+}
+
+# uplink_shut_out: the directories in RAM where everyone may write (/tmp, /dev/shm) are closed
+# to con-uplink's account, by the group they get, which has no rights: the group's bits count
+# for a member, not everyone's. Files there outlive the process, and con-flash keeps a whole
+# image in /tmp, so a size that lets it do so would be no limit.
+uplink_shut_out() {
+    for d in $PUBLIC; do
+        [ -d "$d" ] && [ ! -L "$d" ] || continue
+        chgrp uplink "$d" && chmod 1707 "$d" || say "$d is not closed to con-uplink's account"
+    done
+}
+
+# uplink_leave: the unit leaves mothership because an administrator says so (the mark
+# RUN/mothership/leaving, from the service or con-mothership; the service gives con-uplink's
+# account nothing while it is there, nor once JOINED is gone). Nothing is asked of that account:
+# its processes are ended, its files removed, then the mark, whatever came of it: each part has
+# its time, about 30 s in all (no `sync` here: it waits for every other write of the unit's, and
+# `empty` ends with an fsync, which takes the record's removal along: JFFS2 has one log). What could not be done is said (RUN/mothership/leaving.failed, for
+# whoever asked) and tried again at the next start.
+uplink_leave() {
+    rm -f "$JOINED"
+    for f in restart updates usb neighbours; do rm -f "$STATE/mothership-$f.json"; done # what it was let do here
+    rm -f "$STATE/mothership-users.json" "$STATE/pushed-users.box" # its users: the key first, without which the list is worth nothing
+    rm -f "$STATE/update-job.json" # and its update, under way or ended (the service then forgets it)
+    left=$(uplink_stop leave 2>&1)
+    left="$left$("$FILES" -limit 15 empty "$UPSTATE" 2>&1)"
+    "$FILES" -limit 3 empty "$RUN/uplink" > /dev/null 2>&1
+    rm -f "$RUN/uplink.held" "$RUN/uplink.room" "$RUN/mothership/leaving.failed"
+    if [ -e "$JOINED" ]; then # the flash refuses: the link stays down all the same
+        left="the record that it has joined stays ($JOINED): leave again. $left"
+        (umask 022; echo "$left" > "$RUN/uplink.held")
+    fi
+    if [ -n "$left" ]; then
+        say "ALERT leaving mothership: not all was removed: $left"
+        echo "$left" | tr '\n' ' ' > "$RUN/mothership/leaving.failed"
+    fi
+    rm -f "$RUN/mothership/leaving"
+}
+
+# free_kb: what is free on the settings' flash (nothing if that cannot be told).
+free_kb() { df -k "$UPSTATE" 2> /dev/null | awk 'NR > 1 && NF > 2 { v = $(NF - 2) } END { if (v ~ /^[0-9]+$/) print v }'; }
+
+# uplink_clean WHY: con-uplink's directory holds more than con-uplink ever puts there, and the
+# settings share its flash: a full one keeps every setting from being saved, the policy for
+# mothership too. Its processes are ended, what is not of the enrolment is removed, and the
+# link stays down (RUN/uplink.held, with the reason): con-uplink does not do this by itself.
+# Once: while that is there nothing of the account's runs, and this does nothing more.
+# Without WHY the flash is nearly full and nothing in the directory shows why: a file that is
+# removed and still open, or mapped, is in no directory. The link is stopped and it is seen
+# whether the room comes back; if not, it is not con-uplink's doing and the link goes on, until
+# there is less room still (RUN/uplink.room: what was free then).
+uplink_clean() {
+    [ ! -e "$RUN/uplink.held" ] || return 0
+    if [ -z "$why" ]; then
+        was=$(free_kb)
+        [ -n "$was" ] || return 0
+        [ ! -e "$RUN/uplink.room" ] || [ $((was + 64)) -lt "$(cat "$RUN/uplink.room")" ] || return 0
+        uplink_stop leave
+        "$FILES" tidy "$UPSTATE" 2> /dev/null
+        free=$(free_kb)
+        if [ $((${free:-0} - was)) -lt 64 ]; then
+            echo "${free:-$was}" > "$RUN/uplink.room"
+            uplink
+            return 0
+        fi
+        why="$((free - was)) KiB came free when its processes were ended"
+    fi
+    (umask 022; echo "con-uplink's directory: $why" > "$RUN/uplink.held")
+    left=$(uplink_stop leave 2>&1)
+    left="$left$("$FILES" tidy "$UPSTATE" 2>&1)"
+    "$FILES" -limit 3 empty "$RUN/uplink" > /dev/null 2>&1
+    say "ALERT con-uplink's directory: $why: its processes were ended and what is not of the enrolment removed; the link to mothership stays down until this unit has left and joined again, or the console service is started again${left:+ (not all could be done: $left)}"
+    "$BIN" -state "$STATE" audit system - "ALERT mothership: con-uplink filled its directory ($why): the link is stopped" > /dev/null 2>&1
+}
+
+# uplink_move: the enrolment of a unit that joined while con-uplink had the service's account
+# and directory, copied to its own by its own account (FILES put), then JOINED, then the old
+# files go: a move cut short is done again at the next start. The policy stays: it is the
+# service's. A directory of con-uplink's without JOINED is no enrolment, and is emptied.
+uplink_move() {
+    old=$STATE/mothership.json
+    if [ ! -e "$JOINED" ] && [ -f "$old" ] && [ ! -L "$old" ]; then
+        for f in mothership-key.pem mothership-cert.pem mothership-ca.pem mothership-db.json mothership-tags.json mothership.json; do
+            old=$STATE/$f
+            [ -f "$old" ] && [ ! -L "$old" ] && [ "$(stat -c %h "$old" 2> /dev/null)" = 1 ] || continue
+            left=$("$FILES" put "$UPSTATE" "$f" 2>&1 < "$old") && continue
+            say "the enrolment with mothership was not moved to con-uplink's directory ($f: $left): tried again at the next start"
+            return 0
+        done
+        left=$("$BIN" -state "$STATE" joined 2>&1) || {
+            say "the enrolment with mothership was not moved ($left): tried again at the next start"
+            return 0
+        }
+    fi
+    for f in mothership-key.pem mothership-cert.pem mothership-ca.pem mothership-db.json mothership-tags.json mothership.json; do
+        rm -f "$STATE/$f"
+    done
+    rm -f "$STATE"/.mothership-key.pem-* "$STATE"/.mothership-cert.pem-* "$STATE"/.mothership-ca.pem-* \
+        "$STATE"/.mothership-db.json-* "$STATE"/.mothership-tags.json-* "$STATE"/.mothership.json-*
+    how=tidy
+    [ -f "$JOINED" ] || how=empty
+    left=$("$FILES" "$how" "$UPSTATE" 2>&1) || say "con-uplink's directory was not put in order: $left"
+}
+
+# uplink: con-uplink runs if and only if the unit has joined and the service is not
+# stopped (S70console stop leaves $RUN/console.stopped; start takes it away). It writes to
+# the system log itself (tag uplink), so its output goes nowhere. Run with the lock held
+# (locked): each run looks for the loop before it starts one.
+uplink() {
+    [ ! -e "$RUN/mothership/leaving" ] || uplink_leave
+    if [ -x "$UPLINK" ] && [ -f "$JOINED" ] && [ ! -e "$RUN/console.stopped" ] && [ ! -e "$RUN/uplink.held" ]; then
+        [ -n "$(uplink_loop_pids)" ] && return 0
+        uplink_dirs
+        # In a session of its own, so that it outlives the one that ran con-mothership join
+        # (without setsid in the image: as the panel's and the service's loops are started).
+        if command -v setsid > /dev/null 2>&1; then
+            # (Not with the lock's descriptor: the loop would hold the lock for as long as it runs.)
+            setsid sh "$0" uplink-loop < /dev/null > /dev/null 2>&1 9>&- &
+            # Until the loop is seen (a few seconds at most): the next run must find it.
+            i=0
+            while [ -z "$(uplink_loop_pids)" ] && [ $i -lt 30 ]; do
+                sleep 0.1 2> /dev/null || sleep 1
+                i=$((i + 1))
+            done
+        else
+            uplink_loop < /dev/null > /dev/null 2>&1 9>&- &
+        fi
+    else
+        uplink_stop others
+    fi
+}
+
+# locked COMMAND: COMMAND (uplink or uplink_stop) with the uplink lock held, one run at a
+# time: con-mothership, console-sync and stop may ask at the same moment. The lock is an
+# flock on $RUN/uplink.lock (descriptor 9): the kernel lets go of it when its holder ends,
+# however it ends, so none is ever left behind. A holder is never long (a look through
+# /proc and a start or a stop); one held for 30 s is taken as stuck and not waited for.
+# The file is root's alone: whoever can open it can hold it.
+# Without flock (BusyBox's, CONFIG_FLOCK) it goes on at once, as before there was a lock.
+locked() {
+    install -d -m 0755 "$RUN"
+    (umask 077; : >> "$RUN/uplink.lock")
+    (
+        i=0
+        while command -v flock > /dev/null 2>&1 && ! flock -n 9; do
+            i=$((i + 1))
+            if [ $i -ge 30 ]; then
+                logger -t console "the con-uplink lock was held for 30 s: going on without it"
+                break
+            fi
+            sleep 1
+        done
+        "$@"
+    ) 9> "$RUN/uplink.lock"
+}
+
+# uplink_stop WHICH: the loop first (so that nothing starts it again), then con-uplink, then
+# whatever else its account has running (FILES end WHICH: all; leave, all but the service's
+# runner, by which the web UI joins again; others, nor a join under way), whatever it calls
+# itself. What is wrong with that is said on standard error.
+uplink_stop() {
+    pids=$(uplink_loop_pids)
+    # shellcheck disable=SC2086
+    [ -n "$pids" ] && kill $pids 2> /dev/null
+    pids=$(uplink_pids)
+    # shellcheck disable=SC2086
+    [ -n "$pids" ] && kill $pids 2> /dev/null
+    n=0
+    while [ -n "$pids" ] && [ $n -lt 20 ]; do
+        sleep 0.1 2> /dev/null || sleep 1
+        n=$((n + 1))
+        pids=$(uplink_pids)
+    done
+    "$FILES" -limit 8 end "$1"
+    return 0
+}
+
+# sync_loop: console-sync, which looks after what has ended (inetd, sshd and others), started again when it
+# ends itself: at once when it ran for SYNC_PAUSE seconds, else that long after its last start. Not
+# once the service is stopped, which is also what ends it.
+sync_loop() {
+    while [ ! -e "$RUN/console.stopped" ]; do
+        read -r from _ < /proc/uptime
+        "$SYNC" &
+        echo $! > "$RUN/console-sync.pid"
+        wait $!
+        [ ! -e "$RUN/console.stopped" ] || return 0
+        read -r to _ < /proc/uptime
+        ran=$((${to%.*} - ${from%.*}))
+        [ "$ran" -ge "$SYNC_PAUSE" ] || sleep $((SYNC_PAUSE - ran))
+        [ -e "$RUN/console.stopped" ] || say "console-sync had ended: started again"
+    done
+}
+
+start() {
+    [ -x "$BIN" ] || return 0
+    install -d -o consoled -g console -m 0700 "$STATE"
+    # Every file in the service's own directory is its own (one written by root, say).
+    # Links are left alone, never followed. One name at a time, always quoted: the names are
+    # the service's account's to choose, and one such as "x etc" or "y *" must never become
+    # another path (a list split and globbed would give /etc, or all of /, to the account).
+    # A file with more than one name (link count not 1) is skipped: it may be a hard link the
+    # account made to another file on this filesystem, root's, which chown would give to it.
+    # The count is read before chown and can be raced: against an account that races it,
+    # fs.protected_hardlinks (sysctl.d) is what stops a link to a file it may not write.
+    for f in "$STATE"/* "$STATE"/.[!.]* "$STATE"/..?*; do
+        [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %h "$f" 2> /dev/null)" = 1 ] || continue
+        chown -h consoled:console "$f" 2> /dev/null
+    done
+    # What a power cut or a kill left of a save (a temporary file never given its name; one of
+    # the users' holds their password hashes) or of a restore (its folder .restore-XXXXXX, with
+    # the users and perhaps the TLS key). Not while the service runs (a second start): they may
+    # be in use. (A con-users at this very moment would fail and say so; its file is untouched.)
+    # rm removes a link itself, never what it names; any other folder stays.
+    if ! running $(cat "$PIDFILE" 2> /dev/null); then
+        for f in "$STATE"/.*-??????; do
+            if [ -L "$f" ] || [ -f "$f" ]; then
+                rm -f "$f"
+            elif [ -d "$f" ]; then
+                case "${f##*/}" in .restore-??????) rm -rf "$f" ;; esac
+            fi
+        done
+    fi
+    uplink_dirs
+    uplink_shut_out
+    uplink_move
+    install -d -o consoled -g console -m 0750 "$LOGS"
+    # The ports' devices, which devtmpfs makes root's alone: the service's account opens them
+    # through the group dialout. As the service counts them: from FIRST until one is missing,
+    # at most 48.
+    n=$FIRST
+    i=0
+    while [ $i -lt 48 ]; do
+        dev=${PORTS%%\%d*}$n${PORTS#*%d}
+        [ -e "$dev" ] || break
+        chgrp dialout "$dev" && chmod 0660 "$dev"
+        n=$((n + 1))
+        i=$((i + 1))
+    done
+    install -d -m 0755 "$RUN" "$RUN/accounts"
+    rm -f "$RUN/console.stopped" "$RUN/console.saved" "$RUN/uplink.held" "$RUN/uplink.room" # con-uplink may run again (console-sync's first round, or below)
+    install -d -o consoled -g console -m 0750 "$RUN/console"
+    install -d -o consoled -g lighttpd -m 0750 "$RUN/web"
+    install -d -o consoled -g console -m 0700 "$RUN/pushed" # the users that mothership gave, in clear
+    if why=$("$BIN" -state "$STATE" -accounts-out "$RUN/accounts" accounts 2>&1); then
+        [ -z "$why" ] || say "$why"
+    else
+        say "the users were not written out as system accounts ($why): SSH to the ports lets no one in"
+    fi
+    # Whatever was written replaces the image's own accounts.
+    [ -s "$RUN/accounts/shadow" ] && { mountpoint -q "$ACCOUNTS_MNT" || mount --bind "$RUN/accounts" "$ACCOUNTS_MNT"; }
+    "$SYNC" boot > /dev/null 2>&1 < /dev/null
+    # The port logs start in RAM (LOGS): at most 2 MB of earlier days' files (-logs-max; Go's
+    # default of 512 MB would fill a 64 MB unit). con-usb lays the internal USB drive's folder
+    # over it as soon as the drive is in use, with a limit of its own (LOGS/.logs-max), and
+    # takes it away if the drive fails; the service follows by itself. Today's files are never
+    # removed (Go's rule); in RAM the service keeps the last 64 KiB of each port's and system's,
+    # 4 MiB in all.
+    # The systems reached through a TCP port of the unit (console-sync keeps the programs running): only
+    # in an image that has them.
+    ports=""
+    if [ -x "$PROXYD" ] && [ -x "$PROXYDIAL" ]; then ports="-proxy-dir $RUN/proxy"; fi
+    # Kept from the kernel's choice when memory runs out, with the loop that starts it again and
+    # its logger; the service makes what it starts ordinary (sysproc.h). What a session has
+    # comes from inetd and sshd, outside this subshell.
+    (
+        { echo "$OOM" > /proc/self/oom_score_adj; } 2> /dev/null
+        while :; do
+            # shellcheck disable=SC2086 # none, or an option and its value
+            "$BIN" -state "$STATE" -ports "$PORTS" -first "$FIRST" \
+                -attach-socket "$RUN/console/attach.sock" -mothership-socket "$RUN/mothership/mothership.sock" \
+                -uplink-user uplink -uplink-state "$UPSTATE" -uplink-status "$RUN/uplink/uplink.json" \
+                -web-socket "$WEBSOCK" -web-files "$WEB_FILES" \
+                -user consoled -ended "$RUN/console/ended" -logs "$LOGS" -logs-max 2 $ports 2>&1 | logger -t consoled
+            # Its runner (uprun.c) ends with it, unless its account has stopped it.
+            "$FILES" end runner > /dev/null 2>&1
+            sleep 5
+        done
+    ) > /dev/null 2>&1 < /dev/null &
+    echo $! > "$PIDFILE"
+    (
+        i=0
+        while [ ! -S "$WEBSOCK" ] && [ $i -lt "$WEB_WAIT" ]; do
+            sleep 1
+            i=$((i + 1))
+        done
+        if [ ! -f "$PIDFILE" ]; then
+            : # stopped meanwhile (con-flash, say, which stopped lighttpd too)
+        elif [ -S "$WEBSOCK" ]; then
+            "$S60" restart > /dev/null 2>&1
+        else
+            say "no web socket at $WEBSOCK after $WEB_WAIT s: lighttpd not started again (it answers 503 until the service is there)"
+        fi
+    ) > /dev/null 2>&1 < /dev/null &
+    sync_loop > /dev/null 2>&1 < /dev/null &
+    echo $! > "$RUN/console-sync-loop.pid"
+    if why=$("$BIN" -state "$STATE" -ports "$PORTS" -first "$FIRST" listeners "$RUN/inetd.conf" "$RUN/ssh-ports" 2>&1); then :; else
+        say "the SSH listeners were not made from the port settings ($why): SSH on 3001 to 3048"
+    fi
+    # inetd always reads $RUN/inetd.conf, so that console-sync's later lists reach it; when
+    # none could be made, it starts as a copy of the image's (3001 to 3048).
+    [ -s "$RUN/inetd.conf" ] || cp "${CON_NG_INETD_IMAGE:-/etc/inetd.conf}" "$RUN/inetd.conf"
+    locked uplink
+    # -R: past so many connections to a port in a minute inetd closes that port to everybody, for
+    # up to a minute; so many that it takes a real flood. ssh-gate limits what they hold.
+    if "$INETD" -R 600 "$RUN/inetd.conf"; then
+        : > "$RUN/inetd.started" # from now on console-sync starts it again when it has ended
+        say "SSH to the device ports as their settings say ($RUN/inetd.conf)"
+    else
+        say "inetd did not start: no SSH to the device ports"
+    fi
+}
+
+stop() {
+    # First: no run of uplink starts con-uplink from now on (one may be waiting for the lock).
+    : > "$RUN/console.stopped" 2> /dev/null
+    rm -f "$RUN/inetd.started"
+    locked uplink_stop others 2> /dev/null
+    pids="$(named "$PIDFILE" S70console) $(named "$RUN/console-sync-loop.pid" S70console) $(uplink_pids)"
+    # console-sync ends by itself, at console.stopped; a TERM would end it inside a round. (No
+    # room for the file: then that.)
+    sync_pid=$(named "$RUN/console-sync.pid" "$SYNC")
+    [ -e "$RUN/console.stopped" ] || pids="$pids $sync_pid"
+    # The service itself, by its command line (it has an attach socket): never a command of
+    # the same program running meanwhile (con-users, listeners), nor a service on another state
+    # directory (on the machine that runs the tests, another test's).
+    service=""
+    for p in "$PROC"/[0-9]*; do
+        case "$({ tr '\0' ' ' < "$p/cmdline"; } 2> /dev/null)" in
+        *con-consoled\ -state\ "$STATE"\ *-attach-socket\ *) service="$service ${p##*/}" ;;
+        esac
+    done
+    # Which of them is the service itself: not a child that has its command line because it has not become
+    # another program (yet, or ever: the C service's two for con-uplink, uprun.c). One that is gone
+    # already was not asked to end.
+    asked=""
+    for p in $service; do
+        up=$(sed -n 's/^PPid:[[:space:]]*//p' "$PROC/$p/status" 2> /dev/null)
+        case "$service " in *" ${up:-$p} "*) ;; *) asked="$asked $p" ;; esac
+    done
+    [ -z "$service" ] || rm -f "$RUN/console.saved" # (what is said of this one: at the end)
+    # shellcheck disable=SC2086
+    [ -n "$pids$service" ] && kill $pids $service 2> /dev/null
+    # From here on each with its start: they are waited for, and one that has ended may have given its number away.
+    # shellcheck disable=SC2086
+    pids=$(with_start $pids $sync_pid) service=$(with_start $service)
+    # (console-sync.pid stays until it has ended: con-crypto default waits for its last round)
+    rm -f "$PIDFILE" "$RUN/console-sync-loop.pid"
+    # Until they have ended. The service writes its last saves (each may wait some seconds for
+    # the flash to erase) and its port logs as it ends: at most STOP_WAIT s, then it is killed,
+    # and stop goes on when it is gone (at most 10 s more: a process inside a write to the
+    # flash ends when that is done), so that nothing is written to a state con-reset empties.
+    # Killed, it loses the port logs' last lines and the activity lines not yet written (32 KiB
+    # at most): it finishes the saves first.
+    # console-sync ends its round: at most 10 s.
+    i=0
+    while [ $i -lt "$STOP_WAIT" ]; do
+        # shellcheck disable=SC2086
+        if running $service; then :; elif [ $i -ge 10 ] || ! running $pids; then break; fi
+        sleep 1
+        i=$((i + 1))
+    done
+    rm -f "$RUN/console-sync.pid"
+    # shellcheck disable=SC2086
+    if running $service; then
+        for p in $service; do ! running "$p" || kill -9 "${p%%:*}" 2> /dev/null; done
+        say "the service did not end in $STOP_WAIT s: killed"
+        i=0
+        while running $service && [ $i -lt 10 ]; do
+            sleep 1
+            i=$((i + 1))
+        done
+        running $service && say "the service is still there (inside a write to the flash?): its last write may still come"
+    fi
+    "$SYNC" proxies-stop > /dev/null 2>&1 < /dev/null
+    # LLDP and CDP: the last frames, by which the neighbours forget this unit (before a restart,
+    # a shutdown or a write to the flash, all of which stop this first).
+    "$SYNC" bye > /dev/null 2>&1 < /dev/null
+    # The recovery file server's store: nothing starts it again now.
+    [ ! -x "$RSTORE" ] || "$RSTORE" stop > /dev/null 2>&1 < /dev/null
+    # What is left of con-uplink's account, whatever it is, does not get a choice.
+    why=$("$FILES" -limit 20 end all 2>&1) || say "ALERT con-uplink's account: $why"
+    # For a safe shutdown (con-power's note, which con-hold tells if it stays): the service has said,
+    # with its number, that it came through to its end, everything written. Killed, hung or gone, it has
+    # not; nor may one that an earlier stop has left speak for a later one: with two there, nobody
+    # does. What its logs could not write it says on a second line, which then is the note. (Only words
+    # and labels: the file is in the service's own folder, and what is read is shown on the console.)
+    # Kept in console.saved for a stop that finds none (stopped by hand before).
+    asked=${asked# }
+    if [ -n "$asked" ] && [ -f "$RUN/console/ended" ]; then
+        said=$(head -c 400 "$RUN/console/ended" 2> /dev/null)
+        why=$(printf '%s\n' "$said" | sed -n '2s/^the last lines of [A-Za-z0-9 ,:-]*$/&/p')
+        if [ "$(printf '%s\n' "$said" | head -n 1)" != "$asked" ]; then :
+        elif [ "$said" = "$asked" ]; then : > "$RUN/console.saved"
+        elif [ -n "$why" ]; then echo "$why" > "$RUN/console.saved" || rm -f "$RUN/console.saved"
+        fi
+    fi
+    if [ -s "$RUN/console.saved" ]; then
+        [ ! -e "$RUN/power-due/service" ] || cat "$RUN/console.saved" > "$RUN/power-due/service"
+    elif [ -e "$RUN/console.saved" ]; then
+        rm -f "$RUN/power-due/service"
+    fi
+    "$KILLALL" inetd 2> /dev/null
+    return 0
+}
+
+case "$1" in
+start) start ;;
+stop) stop ;;
+restart) stop; sleep 1; start ;;
+uplink)
+    # Run after a join or a leave, which have succeeded: not being able to match here is no
+    # failure (the next start of the service matches).
+    if [ ! -d "$STATE" ]; then
+        echo "console: the console service's state is not there: con-uplink is not started or stopped (the next start matches the enrolment)"
+    else
+        [ ! -e "$RUN/console.stopped" ] || echo "console: the console service is stopped: con-uplink is not started (the next start matches the enrolment)"
+        locked uplink
+    fi
+    exit 0
+    ;;
+uplink-loop) uplink_loop ;;
+uplink-clean) # console-sync's, when there is too much in con-uplink's directory ($2), or too little room
+    why=${2:-}
+    locked uplink_clean
+    ;;
+*) echo "Usage: $0 {start|stop|restart|uplink}"; exit 1 ;;
+esac

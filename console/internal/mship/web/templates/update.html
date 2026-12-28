@@ -1,0 +1,42 @@
+{{template "head" .Title}}
+<body class="admin">
+{{template "top" .}}
+<main>
+<nav class="path" aria-label="Path"><a href="/updates">Updates</a> <span class="sep">›</span> {{.Job.Label}}</nav>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<h2>Update to {{.Job.Label}}</h2>
+<p>State: <strong id="jobstate">{{.State}}</strong></p>
+<p class="dim">Started {{stamp .Job.At}} by {{.Job.ByName}}, for the {{family .Job.Family}}. Restarts from {{stamp .Job.From}} until {{stamp .Job.Until}}{{if .Job.Idle}}, and not while somebody is on a unit's ports{{end}}. Now: {{.Now}}.{{range .Job.Parts}}<br>SHA-256 of the {{.Kind}}: <code>{{.SHA256}}</code>{{end}}</p>
+<table class="ports" id="jobunits" data-job="{{.Job.ID}}"{{if .Job.Ended}} data-ended="yes"{{end}}>
+<thead><tr><th>Unit</th><th>State</th><th></th></tr></thead>
+<tbody>
+{{range .Job.Shown}}<tr{{if .Bad}} class="bad"{{end}}><td><a href="/d/{{.ID}}">{{.Name}}</a></td><td>{{.State}}</td><td{{if .Red}} class="error"{{end}}>{{.Text}}</td></tr>
+{{end}}</tbody>
+</table>
+{{if .Job.Hidden}}<p class="dim">And {{.Job.Hidden}} on branches that you do not administer.</p>{{end}}
+{{if and .Job.Mine (not .Job.Ended)}}
+{{if .Job.Stop}}<h3>Go on</h3>
+<form class="newform" method="post" action="/updates/{{.Job.ID}}/resume">
+<p class="dim">Without the units that failed. The next one goes alone first, if none has run well yet.</p>
+<label>Your password <input type="password" name="password" autocomplete="current-password" required></label>
+{{if .Code}}<label>TOTP code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+{{end}}<button type="submit">Go on</button>
+</form>
+{{end}}<h3>Another window</h3>
+<form class="newform" method="post" action="/updates/{{.Job.ID}}/window">
+<label>Restarts from (UTC) <input type="datetime-local" name="from" value="{{.From}}" required></label>
+<label>until (UTC) <input type="datetime-local" name="until" value="{{.Until}}" required></label>
+<label>Your password <input type="password" name="password" autocomplete="current-password" required></label>
+{{if .Code}}<label>TOTP code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+{{end}}<button type="submit">Set the window</button>
+</form>
+<h3>End</h3>
+<form class="newform" method="post" action="/updates/{{.Job.ID}}/end">
+<p class="dim">Nothing more is sent or restarted. A unit that has been asked to restart already goes through with it.</p>
+<button class="danger" type="submit">End the update</button>
+</form>
+{{end}}
+</main>
+<script src="{{static "/static/updates.js"}}" defer></script>
+</body>
+</html>

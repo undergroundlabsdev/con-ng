@@ -35,7 +35,7 @@ type deviceData struct {
 	Hello    *link.Hello  `json:"hello"`
 	Health   *link.Health `json:"health"`
 	HealthAt *time.Time   `json:"health_at,omitempty"`
-	Code     string       `json:"code"` // the enrolment code's state, in words
+	Code     string       `json:"code"` // the join code's state, in words
 	// Policy is the unit's policy for mothership as mothership takes it (nil before the
 	// first hello): what the unit sent, or the closed policy when it sent none or one that
 	// is not a policy, which PolicyNote then says.
@@ -108,11 +108,11 @@ func (s *Server) deviceOf(v *store.View, me, id string) (deviceData, bool) {
 	}
 	switch {
 	case d.Enrolled:
-		out.Code = "spent: the unit is enrolled"
+		out.Code = "used: the unit has joined"
 	case d.CodeHash != "" && now.Before(d.CodeExpires):
 		out.Code = "waiting for the unit; good until " + stamp(d.CodeExpires)
 	default:
-		out.Code = "spent or expired before the unit enrolled: give the device a new join code"
+		out.Code = "used up or expired before the unit joined: give it a new join code"
 	}
 	return out, true
 }
@@ -176,7 +176,7 @@ func (s *Server) devicesPage(w http.ResponseWriter, r *http.Request, me string) 
 }
 
 // addDevice adds a unit (form name and branch, Root when none is given) and shows, this
-// once, its enrolment code with what the unit needs to join.
+// once, its join code with what the unit needs to join.
 func (s *Server) addDevice(w http.ResponseWriter, r *http.Request, me string) {
 	err := form(w, r)
 	id, name := r.PostFormValue("branch"), r.PostFormValue("name")
@@ -191,7 +191,7 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request, me string) {
 	}
 	var code string
 	if err == nil {
-		code, err = s.Reg.AddDevice(me, name, id, s.now())
+		code, err = s.Reg.On(s.saving(r, branchNeed(id))).AddDevice(me, name, id, s.now())
 		err = registryRefusal(err)
 	}
 	if err != nil {
@@ -208,7 +208,7 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request, me string) {
 	render(w, http.StatusOK, "added.html", map[string]any{
 		"Me": s.viewerOf(me), "Name": name, "ID": devID, "Branch": id, "Where": where, "Code": code,
 		"Address": s.LinkAddress, "Fingerprint": s.CAFingerprint,
-		"Join": JoinCommand(s.LinkAddress, name, code, s.CAFingerprint),
+		"Join": JoinCommand(s.LinkAddress, name, code, s.CAFingerprint), "Opengear": JoinOpengear,
 	})
 }
 
@@ -226,13 +226,14 @@ func (s *Server) deviceView(w http.ResponseWriter, r *http.Request, status int, 
 		if dd.Hello != nil {
 			unitPorts = dd.Hello.Unit.Ports
 		}
-		data["PortTags"], data["MaxPort"] = portTagRows(v, dd.device, unitPorts), tags.MaxPort
+		data["PortTags"], data["MaxPort"] = append(portTagRows(v, dd.device, unitPorts), s.usbTagRows(v, dd.device)...), tags.MaxPort
 		if dd.level < rights.Admin {
 			return
 		}
 		// Where it may be: the branches the user administers, its own among them.
 		data["Targets"] = adminBranches(v, me)
 		data["Current"] = dd.Branch
+		data["People"] = unitPeople(v, dd.device)
 	})
 	if !ok {
 		http.NotFound(w, r)
@@ -244,7 +245,11 @@ func (s *Server) deviceView(w http.ResponseWriter, r *http.Request, status int, 
 	// the person's rights and the unit's answer again) at once and every 5 s. A unit whose
 	// link is half dead holds up nothing of the page.
 	o := offerOf(dd.level, s.Reg.Live(id))
-	data["Offer"], data["Asking"] = o, o.Level != mpolicy.None
+	data["Offer"], data["Asking"] = o, o.ask() != mpolicy.None
+	live := s.Reg.Live(id)
+	data["NoRestart"], data["Restarting"] = noRestart(live), s.restartState(id, live)
+	data["Joined"] = joinedText(dd.device)
+	data["UnitUsers"] = unitUsersText(dd.device, live)
 	render(w, status, "device.html", data)
 }
 
@@ -303,7 +308,7 @@ func (s *Server) renameDevice(w http.ResponseWriter, r *http.Request, me string)
 	err := form(w, r)
 	name := r.PostFormValue("name")
 	if err == nil {
-		err = registryRefusal(s.Reg.RenameDevice(me, id, name))
+		err = registryRefusal(s.Reg.On(s.saving(r)).RenameDevice(me, id, name))
 	}
 	s.deviceDone(w, r, me, id, err, "device "+d.Name+" renamed to "+name, "/d/"+id)
 }
@@ -318,7 +323,7 @@ func (s *Server) moveDevice(w http.ResponseWriter, r *http.Request, me string) {
 	err := form(w, r)
 	to := r.PostFormValue("branch")
 	if err == nil {
-		err = refusal(rights.MoveDevice(s.DB, me, id, to))
+		err = refusal(rights.MoveDevice(s.saving(r), me, id, to))
 	}
 	s.deviceDone(w, r, me, id, err, fmt.Sprintf("device %s moved to %s", d.Name, s.branchName(to)), "/d/"+id)
 }
@@ -339,12 +344,12 @@ func (s *Server) removeDevice(w http.ResponseWriter, r *http.Request, me string)
 		err = badForm("Tick the box to confirm the removal.")
 	}
 	if err == nil {
-		err = registryRefusal(s.Reg.RemoveDevice(me, id))
+		err = registryRefusal(s.Reg.On(s.saving(r)).RemoveDevice(me, id))
 	}
 	s.deviceDone(w, r, me, id, err, "device "+d.Name+" removed", "/b/"+d.Branch)
 }
 
-// newJoinCode withdraws the device's certificate (its link ends) and shows a new enrolment
+// newJoinCode withdraws the device's certificate (its link ends) and shows a new join
 // code once, as adding a device does, for the unit to join again as the same device.
 func (s *Server) newJoinCode(w http.ResponseWriter, r *http.Request, me string) {
 	id := r.PathValue("id")
@@ -363,7 +368,7 @@ func (s *Server) newJoinCode(w http.ResponseWriter, r *http.Request, me string) 
 	}
 	var code string
 	if err == nil {
-		code, err = s.Reg.NewJoinCode(me, id, s.now())
+		code, err = s.Reg.On(s.saving(r)).NewJoinCode(me, id, s.now())
 		err = registryRefusal(err)
 	}
 	if err != nil {
@@ -380,7 +385,7 @@ func (s *Server) newJoinCode(w http.ResponseWriter, r *http.Request, me string) 
 	render(w, http.StatusOK, "added.html", map[string]any{
 		"Me": s.viewerOf(me), "Name": d.Name, "ID": id, "Branch": d.Branch, "Where": where, "Code": code,
 		"Again": true, "Address": s.LinkAddress, "Fingerprint": s.CAFingerprint,
-		"Join": JoinCommand(s.LinkAddress, d.Name, code, s.CAFingerprint),
+		"Join": JoinCommand(s.LinkAddress, d.Name, code, s.CAFingerprint), "Opengear": JoinOpengear,
 	})
 }
 

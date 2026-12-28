@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 
 	"con-ng/console/internal/mpolicy"
 	"con-ng/console/internal/mship/bookmarks"
 	"con-ng/console/internal/mship/store"
+	"con-ng/console/internal/portlabel"
 )
 
 // Bookmarks (mothership layout design, point 4): GET /api/bookmarks lists the person's
@@ -26,6 +26,7 @@ type bookmarkJSON struct {
 	Device string    `json:"device"`
 	Unit   string    `json:"unit"`
 	Port   int       `json:"port"`
+	USB    string    `json:"usb,omitempty"` // a USB console's id: pages name it by that ("usb-ID")
 	Label  string    `json:"label"`
 	Online bool      `json:"online"`
 	State  string    `json:"state"`
@@ -34,6 +35,9 @@ type bookmarkJSON struct {
 	Tags   []tagJSON `json:"tags"`
 }
 
+// Ref is the port in addresses.
+func (b bookmarkJSON) Ref() string { return portRef(b.Port, b.USB) }
+
 type tagJSON struct {
 	Name  string `json:"name"`
 	Color string `json:"color"`
@@ -41,28 +45,31 @@ type tagJSON struct {
 }
 
 // portLabel is the label of a port: "Device – Port name (N)", with "port N" for the name
-// of a port that has none.
+// of a port that has none; a defined system's N is its label, NET-A to NET-P (portlabel),
+// so that a serial port and a system of one name are told apart.
 func portLabel(device string, n int, name string) string {
 	if name == "" {
-		name = "port " + strconv.Itoa(n)
+		name = portlabel.Called(n)
 	}
-	return device + " – " + name + " (" + strconv.Itoa(n) + ")"
+	return device + " – " + name + " (" + portlabel.Label(n) + ")"
 }
 
 // cachedPortName is the name of a port from a fresh answer in the ports cache (any
 // level), "" when there is none: it never asks the unit. It looks the device's entries up
-// by their keys (unitPorts's: device id, a space, the level), not by scanning the cache.
+// by their keys (unitPorts's: portsKey), not by scanning the cache.
 func (s *Server) cachedPortName(deviceID string, n int) string {
 	now := s.now()
 	s.portsMu.Lock()
 	defer s.portsMu.Unlock()
-	for _, l := range []mpolicy.Level{mpolicy.Manage, mpolicy.Use, mpolicy.Watch} {
-		e, ok := s.portsCache[deviceID+" "+l.String()]
-		if !ok || e.at.IsZero() || e.err != nil || now.Sub(e.at) >= portsFresh {
-			continue
-		}
-		if n >= 1 && n <= len(e.ports) && e.ports[n-1].Name != "" {
-			return e.ports[n-1].Name
+	for _, l := range []mpolicy.Level{mpolicy.Manage, mpolicy.Use, mpolicy.Watch, mpolicy.None} {
+		for _, sys := range []mpolicy.Level{mpolicy.None, mpolicy.Use, mpolicy.Watch} {
+			e, ok := s.portsCache[portsKey(deviceID, l, sys)]
+			if !ok || e.at.IsZero() || e.err != nil || now.Sub(e.at) >= portsFresh {
+				continue
+			}
+			if p, ok := portByNumber(e.ports, n); ok && p.Name != "" {
+				return p.Name
+			}
 		}
 	}
 	return ""
@@ -73,23 +80,30 @@ func (s *Server) cachedPortName(deviceID string, n int) string {
 // (not ask: only answers fresh in the ports cache, so that the page never waits on a unit).
 func (s *Server) bookmarkList(me string, ask bool) []bookmarkJSON {
 	var marks []store.Bookmark
+	var usb []store.USBBookmark
 	units := map[string]unitView{}
 	var order []unitView
 	open := s.openPorts()
 	s.DB.View(func(v *store.View) {
 		sc := scopeOf(v, me)
-		marks = bookmarks.Visible(v, me)
-		for _, b := range marks {
-			if _, ok := units[b.Device]; ok {
-				continue
+		marks, usb = bookmarks.Visible(v, me), bookmarks.VisibleUSB(v, me)
+		add := func(id string) {
+			if _, ok := units[id]; ok {
+				return
 			}
-			d, ok := v.Device(b.Device)
+			d, ok := v.Device(id)
 			if !ok {
-				continue
+				return
 			}
-			u := unitViewOf(v, sc, d, s.Reg.Live(d.ID), nil, open[d.ID])
+			u := unitViewOf(v, sc, d, s.Reg.Live(d.ID), portMarks{}, open[d.ID])
 			units[d.ID] = u
 			order = append(order, u)
+		}
+		for _, b := range marks {
+			add(b.Device)
+		}
+		for _, b := range usb {
+			add(b.Device)
 		}
 	})
 	var answers map[string]portsAnswer
@@ -108,6 +122,14 @@ func (s *Server) bookmarkList(me string, ask bool) []bookmarkJSON {
 		p := s.bookmarkPort(u, a, got, b.Port)
 		out = append(out, bookmarkJSON{Device: u.d.ID, Unit: u.d.Name, Port: b.Port, Label: p.Label,
 			Online: u.live.Online, State: p.State, Alert: p.Alert, Access: p.Access, Tags: p.Tags})
+	}
+	for _, b := range usb { // those that are there now, after the others
+		u := units[b.Device]
+		a, got := answers[b.Device]
+		if p, ok := u.usbPortOf(a, got, b.USB); ok {
+			out = append(out, bookmarkJSON{Device: u.d.ID, Unit: u.d.Name, Port: p.N, USB: p.USB, Label: p.Label,
+				Online: u.live.Online, State: p.State, Alert: p.Alert, Access: p.Access, Tags: p.Tags})
+		}
 	}
 	return out
 }
@@ -134,7 +156,7 @@ func (s *Server) cachedAnswers(asks map[string]constDevice) map[string]portsAnsw
 	s.portsMu.Lock()
 	defer s.portsMu.Unlock()
 	for id, d := range asks {
-		e, ok := s.portsCache[id+" "+d.level.String()]
+		e, ok := s.portsCache[portsKey(id, d.serial, d.systems)]
 		if ok && !e.at.IsZero() && now.Sub(e.at) < portsFresh {
 			out[id] = portsAnswer{e.ports, e.err}
 		}
@@ -154,28 +176,36 @@ func (s *Server) pinnedList(w http.ResponseWriter, r *http.Request, me string) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// bookmarksSet is POST /api/bookmarks with {"device":ID,"port":N,"on":bool}: 204, or 400
+// bookmarksSet is POST /api/bookmarks with {"device":ID,"port":N,"on":bool}, a USB console's port
+// being "usb-ID": 204, or 400
 // with the reason (403 for a request not from mothership's own pages).
 func (s *Server) bookmarksSet(w http.ResponseWriter, r *http.Request, me string) {
-	if !sameOrigin(r) {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "This must be sent from mothership's own pages."})
-		return
-	}
 	var req struct {
-		Device string `json:"device"`
-		Port   int    `json:"port"`
-		On     bool   `json:"on"`
+		Device string   `json:"device"`
+		Port   jsonPort `json:"port"`
+		On     bool     `json:"on"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil || req.Device == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "That is not a bookmark: it needs a unit, a port and on or off."})
 		return
 	}
-	switch err := bookmarks.Set(s.DB, me, req.Device, req.Port, req.On); {
+	set := func() error { return bookmarks.Set(s.saving(r), me, req.Device, req.Port.n, req.On) }
+	if usb := req.Port.usb; usb != "" {
+		if d, l, ok := s.deviceLevel(me, req.Device); ok && req.On {
+			o := offerOf(l, s.Reg.Live(d.ID))
+			if _, err := s.findUSB(d.ID, s.nameOf(me), o, usb); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": sentence(unitText(err.Error()))})
+				return
+			}
+		}
+		set = func() error { return bookmarks.SetUSB(s.saving(r), me, req.Device, usb, req.On) }
+	}
+	switch err := set(); {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, bookmarks.ErrTooMany), errors.Is(err, bookmarks.ErrBadPort),
+	case errors.Is(err, bookmarks.ErrTooMany), errors.Is(err, bookmarks.ErrBadPort), errors.Is(err, bookmarks.ErrNoUSB),
 		errors.Is(err, bookmarks.ErrNoDevice), errors.Is(err, bookmarks.ErrNoRights):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	default:

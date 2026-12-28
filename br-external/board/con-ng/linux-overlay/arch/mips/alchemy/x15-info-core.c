@@ -28,3 +28,22 @@ int x15_info_parse(const unsigned char *blk, const unsigned char *mac, struct x1
 	in->hardware_revision = le32(blk + X15_INFO_HWREV_OFF);
 	return 0;
 }
+
+enum x15_supplies x15_info_supplies(const struct x15_info *in)
+{
+	if (!in)
+		return X15_SUPPLIES_SINGLE;
+	switch (in->model) {
+	case 4 ... 6: case 11: case 18: case 20: case 22: case 24:
+	case 34: case 36: case 38: case 40: case 52 ... 54: case 59:
+	case 66: case 68: case 70: case 72: case 82: case 84: case 86: case 88:
+	case 102 ... 105: case 112: case 113:
+		return X15_SUPPLIES_AC;
+	case 7 ... 9: case 12: case 25 ... 28: case 41 ... 44: case 55 ... 57: case 60:
+	case 73 ... 76: case 89 ... 92: case 106 ... 109: case 114: case 115:
+		return X15_SUPPLIES_DC;
+	case 97:
+		return X15_SUPPLIES_INLETS;
+	}
+	return X15_SUPPLIES_SINGLE;
+}

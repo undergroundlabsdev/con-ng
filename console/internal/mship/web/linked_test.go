@@ -52,7 +52,7 @@ func (f *fixture) linkedUnit(name string) *linkedUnit {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ls := &linkserver.Server{Reg: f.reg, DB: f.db, CA: authority, Cert: cert, Logf: t.Logf}
+	ls := &linkserver.Server{Reg: f.reg, DB: f.db, CA: authority, Cert: cert, Logf: logTo(t)}
 	f.reg.OnRemove = ls.Drop
 	f.srv.Units = ls
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

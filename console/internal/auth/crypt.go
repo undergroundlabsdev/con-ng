@@ -11,6 +11,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // Passwords are kept as SHA-512 crypt hashes ("$6$..."), the form the system's own account
@@ -66,8 +67,12 @@ func VerifyPassword(hash, password string) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(hash)) == 1
 }
 
+// crypts counts the hashes computed, for the tests that a login costs one, whoever it is for.
+var crypts atomic.Int64
+
 // crypt512 computes the hash of password for a setting "$6$[rounds=N$]salt".
 func crypt512(password, setting string) (string, error) {
+	crypts.Add(1)
 	if !strings.HasPrefix(setting, "$6$") {
 		return "", errBadHash
 	}

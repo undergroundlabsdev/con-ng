@@ -1,0 +1,1 @@
+{"ports":[{"n":2,"line":{"baud":9600,"data_bits":8,"parity":"N","stop_bits":1},"ssh_off":true},{"n":3,"line":{"baud":9600,"data_bits":8,"parity":"N","stop_bits":1},"ssh_port":4000}]}

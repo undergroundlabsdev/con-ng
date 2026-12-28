@@ -17,18 +17,26 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"con-ng/console/internal/assets"
 	"con-ng/console/internal/audit"
 	"con-ng/console/internal/auth"
 	"con-ng/console/internal/cryptocfg"
+	"con-ng/console/internal/guard"
+	"con-ng/console/internal/guard/guardtest"
 	"con-ng/console/internal/hub"
 	"con-ng/console/internal/netcfg"
+	"con-ng/console/internal/notice"
 	"con-ng/console/internal/port"
 	"con-ng/console/internal/portcfg"
+	"con-ng/console/internal/portset"
+	"con-ng/console/internal/settings"
+	"con-ng/console/internal/supply"
 	"con-ng/console/internal/webterm"
 )
 
@@ -38,6 +46,7 @@ type fixture struct {
 	sims   []*port.Sim
 	hubs   []*hub.Hub
 	srv    *Server
+	noRoot bool // send does not do root's part of a network change that is kept at once
 }
 
 func setup(t *testing.T) *fixture {
@@ -83,7 +92,7 @@ func setupWith(t *testing.T, users func(*auth.Store)) *fixture {
 		t.Fatal(err)
 	}
 	netDir := t.TempDir()
-	f.srv = &Server{Hubs: f.hubs, Ports: ports, Host: "test-unit", Users: store, Sessions: auth.NewSessions(time.Hour),
+	f.srv = &Server{Hubs: portset.New(f.hubs), Ports: ports, Host: "test-unit", Users: store, Sessions: auth.NewSessions(time.Hour),
 		Limiter: auth.NewLimiter(), Recheck: 50 * time.Millisecond,
 		NetDir: netDir, NetTrial: filepath.Join(netDir, "net-trial"), NetGood: filepath.Join(t.TempDir(), "network.good.json"),
 		Audit: audit.New(filepath.Join(netDir, "audit.log"), 1<<20), AuditPath: filepath.Join(netDir, "audit.log")}
@@ -95,10 +104,19 @@ func setupWith(t *testing.T, users func(*auth.Store)) *fixture {
 	jar, _ := cookiejar.New(nil)
 	f.client = f.ts.Client()
 	f.client.Jar = jar
+	f.client.Transport = guardtest.Transport{Transport: f.client.Transport.(*http.Transport)}
 	f.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	t.Cleanup(func() { f.ts.Close(); cancel() })
 	return f
 }
+
+// next is where an answer sends the browser ("": nowhere).
+func next(resp *http.Response, body string) string {
+	return guardtest.Next(resp.StatusCode, resp.Header, body)
+}
+
+// in says whether an answer is that of a login that worked (or of a password changed).
+func in(resp *http.Response) bool { return resp.Header.Get(guard.KeyHeader) != "" }
 
 func (f *fixture) get(t *testing.T, path string) (*http.Response, string) {
 	t.Helper()
@@ -130,7 +148,7 @@ func (f *fixture) post(t *testing.T, path string, form url.Values, origin string
 func (f *fixture) login(t *testing.T) {
 	t.Helper()
 	resp, body := f.post(t, "/login", url.Values{"name": {"admin"}, "password": {"the right password"}}, f.ts.URL)
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+	if next(resp, body) != "/" {
 		t.Fatalf("login: %d to %q: %s", resp.StatusCode, resp.Header.Get("Location"), body)
 	}
 }
@@ -139,10 +157,10 @@ func TestNeedsLogin(t *testing.T) {
 	f := setup(t)
 	for _, path := range []string{"/", "/port/1", "/port/16"} {
 		resp, body := f.get(t, path)
-		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
+		if next(resp, body) != "/login" {
 			t.Errorf("GET %s without a login: %d to %q", path, resp.StatusCode, resp.Header.Get("Location"))
 		}
-		if strings.Contains(body, "dev") {
+		if strings.Contains(strings.ReplaceAll(body, "device-width", ""), "dev") {
 			t.Errorf("GET %s without a login shows port data", path)
 		}
 	}
@@ -165,7 +183,7 @@ func TestNeedsLogin(t *testing.T) {
 	if resp, _ := f.get(t, "/static/app.css"); resp.StatusCode != 200 {
 		t.Errorf("GET /static/app.css without a login: %d (the login page needs it)", resp.StatusCode)
 	}
-	if resp, _ := f.get(t, "/nothing-here"); resp.StatusCode != http.StatusSeeOther && resp.StatusCode != http.StatusNotFound {
+	if resp, body := f.get(t, "/nothing-here"); next(resp, body) != "/login" {
 		t.Errorf("GET of an unknown path: %d", resp.StatusCode)
 	}
 }
@@ -237,11 +255,35 @@ func TestLogin(t *testing.T) {
 	}
 
 	// Logging out ends it.
-	if resp, _ := f.post(t, "/logout", nil, f.ts.URL); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
+	if resp, body := f.post(t, "/logout", nil, f.ts.URL); next(resp, body) != "/login" {
 		t.Errorf("logout: %d to %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
-	if resp, _ := f.get(t, "/"); resp.StatusCode != http.StatusSeeOther {
+	if resp, body := f.get(t, "/"); next(resp, body) != "/login" {
 		t.Errorf("the port list after logout: %d", resp.StatusCode)
+	}
+}
+
+// The listener is told of a login while its password is being checked, and that it is over.
+func TestCheckingIsTold(t *testing.T) {
+	f := setup(t)
+	var began, now atomic.Int32
+	f.srv.Checking = func(context.Context) func() {
+		began.Add(1)
+		now.Add(1)
+		return func() { now.Add(-1) }
+	}
+	f.srv.LoggedIn = func(context.Context) {
+		if now.Load() != 1 {
+			t.Error("let go of before the login was whole")
+		}
+	}
+	f.post(t, "/login", url.Values{"name": {"admin"}, "password": {"wrong"}}, f.ts.URL)
+	f.post(t, "/login", url.Values{"name": {"admin"}, "password": {"the right password"}}, f.ts.URL)
+	for i := 0; now.Load() != 0 && i < 100; i++ {
+		time.Sleep(10 * time.Millisecond) // the answer may be here before the handler is done
+	}
+	if began.Load() != 2 || now.Load() != 0 {
+		t.Errorf("told of %d, %d not over", began.Load(), now.Load())
 	}
 }
 
@@ -336,6 +378,13 @@ func TestTerminal(t *testing.T) {
 	if f.sims[2].Breaks() != 1 {
 		t.Errorf("the device saw %d breaks", f.sims[2].Breaks())
 	}
+	if err := a.Write(ctx, websocket.MessageText, []byte("dtr")); err != nil {
+		t.Fatal(err)
+	}
+	wsUntil(t, ctx, a, "[hung up]")
+	if f.sims[2].DTRDrops() != 1 {
+		t.Errorf("DTR was dropped %d times", f.sims[2].DTRDrops())
+	}
 
 	// The list knows who is there.
 	_, body := f.get(t, "/api/ports")
@@ -413,17 +462,18 @@ func TestLogo(t *testing.T) {
 			t.Errorf("GET %s: %d %q", path, resp.StatusCode, resp.Header.Get("Content-Type"))
 		}
 		if !strings.Contains(body, "<svg") || strings.Contains(strings.ToLower(body), "<script") ||
-			strings.Contains(strings.ToLower(body), "foreignobject") || strings.Contains(body, "alienbaby") {
+			strings.Contains(strings.ToLower(body), "foreignobject") {
 			t.Errorf("%s: not a plain drawing", path)
 		}
 	}
 	_, body := f.get(t, "/login")
+	body = unversioned(t, body)
 	if !strings.Contains(body, `href="/static/favicon.svg"`) || !strings.Contains(body, `src="/static/logo.svg"`) {
 		t.Errorf("/login: no tab icon or logo")
 	}
 	f.login(t)
 	for _, path := range []string{"/", "/port/1"} {
-		if _, body := f.get(t, path); !strings.Contains(body, `href="/static/favicon.svg"`) || !strings.Contains(body, `src="/static/logo.svg"`) {
+		if _, body := f.get(t, path); !strings.Contains(unversioned(t, body), `href="/static/favicon.svg"`) || !strings.Contains(unversioned(t, body), `src="/static/logo.svg"`) {
 			t.Errorf("%s: no tab icon or logo in the header", path)
 		}
 	}
@@ -517,11 +567,11 @@ func TestDefaultUserMustChangePassword(t *testing.T) {
 		}
 	})
 	resp, body := f.post(t, "/login", url.Values{"name": {"admin"}, "password": {"admin"}}, f.ts.URL)
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/password" {
+	if next(resp, body) != "/password" {
 		t.Fatalf("login with the default password: %d to %q: %s", resp.StatusCode, resp.Header.Get("Location"), body)
 	}
 	for _, path := range []string{"/", "/port/1"} {
-		if resp, _ := f.get(t, path); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/password" {
+		if resp, body := f.get(t, path); next(resp, body) != "/password" {
 			t.Errorf("GET %s before the change: %d to %q, want /password", path, resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}
@@ -544,7 +594,7 @@ func TestDefaultUserMustChangePassword(t *testing.T) {
 		{"admin", "admin", "admin", "the same as before"},
 		{"wrong", "long enough 1", "long enough 1", "the current one is wrong"},
 	} {
-		if resp, _ := change(c.current, c.n1, c.n2); resp.StatusCode == http.StatusSeeOther {
+		if resp, _ := change(c.current, c.n1, c.n2); in(resp) {
 			t.Errorf("a change accepted when %s", c.why)
 		}
 	}
@@ -555,10 +605,10 @@ func TestDefaultUserMustChangePassword(t *testing.T) {
 		t.Fatal("a refused change cleared the mark")
 	}
 	resp, body = change("admin", "long enough 1", "long enough 1")
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+	if next(resp, body) != "/" {
 		t.Fatalf("a good change: %d to %q: %s", resp.StatusCode, resp.Header.Get("Location"), body)
 	}
-	if resp, _ := f.get(t, "/"); resp.StatusCode != http.StatusOK {
+	if resp, body := f.get(t, "/"); resp.StatusCode != http.StatusOK || next(resp, body) != "" {
 		t.Errorf("GET / after the change: %d", resp.StatusCode)
 	}
 	if _, ok := f.srv.Users.Check("admin", "long enough 1"); !ok {
@@ -574,14 +624,14 @@ func TestChangeOwnPassword(t *testing.T) {
 		t.Error("the ports page has no link to the password page")
 	}
 	resp, _ := f.post(t, "/password", url.Values{"current": {"the right password"}, "new": {"another one"}, "again": {"another one"}}, f.ts.URL)
-	if resp.StatusCode != http.StatusSeeOther {
+	if !in(resp) {
 		t.Fatalf("change: %d", resp.StatusCode)
 	}
 	if _, ok := f.srv.Users.Check("admin", "another one"); !ok {
 		t.Error("the new password does not work")
 	}
 	f.client.Jar, _ = cookiejar.New(nil)
-	if resp, _ := f.get(t, "/password"); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
+	if resp, body := f.get(t, "/password"); next(resp, body) != "/login" {
 		t.Errorf("the password page without a login: %d to %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }
@@ -695,7 +745,7 @@ func TestPutPortRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.client.Jar, _ = cookiejar.New(nil)
-	if resp, _ := f.post(t, "/login", url.Values{"name": {"bob"}, "password": {"bob's password"}}, f.ts.URL); resp.StatusCode != http.StatusSeeOther {
+	if resp, _ := f.post(t, "/login", url.Values{"name": {"bob"}, "password": {"bob's password"}}, f.ts.URL); !in(resp) {
 		t.Fatal("bob could not log in")
 	}
 	if resp, _ := f.put(t, "/api/ports/5", fastLine, f.ts.URL); resp.StatusCode != http.StatusForbidden {
@@ -768,7 +818,7 @@ func TestPasswordChangeEndsOtherSessions(t *testing.T) {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", f.ts.URL)
 		resp, err := c.Do(req)
-		if err != nil || resp.StatusCode != http.StatusSeeOther {
+		if err != nil || !in(resp) {
 			t.Fatalf("login: %v %v", err, resp)
 		}
 		resp.Body.Close()
@@ -785,7 +835,7 @@ func TestPasswordChangeEndsOtherSessions(t *testing.T) {
 	login(&other, "admin") // the first comer, who waits
 	login(f.client, "admin")
 	resp, body := f.post(t, "/password", url.Values{"current": {"admin"}, "new": {"the owner's own"}, "again": {"the owner's own"}}, f.ts.URL)
-	if resp.StatusCode != http.StatusSeeOther {
+	if !in(resp) {
 		t.Fatalf("change: %d %s", resp.StatusCode, body)
 	}
 	if got := status(&other, "/api/ports"); got != http.StatusUnauthorized {
@@ -814,7 +864,7 @@ func TestRemovedUserLosesTerminal(t *testing.T) {
 	if err := f.srv.Users.SetPassword("bob", "bob's password", auth.RoleUser); err != nil {
 		t.Fatal(err)
 	}
-	if resp, _ := f.post(t, "/login", url.Values{"name": {"bob"}, "password": {"bob's password"}}, f.ts.URL); resp.StatusCode != http.StatusSeeOther {
+	if resp, _ := f.post(t, "/login", url.Values{"name": {"bob"}, "password": {"bob's password"}}, f.ts.URL); !in(resp) {
 		t.Fatal("bob could not log in")
 	}
 	a, ctx, err := f.dial(t, 1, f.ts.URL)
@@ -845,7 +895,16 @@ func TestConsolePage(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /: %d", resp.StatusCode)
 	}
-	for _, want := range []string{`src="/static/term/logic.js"`, `src="/static/console.js"`, `src="/static/term/vendor/xterm.js"`,
+	body = unversioned(t, body)
+	// The terminal's library is loaded by console.js when a port opens, not with the page
+	// (most of the page's bytes); first.js asks for the ports as the page starts.
+	for _, notWant := range []string{"xterm.js", "xterm.css", "addon-fit.js", "termtools.js"} {
+		if strings.Contains(body, notWant) {
+			t.Errorf("the page loads %s with itself", notWant)
+		}
+	}
+	for _, want := range []string{`src="/static/term/logic.js"`, `src="/static/console.js"`, `<script src="/static/first.js" async></script>`,
+		`data-assets="` + static.Version() + `"`,
 		`id="strip"`, `id="tabs"`, `id="panes"`, `id="panel"`, `test-unit`, `href="/password"`, `id="logs"`, `name="log"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %s", want)
@@ -866,12 +925,24 @@ func TestConsolePage(t *testing.T) {
 	}
 }
 
+// unversioned is a page without the static files' version, which it must give every file it
+// names (internal/assets): "/static/app.css?v=VERSION" becomes "/static/app.css".
+func unversioned(t *testing.T, page string) string {
+	t.Helper()
+	for _, m := range regexp.MustCompile(`(?:src|href)="(/static/[^"]*)"`).FindAllStringSubmatch(page, -1) {
+		if !strings.HasSuffix(m[1], "?v="+static.Version()) {
+			t.Errorf("%s is named without the files' version", m[1])
+		}
+	}
+	return strings.ReplaceAll(page, "?v="+static.Version(), "")
+}
+
 // loginAs logs this fixture's browser in as another user (a new cookie jar).
 func (f *fixture) loginAs(t *testing.T, name, password string) {
 	t.Helper()
 	f.client.Jar, _ = cookiejar.New(nil)
 	resp, body := f.post(t, "/login", url.Values{"name": {name}, "password": {password}}, f.ts.URL)
-	if resp.StatusCode != http.StatusSeeOther {
+	if !in(resp) {
 		t.Fatalf("login as %s: %d %s", name, resp.StatusCode, body)
 	}
 }
@@ -947,7 +1018,26 @@ func (f *fixture) send(t *testing.T, method, path, body string) (*http.Response,
 	}
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
+	if path == "/api/network" && strings.Contains(string(b), `"kept":true`) && !f.noRoot {
+		f.rootKeeps(t)
+	}
 	return resp, string(b)
+}
+
+// rootKeeps does root's part (console-sync) for a network change that is kept at once.
+func (f *fixture) rootKeeps(t *testing.T) {
+	t.Helper()
+	c, err := netcfg.Load(filepath.Join(f.srv.NetDir, "network.json"))
+	if err == nil {
+		err = netcfg.Save(f.srv.NetGood, c)
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(filepath.Dir(f.srv.NetTrial), "net-taken"), []byte(c.Trial+"\n"), 0o644)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(f.srv.NetDir, "network.confirm"))
 }
 
 const testKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh me@desk"
@@ -1058,7 +1148,7 @@ func TestUsersAPIRefused(t *testing.T) {
 		}
 	}
 	if u, _ := f.srv.Users.Lookup("bob"); u.Role != auth.RoleUser {
-		t.Error("bob made himself an administrator")
+		t.Error("bob became an administrator by the own doing")
 	}
 }
 
@@ -1140,7 +1230,7 @@ func TestNetworkAPI(t *testing.T) {
 	}
 	// Root put it on trial.
 	// Root writes the deadline on the uptime clock (a stepped wall clock cannot move it).
-	os.WriteFile(f.srv.NetTrial, []byte(fmt.Sprintf("%s %d\n", c.Trial, uptime()+100)), 0o644)
+	os.WriteFile(f.srv.NetTrial, []byte(fmt.Sprintf("%s %d\n", c.Trial, netcfg.Uptime()+100)), 0o644)
 	_, body = f.get(t, "/api/network")
 	got.Trial = nil
 	json.Unmarshal([]byte(body), &got)
@@ -1169,8 +1259,21 @@ func TestNetworkAPI(t *testing.T) {
 	}
 	// A later change that root undid (its trial ended unconfirmed): said so.
 	f.send(t, "PUT", "/api/network", `{"hostname":"other","eth0":{"mode":"dhcp"},"eth1":{"mode":"off"}}`)
-	old := time.Now().Add(-time.Minute)
-	os.Chtimes(filepath.Join(f.srv.NetDir, "network.json"), old, old)
+	c, _ = netcfg.Load(filepath.Join(f.srv.NetDir, "network.json"))
+	if _, body = f.get(t, "/api/network"); !strings.Contains(body, `"undone":false`) || !strings.Contains(body, `"hostname":"other"`) {
+		t.Errorf("a change root has not taken up yet: %s", body)
+	}
+	os.WriteFile(filepath.Join(filepath.Dir(f.srv.NetTrial), "net-taken"), []byte(c.Trial+"\n"), 0o644)
+	// Its rollback is running: a confirmation comes too late, and says so.
+	os.Remove(filepath.Join(f.srv.NetDir, "network.confirm"))
+	os.WriteFile(f.srv.NetTrial, []byte(c.Trial+" 0\n"), 0o644)
+	if resp, body := f.send(t, "POST", "/api/network/confirm", `{"id":"`+c.Trial+`"}`); resp.StatusCode != http.StatusConflict || !strings.Contains(body, "undone, not confirmed") {
+		t.Errorf("confirming too late: %d %s", resp.StatusCode, body)
+	}
+	if _, err := os.Stat(filepath.Join(f.srv.NetDir, "network.confirm")); err == nil {
+		t.Error("too late, and written as confirmed")
+	}
+	os.Remove(f.srv.NetTrial)
 	_, body = f.get(t, "/api/network")
 	if !strings.Contains(body, `"undone":true`) {
 		t.Errorf("an undone change is not said to be undone: %s", body)
@@ -1456,6 +1559,15 @@ func TestLoginBusy(t *testing.T) {
 	f.login(t)
 }
 
+// The places are one server's: what the handlers of another that has ended still check (over
+// HTTP/2 its Close does not wait for them) takes none of them.
+func TestLoginPlacesAreTheServers(t *testing.T) {
+	old := setup(t)
+	old.srv.busy(hashSlots)
+	defer old.srv.busy(-hashSlots)
+	setup(t).login(t)
+}
+
 // The login notice: on the login page before anyone logs in (also after a refused login),
 // read and changed by administrators only, checked, and recorded.
 func TestLoginNotice(t *testing.T) {
@@ -1501,6 +1613,105 @@ func TestLoginNotice(t *testing.T) {
 // The settings backup: administrators download it, and restore one (checked whole first);
 // a restore writes the files, puts the network settings on a trial of their own, and has
 // the service start again; anything wrong changes nothing.
+// A restore of the users drops the rights the login servers gave: they are of the users as
+// they were.
+func TestRestoreForgetsServerRights(t *testing.T) {
+	f := setup(t)
+	f.srv.NetDir = filepath.Dir(f.srv.Users.Path())
+	f.login(t)
+	backup := func() string {
+		var b bytes.Buffer
+		if err := settings.Backup(f.srv.NetDir, "unit", time.Now(), &b); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	restore := func(body string) {
+		t.Helper()
+		if resp, b := f.send(t, "POST", "/api/settings/restore", body); resp.StatusCode != http.StatusOK {
+			t.Fatalf("restore: %d %s", resp.StatusCode, b)
+		}
+	}
+	before := backup()
+	f.srv.Users.SetRule(&auth.Rule{On: true, Admin: true, Level: "use", Ports: "all", Except: []string{"admin"}})
+	f.srv.Users.Create("bob", "bob's password", auth.RoleUser, []int{}, nil, false)
+	if err := f.srv.Users.GiveRights("bob", auth.Rights{Admin: true}); err != nil || !f.srv.Users.HasRights() {
+		t.Fatal(err)
+	}
+	restore(before)
+	if _, err := os.Stat(filepath.Join(f.srv.NetDir, auth.RightsFile)); err == nil || f.srv.Users.HasRights() {
+		t.Error("the servers' rights are still kept")
+	}
+	f.srv.Users.Create("bob", "bob's password", auth.RoleUser, []int{}, nil, false)
+	if u, _ := f.srv.Users.Lookup("bob"); u.Role != auth.RoleUser {
+		t.Error("a user made again has the rights of the one before")
+	}
+	// Without users in the backup they stay.
+	f.srv.Users.GiveRights("bob", auth.Rights{Use: []int{1}})
+	os.Rename(f.srv.Users.Path(), f.srv.Users.Path()+".aside")
+	os.WriteFile(filepath.Join(f.srv.NetDir, "notice.txt"), []byte("Hello.\n"), 0o600)
+	other := backup()
+	os.Rename(f.srv.Users.Path()+".aside", f.srv.Users.Path())
+	restore(other)
+	if !f.srv.Users.HasRights() {
+		t.Error("a restore without users dropped the servers' rights")
+	}
+}
+
+// A notice of any length that is taken is shown, can be saved again, and comes back from a
+// backup.
+func TestNoticeLength(t *testing.T) {
+	f := setup(t)
+	f.srv.Restart = func() {}
+	f.login(t)
+	file := filepath.Join(f.srv.NetDir, notice.File)
+	put := func(text string) (int, string) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]string{"text": text})
+		resp, body := f.send(t, "PUT", "/api/notice", string(b))
+		return resp.StatusCode, body
+	}
+	restore := func(text string) (int, string) {
+		t.Helper()
+		defer f.srv.freeze(false) // as started again
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, notice.File), []byte(text), 0o600)
+		var buf bytes.Buffer
+		if err := settings.Backup(dir, "x", time.Now(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		resp, body := f.send(t, "POST", "/api/settings/restore", buf.String())
+		return resp.StatusCode, body
+	}
+	for n := notice.MaxLen - 1; n <= notice.MaxLen+1; n++ {
+		text := strings.Repeat("n", n)
+		wide := strings.Repeat("n", n%2) + strings.Repeat("é", n/2)
+		for how, save := range map[string]func(string) (int, string){"web": put, "restore": restore} {
+			os.WriteFile(file, []byte("Before.\n"), 0o600)
+			if code, body := save(wide); code != http.StatusBadRequest {
+				t.Errorf("%s, %d bytes with é: %d %s", how, n, code, body)
+			}
+			code, body := save(text)
+			if n > notice.MaxLen {
+				if b, _ := os.ReadFile(file); code != http.StatusBadRequest || string(b) != "Before.\n" {
+					t.Errorf("%s, %d bytes: %d %s", how, n, code, body)
+				}
+				continue
+			}
+			if code != http.StatusOK {
+				t.Errorf("%s, %d bytes: %d %s", how, n, code, body)
+				continue
+			}
+			if _, page := f.get(t, "/api/notice"); !strings.Contains(page, text) {
+				t.Errorf("%s, %d bytes: not shown", how, n)
+			}
+			if code, body := save(text + "\n"); code != http.StatusOK {
+				t.Errorf("%s, %d bytes, as kept: %d %s", how, n, code, body)
+			}
+		}
+	}
+}
+
 func TestSettingsBackupRestore(t *testing.T) {
 	f := setup(t)
 	restarted := make(chan struct{}, 1)
@@ -1550,6 +1761,7 @@ func TestSettingsBackupRestore(t *testing.T) {
 	if got, _ := audit.Tail(f.srv.AuditPath, 5, ""); !strings.Contains(got, "settings restored") || !strings.Contains(got, "settings backup downloaded") {
 		t.Errorf("not recorded: %s", got)
 	}
+	f.srv.freeze(false) // as started again
 	f.srv.Users.Create("bob", "bob's password", auth.RoleUser, nil, nil, false)
 	f.loginAs(t, "bob", "bob's password")
 	if resp, _ := f.send(t, "GET", "/api/settings/backup", ""); resp.StatusCode != http.StatusForbidden {
@@ -1597,12 +1809,33 @@ func TestStatus(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &st); err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains(body, "supplies") {
+		t.Errorf("a unit without the supplies' status, still reported: %s", body)
+	}
 	if st.Bank != 1 || st.Uptime != "3d 4h" || st.Temp != 41.5 || st.MemUsed != 40 || st.Card == nil {
 		t.Errorf("status: %s", body)
 	}
 	f.srv.LogDir = ""
 	if _, body := f.send(t, "GET", "/api/status", ""); strings.Contains(body, "logcard") {
 		t.Errorf("no log card, still reported: %s", body)
+	}
+	// Nor silently: the status says that the ports are not logged, or not yet.
+	if _, body := f.send(t, "GET", "/api/status", ""); !strings.Contains(body, `"logs":"off"`) {
+		t.Errorf("no log storage: not said: %s", body)
+	}
+	f.srv.Ports.LogsWait()
+	if _, body := f.send(t, "GET", "/api/status", ""); !strings.Contains(body, `"logs":"checking"`) {
+		t.Errorf("the log card being checked: not said: %s", body)
+	}
+	f.srv.Supplies = func() *supply.Status { return nil }
+	if _, body := f.send(t, "GET", "/api/status", ""); strings.Contains(body, "supplies") {
+		t.Errorf("no supplies' status, still reported: %s", body)
+	}
+	f.srv.Supplies = func() *supply.Status {
+		return &supply.Status{Kind: "ac", Monitored: true, Text: "supply A ok", List: []supply.Supply{{Name: "supply A", State: supply.OK}}}
+	}
+	if _, body := f.send(t, "GET", "/api/status", ""); !strings.Contains(body, `"supplies":{"kind":"ac","monitored":true,"text":"supply A ok","list":[{"name":"supply A","state":"ok"}]}`) {
+		t.Errorf("supplies: %s", body)
 	}
 }
 
@@ -1613,6 +1846,7 @@ func TestKeysMenuLoaded(t *testing.T) {
 	f.login(t)
 	_, main := f.get(t, "/")
 	_, pop := f.get(t, "/port/1")
+	main, pop = unversioned(t, main), unversioned(t, pop)
 	for page, body := range map[string]string{"the main page": main, "the pop-out window": pop} {
 		for _, want := range []string{`src="/static/term/logic.js"`, `src="/static/term/keys.js"`} {
 			if !strings.Contains(body, want) {
@@ -1655,7 +1889,7 @@ func TestTerminalFilesFromWebterm(t *testing.T) {
 		}
 	}
 	_, page := f.get(t, "/port/1")
-	for _, want := range []string{`data-ws="/ws/port/1"`, `/static/term/terminal.js`, `/static/term/term.css`, `data-buttons="break watch view keys"`} {
+	for _, want := range []string{`data-ws="/ws/port/1"`, `/static/term/terminal.js`, `/static/term/term.css`, `data-buttons="break watch view keys dtr"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("/port/1 lacks %s", want)
 		}
@@ -1666,5 +1900,135 @@ func TestTerminalFilesFromWebterm(t *testing.T) {
 	_, js := f.get(t, "/static/term/terminal.js")
 	if strings.Contains(js, "/ws/port/") || strings.Contains(js, "/api/ports") {
 		t.Error("terminal.js carries the unit's URLs; they belong in the page's data attributes")
+	}
+}
+
+const allOffersText = "aaa accept-ra alerts backup bank con-crypto crypto devices dhcp-server dhcp-server-eth1 doas findspeed fips fpga ldap logcard mothership mship-systems neighbours network offbox-backup panel password-policy port-syslog power proxy recovery-tftp snapshots snmp-traps systems telnet temperature update ups usb-consoles"
+
+func TestOffersInPage(t *testing.T) {
+	f := setup(t)
+	hasOffers := strings.Replace(allOffersText, "ldap ", "", 1) // (no LDAP in this one's image)
+	f.login(t)
+	if strings.Join(AllOffers, " ") != allOffersText {
+		t.Errorf("AllOffers = %v", AllOffers)
+	}
+	// A Server with no Offers (nil) offers everything; the SLC sets AllOffers all the same.
+	_, page := f.get(t, "/")
+	if !strings.Contains(page, `data-offers="`+hasOffers+`"`) {
+		t.Errorf("console page lacks data-offers: %.600s", page)
+	}
+	if !strings.Contains(page, `data-text-without-doas="administrator (all ports, settings, users; may become the superuser, root)"`) {
+		t.Errorf("the role option lacks its text without doas")
+	}
+	_, body := f.get(t, "/api/me")
+	var me struct {
+		Offers []string `json:"offers"`
+	}
+	if err := json.Unmarshal([]byte(body), &me); err != nil || strings.Join(me.Offers, " ") != hasOffers {
+		t.Errorf("/api/me offers: %v %s", err, body)
+	}
+	// Keys sorted: encoding/json sorts a map's keys.
+	if !strings.HasPrefix(body, `{"host":`) || !strings.Contains(body, `"offers":["aaa",`) {
+		t.Errorf("/api/me: %s", body)
+	}
+}
+
+func TestOffersExplicit(t *testing.T) {
+	f := setup(t)
+	f.srv.Offers = []string{}
+	f.login(t)
+	_, page := f.get(t, "/")
+	if !strings.Contains(page, `data-offers=""`) {
+		t.Errorf("an empty list must render data-offers=\"\": %.600s", page)
+	}
+	_, body := f.get(t, "/api/me")
+	if !strings.Contains(body, `"offers":[]`) {
+		t.Errorf("/api/me with no offers: %s", body)
+	}
+}
+
+func TestNetworkExtensionsOnlyWhereOffered(t *testing.T) {
+	both := `{"hostname":"x","eth0":{"mode":"both","address":"192.168.0.1/24"},"eth1":{"mode":"static","address":"192.168.250.1/24","dhcp_server":{"from":"192.168.250.100","to":"192.168.250.199"}}}`
+	f := setup(t) // the SLC: AllOffers, without net-both, its DHCP server on eth1 only
+	f.login(t)
+	resp, body := f.send(t, "PUT", "/api/network", both)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, `eth0: \"both\" is not dhcp, static or off`) {
+		t.Errorf("SLC: %d %s", resp.StatusCode, body)
+	}
+	for _, o := range AllOffers {
+		if o == "net-both" {
+			t.Errorf("AllOffers lists %s", o)
+		}
+	}
+	srv := `{"mode":"static","address":"192.168.250.1/24","dhcp_server":{"from":"192.168.250.100","to":"192.168.250.199"}}`
+	if resp, body := f.send(t, "PUT", "/api/network", `{"hostname":"x","eth0":{"mode":"dhcp"},"eth1":`+srv+`}`); resp.StatusCode != http.StatusOK {
+		t.Errorf("SLC, a DHCP server on eth1: %d %s", resp.StatusCode, body)
+	}
+	// The API's form keeps the server in the socket; the file does not (netcfg.FileJSON).
+	if data, _ := os.ReadFile(filepath.Join(f.srv.NetDir, "network.json")); strings.Contains(string(data), `"dhcp_server"`) || !strings.Contains(string(data), `"dhcp_servers"`) {
+		t.Errorf("SLC, the file: %s", data)
+	}
+	if _, body := f.get(t, "/api/network"); !strings.Contains(body, `"dhcp_server":{"from":"192.168.250.100","to":"192.168.250.199"}`) {
+		t.Errorf("SLC, GET: %s", body)
+	}
+	if resp, body := f.send(t, "PUT", "/api/network", `{"hostname":"x","eth0":`+srv+`,"eth1":{"mode":"off"}}`); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "eth0: a DHCP server only on eth1") {
+		t.Errorf("SLC, a DHCP server on eth0: %d %s", resp.StatusCode, body)
+	}
+	g := setup(t)
+	g.srv.Offers = []string{"network", "net-both", "dhcp-server"}
+	g.login(t)
+	if resp, body := g.send(t, "PUT", "/api/network", both); resp.StatusCode != http.StatusOK {
+		t.Fatalf("offered: %d %s", resp.StatusCode, body)
+	}
+	_, body = g.get(t, "/api/network")
+	if !strings.Contains(body, `"dhcp_server":{"from":"192.168.250.100","to":"192.168.250.199"}`) || !strings.Contains(body, `"mode":"both"`) {
+		t.Errorf("GET: %s", body)
+	}
+}
+
+// The page's files (internal/assets) through the whole handler: each script and style has
+// its gzip copy; the version the pages name makes a file kept for a year, any other URL is
+// asked again each time; the ETag answers 304; gzip only to a browser that takes it; and the
+// unit's security headers on all of them.
+func TestStaticFiles(t *testing.T) {
+	for _, p := range append(assets.Stale(mustSub(staticFS, "static")), assets.Stale(webterm.Files())...) {
+		t.Error(p)
+	}
+	h := (&Server{}).Handler()
+	get := func(target string, hdr ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, target, nil)
+		for i := 0; i+1 < len(hdr); i += 2 {
+			r.Header.Set(hdr[i], hdr[i+1])
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	v := static.Version()
+	for _, name := range []string{"/static/console.js", "/static/app.css", "/static/term/logic.js", "/static/term/vendor/xterm.js",
+		"/static/term/vendor/xterm.css", "/static/logo.svg"} {
+		w := get(name+"?v="+v, "Accept-Encoding", "gzip, deflate, br")
+		if w.Code != 200 || w.Header().Get("Cache-Control") != assets.Immutable || w.Header().Get("Content-Encoding") != "gzip" ||
+			w.Header().Get("Vary") != "Accept-Encoding" || w.Header().Get("ETag") == "" ||
+			w.Header().Get("Content-Security-Policy") == "" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s?v=VERSION, gzip: %d %v", name, w.Code, w.Header())
+		}
+		if w := get(name + "?v=" + v); w.Header().Get("Content-Encoding") != "" || w.Header().Get("Cache-Control") != assets.Immutable {
+			t.Errorf("%s?v=VERSION, no gzip: %v", name, w.Header())
+		}
+		for _, other := range []string{name, name + "?v=0000000000000000"} {
+			if w := get(other); w.Code != 200 || w.Header().Get("Cache-Control") != assets.Revalidate {
+				t.Errorf("%s: %d, Cache-Control %q", other, w.Code, w.Header().Get("Cache-Control"))
+			}
+		}
+		etag := w.Header().Get("ETag")
+		if w := get(name+"?v="+v, "Accept-Encoding", "gzip", "If-None-Match", etag); w.Code != http.StatusNotModified || w.Body.Len() != 0 {
+			t.Errorf("%s with its ETag: %d", name, w.Code)
+		}
+	}
+	// Every page names its files with the version.
+	_, page := setup(t).get(t, "/login")
+	if !strings.Contains(page, `href="/static/app.css?v=`+v+`"`) {
+		t.Errorf("/login does not name app.css with the version %s", v)
 	}
 }

@@ -33,6 +33,7 @@ var SLCUI = (function () {
         b.classList.toggle("on", on);
         b.setAttribute("aria-selected", on ? "true" : "false");
       });
+      if (root.onTab) root.onTab(name);
     }
     bar.setAttribute("role", "tablist");
     all("[data-tab]").forEach(function (b) {
@@ -110,10 +111,63 @@ var SLCUI = (function () {
     root.querySelectorAll(".listedit").forEach(function (b) { if (b.load) b.load(); });
   }
 
+  // What the unit offers: the space-separated list in <body data-offers>, which the server
+  // writes. A page without the attribute (the SLC's older pages, other servers') offers all.
+  function offers() {
+    var b = document.body;
+    if (!b || !b.dataset || b.dataset.offers === undefined) return null;
+    return b.dataset.offers.split(" ").filter(function (x) { return x !== ""; });
+  }
+  // offered: whether the unit offers the capability.
+  function offered(name) {
+    var o = offers();
+    return o === null || o.indexOf(name) >= 0;
+  }
+  // applyOffers removes from root every element whose [data-needs] the unit does not offer
+  // ("!name": every element the unit does offer, its wording for a unit without it; "a|b": that
+  // offers neither), and
+  // words what mentions doas for a unit without it.
+  function applyOffers(root) {
+    root.querySelectorAll("[data-needs]").forEach(function (e) {
+      var n = e.dataset.needs;
+      if (n.charAt(0) === "!" ? offered(n.slice(1)) : !n.split("|").some(offered)) e.remove();
+    });
+    // The text of an element that mentions doas, for a unit without it (an option cannot hold a span).
+    root.querySelectorAll("[data-text-without-doas]").forEach(function (e) {
+      if (!offered("doas")) e.textContent = e.dataset.textWithoutDoas;
+    });
+  }
+
+  // look brings a line that has just got a text into view: an error, or a note marked data-seen,
+  // is above or below what is shown of a long panel. The same text again moves nothing.
+  var seen = typeof WeakMap === "function" ? new WeakMap() : null;
+  function look(e) {
+    var text = e.hidden ? "" : e.textContent, was = seen.get(e) || "";
+    seen.set(e, text);
+    if (text && text !== was) e.scrollIntoView({ block: "nearest" });
+  }
+  function watch(root) {
+    if (typeof MutationObserver !== "function" || !seen) return;
+    new MutationObserver(function (list) {
+      list.forEach(function (m) {
+        var e = m.target.closest ? m.target.closest(".error, [data-seen]") : null;
+        if (e) look(e);
+      });
+    }).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
+  }
+
+  // The scripts after this one (console.js) are written for the page as it is left: remove
+  // now, while the parsed page is whole and no script has run on it (a deferred script runs
+  // when the document is parsed). DOMContentLoaded does it again, for any other order.
+  if (document.readyState === "interactive") applyOffers(document);
+
   document.addEventListener("DOMContentLoaded", function () {
+    // Before the tabs below are set up for what is left.
+    applyOffers(document);
     document.querySelectorAll(".listedit").forEach(list);
     document.querySelectorAll("[data-tabs]").forEach(tabs);
+    document.querySelectorAll(".panel").forEach(watch);
   });
-  return { tabs: tabs, list: list, refresh: refresh };
+  return { tabs: tabs, list: list, refresh: refresh, offers: offers, offered: offered, applyOffers: applyOffers, look: look };
 })();
 if (typeof module === "object") module.exports = SLCUI;

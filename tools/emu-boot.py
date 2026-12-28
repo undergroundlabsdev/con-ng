@@ -3,7 +3,8 @@
 """Boot a root filesystem under QEMU's Malta machine and log in as root on ttyS1.
 
 Usage: emu-boot.py KERNEL ROOTFS_CPIO LOG [TIMEOUT_SECONDS]
-           [--disk FILE] [--source FILE]... [--append TEXT] [--ssh-port N] [--script FILE]
+           [--disk FILE] [--source FILE]... [--append TEXT] [--ssh-port N] [--forward HOST:PORT]...
+           [--script FILE]
            [--user NAME]
 
 Starts qemu-system-mipsel with a MIPS32 release 1 CPU (4Kc, no FPU), 128 MB and no network
@@ -21,6 +22,7 @@ With --script the session is driven by a file instead (and the machine may resta
   --source FILE   a further disk (sdb, sdc) to read from; writes to it are thrown away
   --append TEXT   added to the kernel command line
   --ssh-port N    host port N is forwarded to the machine's port 22
+  --forward H:P   (with --ssh-port) host port H is forwarded to the machine's port P too
   --script FILE   one step per line:
                     !login       wait for the login prompt and log in as root
                     !reboot      type "reboot", then as !login
@@ -82,7 +84,10 @@ def qemu_command(kernel, cpio, early_log, opts=None):
         append += " " + opts.append
     cmd += ["-append", append]
     if opts.ssh_port:
-        cmd += ["-nic", f"user,model=pcnet,hostfwd=tcp:127.0.0.1:{opts.ssh_port}-:22"]
+        nic = f"user,model=pcnet,hostfwd=tcp:127.0.0.1:{opts.ssh_port}-:22"
+        for host, port in opts.forward or []:
+            nic += f",hostfwd=tcp:127.0.0.1:{host}-:{port}"
+        cmd += ["-nic", nic]
     else:
         cmd += ["-nic", "none"]
     if opts.disk:
@@ -185,6 +190,7 @@ def main(argv):
     ap.add_argument("--disk"); ap.add_argument("--source", action="append")
     ap.add_argument("--append"); ap.add_argument("--ssh-port", type=int); ap.add_argument("--script")
     ap.add_argument("--user", default="root")
+    ap.add_argument("--forward", action="append", type=lambda v: tuple(int(x) for x in v.split(":", 1)))
     try:
         a = ap.parse_args(argv[1:])
     except SystemExit:
@@ -196,6 +202,9 @@ def main(argv):
     scripted = a if a.script else None
     if not a.script and (a.disk or a.source or a.append or a.ssh_port):
         print("emu-boot: --disk, --source, --append and --ssh-port need --script", file=sys.stderr)
+        return 2
+    if a.forward and not a.ssh_port or any(len(f) != 2 for f in a.forward or []):
+        print("emu-boot: --forward is HOST:PORT, and needs --ssh-port", file=sys.stderr)
         return 2
     for path in [kernel, cpio] + [x for x in [a.script, a.disk] + (a.source or []) if x]:
         if not os.path.isfile(path):

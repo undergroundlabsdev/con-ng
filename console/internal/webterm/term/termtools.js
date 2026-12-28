@@ -167,7 +167,8 @@ var SLCTerm = (function () {
           m.appendChild(s);
         };
         sel("Colours: all terminals", allKey, false);
-        sel("Colours: port " + o.n + " only", allKey + "." + o.n, true);
+        var lab = SLC.portLabel ? SLC.portLabel(o.n) : String(o.n); // a system: NET-A
+        sel("Colours: " + (lab === String(o.n) ? "port " + o.n : lab) + " only", allKey + "." + o.n, true);
       });
     });
     function detach() {

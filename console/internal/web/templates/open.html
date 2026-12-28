@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>con-ng · {{.Label}} · {{.Name}}</title>
+<link rel="icon" href="/static/favicon.svg?v={{.Assets}}" type="image/svg+xml">
+<script src="/static/term/guard.js?v={{.Assets}}"></script>
+<script src="/static/theme.js?v={{.Assets}}"></script>
+<link rel="stylesheet" href="/static/app.css?v={{.Assets}}">
+<script src="/static/term/logic.js?v={{.Assets}}" defer></script>
+{{if .Use}}<script src="/static/open.js?v={{.Assets}}" defer></script>
+{{end}}</head>
+<body class="opening">
+<header>
+<span><a class="brand" href="/"><img src="/static/logo.svg?v={{.Assets}}" alt="" width="24" height="24">con-ng</a> <span class="crumb">› {{.Label}} · {{.Name}}</span></span>
+</header>
+<main id="opening" data-n="{{.N}}" data-label="{{.Label}}">
+<h1>{{.Label}}: {{.Name}}</h1>
+<p id="opening-text" role="status">{{if .Use}}One moment…{{else}}You may see this system, and not open it.{{end}}</p>
+<p id="opening-asks" role="alert" hidden></p>
+<p><button type="button" id="opening-allow" hidden>Yes, it is mine</button> <button type="button" id="opening-again" hidden>Try again</button></p>
+<p class="dim">While it is open, everybody at your address can reach this device. con-ng shows for how long, and closes it, on its <a href="/">own page</a>.</p>
+</main>
+</body>
+</html>

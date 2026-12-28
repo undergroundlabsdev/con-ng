@@ -16,6 +16,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,15 +30,36 @@ import (
 // command (the port attach) and nothing else.
 const PortsShell = "/usr/lib/con-ng/ports-shell"
 
+// The recovery store's device account (Options.Recovery): its shell speaks scp and nothing
+// else (sftp is sshd's own), and its uid and gid are below the users'.
+const (
+	RecoveryName  = "recovery"
+	recoveryID    = 1990
+	recoveryShell = "/bin/con-recovery-shell" // inside its chroot
+	// recoveryHome is where sshd puts it after the chroot (the store's root is root's and
+	// written by no one else): the store's files, where sftp and scp land.
+	recoveryHome = "/files"
+)
+
+// RecoveryAccount is the account attached devices reach the recovery store with.
+type RecoveryAccount struct {
+	Hash string   // a crypt hash; empty: no password matches
+	Keys []string // its SSH public keys, one a line
+}
+
 // cryptHash is the form of a crypt(3) hash: $id$, then no colon or white space.
 var cryptHash = regexp.MustCompile(`^\$[0-9a-z]+\$[^:\s]+$`)
 
 // Write makes outDir hold passwd, group and shadow (the files in baseDir with users added)
-// and keys/NAME for each user that has keys. Everything is checked before anything is
+// and keys/NAME for each user that has keys (and the recovery account, if o.Recovery is
+// set). Everything is checked before anything is
 // written; each file is replaced by a rename, so a reader sees an old file or a new one.
 //
 // For a user whose password must still be changed, shadow holds "*", which no password
 // matches and which does not lock the account (its SSH keys still work).
+//
+// A user with the name of one of the unit's own accounts is left out, whatever else the user
+// has (o.LeftOut is told): the service account stays as it is, and everybody else is written.
 func Write(baseDir, outDir, group string, users []auth.User, o Options) error {
 	if o.RootHash != "" && o.RootHash != "*" && !cryptHash.MatchString(o.RootHash) {
 		return errors.New("root's password hash is not a crypt hash")
@@ -76,7 +98,37 @@ func Write(baseDir, outDir, group string, users []auth.User, o Options) error {
 	sh.WriteString(withRoot(withNewline(string(shadow)), o.RootHash))
 	var wheel []string
 	keys := map[string]string{}
+	own := maps.Clone(names) // the unit's: those of users come to names below
+	recovery := o.Recovery
+	if recovery != nil {
+		switch {
+		case names[RecoveryName] || uids[recoveryID]:
+			return fmt.Errorf("the unit's own accounts already have %q or uid %d", RecoveryName, recoveryID)
+		case recovery.Hash != "" && !cryptHash.MatchString(recovery.Hash):
+			return errors.New("the recovery account's password hash is not a crypt hash")
+		}
+		own[RecoveryName], uids[recoveryID] = true, true
+		fmt.Fprintf(&pw, "%s:x:%d:%d:recovery TFTP store:%s:%s\n", RecoveryName, recoveryID, recoveryID, recoveryHome, recoveryShell)
+		hash := recovery.Hash
+		if hash == "" {
+			hash = "*"
+		}
+		fmt.Fprintf(&sh, "%s:%s::0:99999:7:::\n", RecoveryName, hash)
+		if len(recovery.Keys) > 0 {
+			text, err := keyFile(RecoveryName, recovery.Keys)
+			if err != nil {
+				return err
+			}
+			keys[RecoveryName] = text
+		}
+	}
 	for _, u := range users {
+		if own[u.Name] {
+			if o.LeftOut != nil {
+				o.LeftOut(u.Name)
+			}
+			continue
+		}
 		switch {
 		case !auth.ValidName(u.Name):
 			return fmt.Errorf("%q cannot be a system account name", u.Name)
@@ -100,16 +152,61 @@ func Write(baseDir, outDir, group string, users []auth.User, o Options) error {
 		if u.MustChange {
 			hash = "*"
 		}
-		fmt.Fprintf(&sh, "%s:%s::0:99999:7:::\n", u.Name, hash)
+		fmt.Fprintf(&sh, "%s:%s::0:99999:7:::%s\n", u.Name, hash, lastDay(u))
 		if len(u.Keys) > 0 {
-			var k strings.Builder
-			for _, line := range u.Keys {
-				if strings.ContainsAny(line, "\r\n") {
-					return fmt.Errorf("user %q has a key that spans lines", u.Name)
-				}
-				k.WriteString(line + "\n")
+			text, err := keyFile(u.Name, u.Keys)
+			if err != nil {
+				return err
 			}
-			keys[u.Name] = k.String()
+			keys[u.Name] = text
+		}
+	}
+
+	// Those that mothership gave come after all of the unit's own, and whatever is wrong with one
+	// leaves out that one: it never keeps the others from being written. ("*" for one without a
+	// hash: an empty field would be no password at all.)
+	for _, u := range o.Pushed {
+		why, hash, text := "", u.Hash, ""
+		if hash == "" {
+			hash = "*"
+		}
+		switch {
+		case u.PushedID == "" || strings.ContainsFunc(u.PushedID, func(r rune) bool { return !strings.ContainsRune("0123456789abcdef", r) }):
+			why = "its id is wrong"
+		case !auth.ValidName(u.Name):
+			why = "not a user name"
+		case own[u.Name] || auth.ReservedName(u.Name):
+			why = "the name of one of the unit's own accounts"
+		case names[u.Name]:
+			why = "the name is taken"
+		case u.UID <= auth.PushedUID || u.UID > auth.PushedUID+auth.MostPushedNumber:
+			why = "its number is wrong"
+		case uids[u.UID]:
+			why = "its uid is taken"
+		case hash != "*" && !cryptHash.MatchString(hash):
+			why = "its password hash cannot go in shadow"
+		}
+		if why == "" && len(u.Keys) > 0 {
+			if text, err = keyFile(u.Name, u.Keys); err != nil {
+				why = "a key spans lines"
+			}
+		}
+		if why != "" {
+			if o.LeftOutPushed != nil {
+				o.LeftOutPushed(u.Name, why)
+			}
+			continue
+		}
+		names[u.Name], uids[u.UID] = true, true
+		shell := PortsShell
+		if u.Role == auth.RoleAdmin {
+			shell = "/bin/sh"
+			wheel = append(wheel, u.Name)
+		}
+		fmt.Fprintf(&pw, "%s:x:%d:%d:%s:/var/empty:%s\n", u.Name, u.UID, gid, pushedComment(u.PushedID), shell)
+		fmt.Fprintf(&sh, "%s:%s::0:99999:7:::\n", u.Name, hash)
+		if text != "" {
+			keys[u.Name] = text
 		}
 	}
 
@@ -143,7 +240,11 @@ func Write(baseDir, outDir, group string, users []auth.User, o Options) error {
 	if err := replace(filepath.Join(outDir, "ssh-passwords"), flag, 0o644); err != nil {
 		return err
 	}
-	if err := replace(filepath.Join(outDir, "group"), withWheel(withNewline(string(groupFile)), wheel), 0o644); err != nil {
+	groups := withWheel(withNewline(string(groupFile)), wheel)
+	if recovery != nil || o.StoreMember != "" {
+		groups += fmt.Sprintf("%s:x:%d:%s\n", RecoveryName, recoveryID, o.StoreMember)
+	}
+	if err := replace(filepath.Join(outDir, "group"), groups, 0o644); err != nil {
 		return err
 	}
 	return replace(filepath.Join(outDir, "passwd"), pw.String(), 0o644)
@@ -158,6 +259,46 @@ type Options struct {
 	// ssh-passwords ("yes" or "no"), which the ports' SSH servers are started by; the
 	// hashes stay in shadow either way (the serial console and doas use them).
 	SSHPasswords bool
+	// Recovery is the recovery store's device account; nil: there is none.
+	Recovery *RecoveryAccount
+	// StoreMember is the account the recovery store's group is written with as a member,
+	// with or without a device account: the store's files are that group's, and the
+	// console service writes there too. Empty: no store (the group comes with Recovery only).
+	StoreMember string
+	// LeftOut is told of each user left out for having the name of one of the unit's own
+	// accounts; nil: nobody is.
+	LeftOut func(name string)
+	// Pushed are the users that mothership gave (auth.Pushed.Accounts), LeftOutPushed is told of
+	// each that is left out, and why.
+	Pushed        []auth.User
+	LeftOutPushed func(name, why string)
+}
+
+// pushedComment is the comment field of a user that mothership gave: with the first digits of the
+// permanent id, so that who ends the sessions of those gone (console-sync) sees that a name and uid
+// are now somebody else's.
+func pushedComment(id string) string { return "mothership user " + id[:min(len(id), 16)] }
+
+// lastDay is the last field of the user's line in shadow: the day the password expires (days
+// since 1970), empty if it does not. Nothing reads that field but pam_slc, which goes by it
+// while the console service is not there to ask; the serial console takes the password still.
+func lastDay(u auth.User) string {
+	if u.LastDay <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(u.LastDay, 10)
+}
+
+// keyFile is the text of an account's key file.
+func keyFile(name string, lines []string) (string, error) {
+	var k strings.Builder
+	for _, line := range lines {
+		if strings.ContainsAny(line, "\r\n") {
+			return "", fmt.Errorf("user %q has a key that spans lines", name)
+		}
+		k.WriteString(line + "\n")
+	}
+	return k.String(), nil
 }
 
 // withRoot gives root's line in shadow the hash, if there is one.

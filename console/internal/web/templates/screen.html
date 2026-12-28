@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>con-ng · {{.Label}} · {{.Name}}</title>
+<link rel="icon" href="/static/favicon.svg?v={{.Assets}}" type="image/svg+xml">
+<script src="/static/term/guard.js?v={{.Assets}}"></script>
+<script src="/static/theme.js?v={{.Assets}}"></script>
+<link rel="stylesheet" href="/static/app.css?v={{.Assets}}">
+<script src="/static/term/logic.js?v={{.Assets}}" defer></script>
+<script src="/static/keyboard.js?v={{.Assets}}" defer></script>
+<script src="/static/screen.js?v={{.Assets}}" defer></script>
+</head>
+<body class="screen">
+<header>
+<span><a class="brand" href="/"><img src="/static/logo.svg?v={{.Assets}}" alt="" width="24" height="24">con-ng</a> <span class="crumb">› {{.Label}} · {{.Name}}</span> <span id="marks"></span></span>
+<span class="right"><span id="others" class="who"></span> <span id="status" class="status">loading…</span>
+<button type="button" class="plain small" id="cad" title="Send Ctrl+Alt+Del to the device" hidden>Ctrl+Alt+Del</button>
+<button type="button" class="plain small" id="paste" title="Type the text that you copied on your own computer into this screen" hidden>Paste</button>
+<button type="button" class="plain small" id="keyboard" aria-expanded="false" aria-controls="keys" title="Keys to press with the mouse or a finger, also those that your own computer keeps for itself" hidden>Keyboard</button>
+<button type="button" class="plain small" id="power" title="Shut the machine down, restart or reset it" hidden>Power ▾</button>
+<button type="button" class="plain small" id="fit" title="The whole screen, or each point as it is" hidden>1:1</button>
+<button type="button" class="plain small" id="full" title="Full screen: Esc ends it" hidden>Full screen</button>
+<button type="button" class="plain small" id="leave" hidden>Disconnect</button></span>
+</header>
+<div id="still" class="caution" role="alert" hidden><span id="still-text"></span> <button type="button" id="stay">I am still here</button></div>
+<div id="note" class="caution" role="status" hidden><span id="note-text"></span> <button type="button" id="note-close">Close</button></div>
+<main id="stage" data-n="{{.N}}" data-kind="{{.Kind}}" data-name="{{.Name}}" data-sec="{{.Sec}}" data-access="{{.Access}}" data-user="{{.User}}" data-frame="{{.Frame}}"{{if .Viewer}} data-viewer="{{.Viewer}}" data-viewer-size="{{.ViewerSize}}"{{end}}{{if .Can}} data-can="1"{{end}}{{if .Admin}} data-admin="1"{{end}}>
+<div id="picture"></div>
+<section id="card" role="dialog" aria-live="polite" hidden></section>
+</main>
+<section id="keys" aria-label="Virtual keyboard" hidden></section>
+</body>
+</html>

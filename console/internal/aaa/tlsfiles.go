@@ -38,6 +38,9 @@ const (
 // loadTLS builds the TLS setting from the files in dir.
 func loadTLS(dir string) (*tls.Config, error) {
 	caPEM, err := safefile.Read(filepath.Join(dir, CAFile))
+	if err != nil && !absent(filepath.Join(dir, CAFile)) {
+		return nil, &unreadError{err}
+	}
 	if err != nil {
 		return nil, errors.New("TLS needs the CA of the servers' certificates (none set)")
 	}
@@ -45,7 +48,13 @@ func loadTLS(dir string) (*tls.Config, error) {
 	if !pool.AppendCertsFromPEM(caPEM) {
 		return nil, errors.New("the CA: no certificate in it")
 	}
-	both, err := safefile.Read(filepath.Join(dir, ClientFile))
+	both, err := readPEM(filepath.Join(dir, ClientFile))
+	if IsLost(err) {
+		return nil, err
+	}
+	if err != nil && !absent(filepath.Join(dir, ClientFile)) {
+		return nil, &unreadError{err}
+	}
 	if err != nil {
 		return nil, errors.New("TLS needs the unit's own certificate (make a request and have it signed, or give a key and certificate)")
 	}
@@ -120,11 +129,22 @@ func SetCert(dir string, certPEM, keyPEM []byte) ([]string, error) {
 	if keyPEM != nil {
 		tries = append(tries, try{keyPEM, false})
 	} else {
-		if b, err := safefile.Read(filepath.Join(dir, PendingKeyFile)); err == nil {
+		var lost error
+		b, err := readPEM(filepath.Join(dir, PendingKeyFile))
+		if err == nil {
 			tries = append(tries, try{b, true})
 		}
-		if b, err := safefile.Read(filepath.Join(dir, ClientFile)); err == nil {
+		if IsLost(err) {
+			lost = err
+		}
+		if b, err = readPEM(filepath.Join(dir, ClientFile)); err == nil {
 			tries = append(tries, try{b, false})
+		}
+		if IsLost(err) {
+			lost = err
+		}
+		if len(tries) == 0 && lost != nil {
+			return nil, fmt.Errorf("%w: make a new request, or give the key with the certificate", lost)
 		}
 		if len(tries) == 0 {
 			return nil, errors.New("the unit has no key yet: make a request first, or give the key with the certificate")
@@ -161,7 +181,12 @@ func SetCert(dir string, certPEM, keyPEM []byte) ([]string, error) {
 	if len(pair.Certificate) == 1 && !bytes.Equal(leaf.RawIssuer, leaf.RawSubject) {
 		warn = append(warn, "no intermediate certificate with it: if the servers do not have it, paste the chain")
 	}
-	if err := writePrivate(filepath.Join(dir, ClientFile), append(append(bytes.TrimSpace(certPEM), '\n'), key...)); err != nil {
+	// As loadTLS will read it: a key among the certificates would come before the right one.
+	both := append(append(bytes.Clone(bytes.TrimSpace(certPEM)), '\n'), key...)
+	if _, err := tls.X509KeyPair(both, both); err != nil {
+		return nil, fmt.Errorf("the certificate cannot be used as given: %w", err)
+	}
+	if err := writePrivate(filepath.Join(dir, ClientFile), both); err != nil {
 		return nil, err
 	}
 	if pending {
@@ -187,6 +212,17 @@ func keyOnly(b []byte) []byte {
 
 func fileExists(p string) bool { _, err := os.Lstat(p); return err == nil }
 
+// CheckCA says whether there is a certificate in a CA (PEM).
+func CheckCA(caPEM []byte) error {
+	if len(caPEM) == 0 {
+		return errors.New("the CA of the servers' certificates is needed (or the server's own certificate)")
+	}
+	if !x509.NewCertPool().AppendCertsFromPEM(caPEM) {
+		return errors.New("the CA: no certificate in it (PEM, -----BEGIN CERTIFICATE-----)")
+	}
+	return nil
+}
+
 // SetCA keeps the CA (or CAs) the servers' certificates must come from.
 func SetCA(dir string, caPEM []byte) error {
 	if !x509.NewCertPool().AppendCertsFromPEM(caPEM) {
@@ -199,7 +235,8 @@ func SetCA(dir string, caPEM []byte) error {
 // certificate (subject, names, end), "" if none.
 type TLSInfo struct {
 	CAs     []string `json:"cas"`
-	Pending bool     `json:"pending"` // a key made for a request, waiting for its certificate
+	Pending bool     `json:"pending"`  // a key made for a request, waiting for its certificate
+	KeyLost string   `json:"key_lost"` // why the certificate's key cannot be read, "" if it can
 	Cert    string   `json:"cert"`
 	Names   []string `json:"names"`
 	Expires string   `json:"expires"`
@@ -222,42 +259,28 @@ func Info(dir string) TLSInfo {
 		}
 	}
 	in.Pending = fileExists(filepath.Join(dir, PendingKeyFile))
-	if b, err := safefile.Read(filepath.Join(dir, ClientFile)); err == nil {
-		if blk, _ := pem.Decode(b); blk != nil {
-			if c, err := x509.ParseCertificate(blk.Bytes); err == nil {
-				in.Cert = c.Subject.String()
-				in.Names = append(in.Names, c.DNSNames...)
-				for _, ip := range c.IPAddresses {
-					in.Names = append(in.Names, ip.String())
-				}
-				in.Expires = c.NotAfter.UTC().Format("2006-01-02")
-			}
+	if b, err := readPEM(filepath.Join(dir, ClientFile)); err == nil || IsLost(err) {
+		of := infoOf(b)
+		in.Cert, in.Names, in.Expires = of.Cert, of.Names, of.Expires
+		if err != nil {
+			in.KeyLost = err.Error()
 		}
 	}
 	return in
 }
 
-// writePrivate writes a file root's alone, whole or not at all.
-func writePrivate(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".aaa-*")
-	if err != nil {
-		return err
+// infoOf is the certificate's part of TLSInfo, of the first one in b.
+func infoOf(b []byte) TLSInfo {
+	in := TLSInfo{Names: []string{}}
+	if blk, _ := pem.Decode(b); blk != nil {
+		if c, err := x509.ParseCertificate(blk.Bytes); err == nil {
+			in.Cert = c.Subject.String()
+			in.Names = append(in.Names, c.DNSNames...)
+			for _, ip := range c.IPAddresses {
+				in.Names = append(in.Names, ip.String())
+			}
+			in.Expires = c.NotAfter.UTC().Format("2006-01-02")
+		}
 	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return safefile.Rename(tmp.Name(), path)
+	return in
 }

@@ -112,9 +112,22 @@ record
 printf '# CONFIG_X is not set\n' > "$board/busybox.fragment"
 refused "BusyBox fragment edited"
 record
+mkdir "$board/patches/busybox"; printf 'a patch\n' > "$board/patches/busybox/0100-a.patch"
+refused "BusyBox patch added"
+record
+mkdir "$board/patches/musl"; printf 'a patch\n' > "$board/patches/musl/0100-a.patch"
+refused "a package's patch added"
+record
 printf '#!/bin/sh\n' > "$board/post-build.sh"
 refused "post-build script added"
 record
+mkdir "$board/post-build.d"
+printf 'rm a\n' > "$board/post-build.d/10-a.sh"
+refused "post-build.d script added"
+record
+printf 'rm b\n' > "$board/post-build.d/10-a.sh"
+refused "post-build.d script edited"
+record; expect ok "recorded with a post-build.d script"
 printf 'one\n' > "$board/rootfs-overlay/etc/one"; printf 'two\n' > "$board/rootfs-overlay/etc/two"
 refused "overlay file added"
 record; expect ok "recorded with two overlay files"
@@ -123,6 +136,69 @@ expect ok "overlay file edited (it is copied again at every build)"
 rm "$board/rootfs-overlay/etc/two"
 refused "overlay file removed"
 record; expect ok "recorded after the overlay file was removed"
+
+# 7c. Another board and defconfig (CON_NG_BOARD, CON_NG_DEFCONFIG: the Opengear's): its own
+#     files are the inputs, and the SLC's are not.
+og=$repo/br-external/board/og
+mkdir -p "$og/patches/linux"
+printf 'BR2_LINUX_KERNEL=y\nBR2_arm=y\n' > "$repo/br-external/configs/og_defconfig"
+printf 'CONFIG_OG=y\n' > "$og/linux.fragment"
+ogout=$work/ogout
+ogstate() { CON_NG_BOARD=og CON_NG_DEFCONFIG=og_defconfig "$guard" "$ogout" "$repo" 2>/dev/null; }
+ogexpect() { got=$(ogstate) || fail "$2: guard exited non-zero"; [ "$got" = "$1" ] || fail "$2: got '$got', want '$1'"; }
+mkdir -p "$ogout/build/linux-custom"; : > "$ogout/build/linux-custom/.stamp_built"
+CON_NG_BOARD=og CON_NG_DEFCONFIG=og_defconfig "$guard" --record "$ogout" "$repo"
+ogexpect ok "other board: just recorded"
+echo 'CONFIG_SLC=y' >> "$board/linux.fragment"
+ogexpect ok "other board: the SLC's fragment is not its input"
+expect kernel-changed "the SLC's fragment is still the SLC's input"
+record
+echo 'CONFIG_OG2=y' >> "$og/linux.fragment"
+ogexpect kernel-changed "other board: its own fragment"
+CON_NG_BOARD=og CON_NG_DEFCONFIG=og_defconfig "$guard" --record "$ogout" "$repo"
+echo 'BR2_PACKAGE_X=y' >> "$repo/br-external/configs/og_defconfig"
+if ogstate > /dev/null; then fail "other board: its changed defconfig accepted"; fi
+expect ok "the SLC's guard ignores the other defconfig"
+
+# 7d. Packages count only for the board whose defconfig enables them: a package only the
+#     other board enables (its files and its line in Config.in) does not touch the SLC's
+#     record, and the other way round. One with no symbol of its own counts for both.
+ogrecord() { CON_NG_BOARD=og CON_NG_DEFCONFIG=og_defconfig "$guard" --record "$ogout" "$repo"; }
+ogrefused() { if ogstate > /dev/null; then fail "$1: accepted"; fi; }
+printf 'menu "x"\n' > "$repo/br-external/Config.in"
+record; ogrecord; expect ok "7d start"; ogexpect ok "7d start (other board)"
+mkdir -p "$repo/br-external/package/ogonly"
+printf 'config BR2_PACKAGE_OGONLY\n\tbool "ogonly"\n' > "$repo/br-external/package/ogonly/Config.in"
+printf 'OGONLY_VERSION = 1\n' > "$repo/br-external/package/ogonly/ogonly.mk"
+printf 'source "$BR2_EXTERNAL_CON_NG_PATH/package/ogonly/Config.in"\n' >> "$repo/br-external/Config.in"
+echo 'BR2_PACKAGE_OGONLY=y' >> "$repo/br-external/configs/og_defconfig"
+expect ok "a package only the other board enables leaves the SLC's record alone"
+ogrefused "the other board enables a new package"
+ogrecord; ogexpect ok "other board recorded with its package"
+printf 'OGONLY_VERSION = 2\n' > "$repo/br-external/package/ogonly/ogonly.mk"
+expect ok "the other board's package edited: the SLC's record stands"
+ogrefused "the other board's own package edited"
+ogrecord
+mkdir -p "$repo/br-external/package/slconly"
+printf 'config BR2_PACKAGE_SLCONLY\n\tbool "slconly"\n' > "$repo/br-external/package/slconly/Config.in"
+printf 'source "$BR2_EXTERNAL_CON_NG_PATH/package/slconly/Config.in"\n' >> "$repo/br-external/Config.in"
+ogexpect ok "a package not enabled by the other board leaves its record alone"
+expect ok "nor the SLC's, while its defconfig does not enable it"
+echo 'BR2_PACKAGE_SLCONLY=y' >> "$repo/br-external/configs/con_ng_defconfig"
+refused "the SLC enables the new package"
+record; expect ok "recorded with the SLC's new package"
+printf 'SLCONLY_VERSION = 1\n' > "$repo/br-external/package/slconly/slconly.mk"
+refused "the SLC's own package edited"
+ogexpect ok "the SLC's package edited: the other board's record stands"
+record
+printf '# a remark\n' >> "$repo/br-external/Config.in"
+refused "a line of Config.in that is no package's"
+ogrefused "a line of Config.in that is no package's (other board)"
+record; ogrecord
+printf 'DEMO_VERSION = 2\n' > "$repo/br-external/package/demo/demo.mk"
+refused "a package with no symbol of its own counts for the SLC"
+ogrefused "a package with no symbol of its own counts for the other board"
+record; ogrecord
 
 # 8. Changed pins: refuse, and say what to do.
 printf 'LINUX_VERSION=1.2.4\n' > "$repo/versions.env"

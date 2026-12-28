@@ -135,7 +135,7 @@ func (s *Server) eventsPage(w http.ResponseWriter, r *http.Request, me string) {
 			l.Unit = e.Time.UTC().Format("2006-01-02 15:04")
 		}
 		if e.Port > 0 {
-			l.Port = s.alertLabel(d.ID, d.Name, e.Port)
+			l.Port = s.alertLabel(d.ID, d.Name, e.Port, e.USB)
 		}
 		lines = append(lines, l)
 	}

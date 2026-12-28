@@ -46,6 +46,32 @@
 //	alertspage TEXT  the Alerts page lists an alert with TEXT, within -wait
 //	ack P            acknowledge port P's alerts with the Alerts page's own form
 //	                 (POST /alerts/ack with the device, port and ids it offers)
+//	systems LIST     the unit's defined systems in the device's ports list are exactly the numbers
+//	                 LIST ("-" for none), within -wait
+//	hidden TEXT      TEXT is in none of the pages and answers about the device (its page, ports,
+//	                 history, the tree's branch, the Alerts page, the bookmarks)
+//	expect-host P HOST
+//	                 the ports list gives system P the address HOST, within -wait
+//	usb NAMES        the USB consoles in the ports list are exactly those called NAMES (separated by
+//	                 commas; "-" for none), within -wait. "open usb:NAME" then opens one, by the id
+//	                 that it had when it was last listed; "open usb-ID" any
+//	usbid NAME       print "usb-id ID" of the USB console called NAME
+//	usbtag NAME TAG  give it that tag alone, with the tag picker's form
+//	gathered NAME NAMES
+//	                 the page of the constellation NAME lists exactly the USB consoles NAMES,
+//	                 within -wait
+//	ended TEXT       the terminal ends within -wait, with TEXT in the reason
+//	restart TEXT     ask for the unit's restart with the page's form, once it is offered (within
+//	                 -wait); the page then says TEXT
+//	norestart        the device's page offers no restart, and the form is refused
+//	image LABEL KERNEL ROOTFS
+//	                 put an image for the SLC family on mothership, from these two files, and see
+//	                 its SHA-256 on the page
+//	update LABEL     start an update of the device to it, for this hour, that waits for people
+//	noupdate LABEL TEXT
+//	                 the same is refused, with TEXT
+//	updated TEXT     the newest update's page says TEXT, within -wait
+//	noshutdown       there is no way to ask for a shutdown
 //	history TEXT     the device's history page (/d/ID/events), searched for TEXT (q),
 //	                 lists it, within -wait
 //
@@ -58,6 +84,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"encoding/pem"
@@ -87,8 +114,12 @@ type checker struct {
 	origin string
 	client *http.Client
 	cookie string
+	key    string // given with the cookie: the proof that the login is this program's own
 	wait   time.Duration
 	device string // the device's id
+	pass   string // for the forms that ask for it once more
+
+	usbIDs map[string]string // the USB consoles listed so far: ids by name
 
 	ws     *websocket.Conn
 	mu     sync.Mutex
@@ -150,6 +181,8 @@ func run(rawURL, certFile, user, pass, device string, wait time.Duration, steps 
 			c.ws.CloseNow()
 		}
 	}()
+	c.readCh = make(chan struct{}, 1)
+	c.pass = pass
 	if err := c.login(user, pass); err != nil {
 		return err
 	}
@@ -262,6 +295,59 @@ func (c *checker) step(s []string) (int, error) {
 			return 1, err
 		}
 		return 3, c.marked(s[1], s[2])
+	case "systems", "hidden", "ended", "restart":
+		if err := need(2); err != nil {
+			return 1, err
+		}
+		do := map[string]func(string) error{"systems": c.systems, "hidden": c.hidden, "ended": c.endedWith, "restart": c.restart}
+		return 2, do[s[0]](s[1])
+	case "usb", "usbid":
+		if err := need(2); err != nil {
+			return 1, err
+		}
+		if s[0] == "usb" {
+			return 2, c.usb(s[1])
+		}
+		id, err := c.usbID(s[1])
+		if err == nil {
+			fmt.Println("usb-id " + id)
+		}
+		return 2, err
+	case "usbtag", "gathered":
+		if err := need(3); err != nil {
+			return 1, err
+		}
+		if s[0] == "usbtag" {
+			return 3, c.usbTag(s[1], s[2])
+		}
+		return 3, c.gathered(s[1], s[2])
+	case "expect-host":
+		if err := need(3); err != nil {
+			return 1, err
+		}
+		return 3, c.host(s[1], s[2])
+	case "image":
+		if err := need(4); err != nil {
+			return 1, err
+		}
+		return 4, c.image(s[1], s[2], s[3])
+	case "update", "updated":
+		if err := need(2); err != nil {
+			return 1, err
+		}
+		if s[0] == "updated" {
+			return 2, c.updated(s[1])
+		}
+		return 2, c.update(s[1], "")
+	case "noupdate":
+		if err := need(3); err != nil {
+			return 1, err
+		}
+		return 3, c.update(s[1], s[2])
+	case "norestart":
+		return 1, c.noRestart()
+	case "noshutdown":
+		return 1, c.noShutdown()
 	case "alertspage", "ack", "history":
 		if err := need(2); err != nil {
 			return 1, err
@@ -284,6 +370,7 @@ func (c *checker) step(s []string) (int, error) {
 			return 1, err
 		}
 		c.ws.Close(websocket.StatusNormalClosure, "")
+		c.setTerminal(nil)
 		fmt.Println("ok: closed the terminal")
 		return 1, nil
 	}
@@ -315,6 +402,7 @@ func (c *checker) send(method, path, contentType string, body io.Reader) (*http.
 	}
 	if c.cookie != "" {
 		req.Header.Set("Cookie", cookieName+"="+c.cookie)
+		req.Header.Set("X-Con-Ng-Key", c.key)
 	}
 	return c.client.Do(req)
 }
@@ -345,14 +433,16 @@ func (c *checker) login(user, pass string) error {
 	if err != nil {
 		return err
 	}
+	page, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	resp.Body.Close()
+	c.key = resp.Header.Get("X-Con-Ng-Key")
 	for _, k := range resp.Cookies() {
 		if k.Name == cookieName {
 			c.cookie = k.Value
 		}
 	}
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" || c.cookie == "" {
-		return fmt.Errorf("login refused (HTTP %d, to %q)", resp.StatusCode, resp.Header.Get("Location"))
+	if c.key == "" || !strings.Contains(string(page), ` data-next="/">`) || c.cookie == "" {
+		return fmt.Errorf("login refused (HTTP %d)", resp.StatusCode)
 	}
 	return nil
 }
@@ -549,15 +639,23 @@ func (c *checker) ports(n int, link string) error {
 			return err
 		}
 		if !bytes.Contains(page, []byte(`<section id="ports" data-device="`+c.device+`"`)) ||
-			!bytes.Contains(page, []byte(`<script src="/static/device.js">`)) {
+			!bytes.Contains(page, []byte(`<script src="/static/device.js?v=`)) {
 			return errors.New("the device's page has no ports section drawn by device.js")
 		}
-		var ports []struct {
+		var listed []struct {
 			N      int    `json:"n"`
+			Kind   string `json:"kind"`
 			Access string `json:"access"`
 		}
 		b, err := c.get("/api/d/" + c.device + "/ports") // a refusal or no answer yet: asked again
-		good := err == nil && json.Unmarshal(b, &ports) == nil && len(ports) == n
+		good := err == nil && json.Unmarshal(b, &listed) == nil
+		ports := listed[:0] // the serial ports: the unit's systems and USB consoles follow them
+		for _, p := range listed {
+			if p.Kind == "" || p.Kind == "serial" {
+				ports = append(ports, p)
+			}
+		}
+		good = good && len(ports) == n
 		last = fmt.Sprintf("%d ports listed", len(ports))
 		if err != nil {
 			last = err.Error()
@@ -616,10 +714,16 @@ func (c *checker) set(p, kv string) error {
 	if err := json.Unmarshal(b, &ports); err != nil {
 		return err
 	}
-	if n < 1 || n > len(ports) {
+	i := -1 // by number: the unit's systems (101-116) follow its serial ports
+	for j := range ports {
+		if ports[j].N == n {
+			i = j
+		}
+	}
+	if i < 0 {
 		return fmt.Errorf("no port %d in the unit's list", n)
 	}
-	cur := ports[n-1]
+	cur := ports[i]
 	form := url.Values{"name": {cur.Name}, "baud": {strconv.Itoa(cur.Settings.Baud)},
 		"data_bits": {strconv.Itoa(cur.Settings.DataBits)}, "parity": {cur.Settings.Parity},
 		"stop_bits": {strconv.Itoa(cur.Settings.StopBits)}, "device": {cur.Device},
@@ -666,6 +770,413 @@ func errorOf(page []byte) string {
 	return firstLine(page)
 }
 
+// --- Defined systems and the restart ---
+
+// systems waits until the unit's systems in the device's ports list are exactly those numbers.
+func (c *checker) systems(numbers string) error {
+	want := list(numbers)
+	return c.poll(func() (bool, string, error) {
+		b, err := c.get("/api/d/" + c.device + "/ports")
+		if err != nil {
+			return false, err.Error(), nil
+		}
+		var listed []struct {
+			N    int
+			Kind string
+		}
+		if err := json.Unmarshal(b, &listed); err != nil {
+			return false, "", err
+		}
+		got := []string{}
+		for _, p := range listed {
+			if p.Kind == "system" || p.N > 100 && p.N < 200 {
+				got = append(got, strconv.Itoa(p.N))
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			return false, fmt.Sprintf("the systems listed: %q", got), nil
+		}
+		fmt.Printf("ok: the device's ports list has the systems %q\n", want)
+		return true, "", nil
+	})
+}
+
+// host waits until the ports list gives system p's address.
+func (c *checker) host(p, want string) error {
+	return c.poll(func() (bool, string, error) {
+		b, err := c.get("/api/d/" + c.device + "/ports")
+		if err != nil {
+			return false, err.Error(), nil
+		}
+		var listed []struct {
+			N    int
+			Host string
+		}
+		if err := json.Unmarshal(b, &listed); err != nil {
+			return false, "", err
+		}
+		for _, x := range listed {
+			if strconv.Itoa(x.N) == p && x.Host == want {
+				fmt.Printf("ok: the ports list gives system %s's address\n", p)
+				return true, "", nil
+			}
+		}
+		return false, "no address: " + firstLine(b), nil
+	})
+}
+
+// usbListed is the names of the USB consoles in the device's ports list; their ids are kept.
+func (c *checker) usbListed() ([]string, error) {
+	b, err := c.get("/api/d/" + c.device + "/ports")
+	if err != nil {
+		return nil, err
+	}
+	var listed []struct {
+		N              int
+		Name, Kind, ID string
+	}
+	if err := json.Unmarshal(b, &listed); err != nil {
+		return nil, err
+	}
+	got := []string{}
+	for _, p := range listed {
+		if p.Kind == "usb" || p.N > 200 {
+			got = append(got, p.Name)
+			if c.usbIDs == nil {
+				c.usbIDs = map[string]string{}
+			}
+			c.usbIDs[p.Name] = p.ID
+		}
+	}
+	slices.Sort(got)
+	return got, nil
+}
+
+// usb waits until the USB consoles listed are exactly those names.
+func (c *checker) usb(names string) error {
+	want := list(names)
+	return c.poll(func() (bool, string, error) {
+		got, err := c.usbListed()
+		if err != nil {
+			return false, err.Error(), nil
+		}
+		if !slices.Equal(got, want) {
+			return false, fmt.Sprintf("the USB consoles listed: %q", got), nil
+		}
+		fmt.Printf("ok: the device's ports list has the USB consoles %q\n", want)
+		return true, "", nil
+	})
+}
+
+// usbID is the id of the USB console called name, as last listed.
+func (c *checker) usbID(name string) (string, error) {
+	if c.usbIDs[name] == "" {
+		if _, err := c.usbListed(); err != nil {
+			return "", err
+		}
+	}
+	if id := c.usbIDs[name]; id != "" {
+		return id, nil
+	}
+	return "", fmt.Errorf("no USB console %s has been listed", name)
+}
+
+// usbTag gives the USB console called name the tag alone.
+func (c *checker) usbTag(name, tag string) error {
+	id, err := c.usbID(name)
+	if err != nil {
+		return err
+	}
+	forms, err := c.tagForms()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(forms, func(f [4]string) bool { return f[1] == tag })
+	if i < 0 {
+		return fmt.Errorf("no tag %s on the Tags page", tag)
+	}
+	resp, err := c.request(http.MethodPost, "/d/"+c.device+"/tags", strings.NewReader(url.Values{"port": {"usb-" + id}, "tag": {forms[i][0]}}.Encode()))
+	if err != nil {
+		return err
+	}
+	page, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, errorOf(page))
+	}
+	fmt.Printf("ok: the USB console %s carries the tag %s\n", name, tag)
+	return nil
+}
+
+var gatheredRow = regexp.MustCompile(`<tr id="p-[^"]*-usb-([0-9a-f]{32})">`)
+
+// gathered waits until the page of the constellation called name lists exactly the USB consoles names.
+func (c *checker) gathered(name, names string) error {
+	want := []string{}
+	for _, n := range list(names) {
+		id, err := c.usbID(n)
+		if err != nil {
+			return err
+		}
+		want = append(want, id)
+	}
+	slices.Sort(want)
+	page, err := c.get("/c")
+	if err != nil {
+		return err
+	}
+	id := ""
+	for _, m := range constLink.FindAllSubmatch(page, -1) {
+		if html.UnescapeString(string(m[2])) == name {
+			id = string(m[1])
+		}
+	}
+	if id == "" {
+		return fmt.Errorf("no constellation %s on the Constellations page", name)
+	}
+	return c.poll(func() (bool, string, error) {
+		page, err := c.get("/c/" + id)
+		if err != nil {
+			return false, "", err
+		}
+		got := []string{}
+		for _, m := range gatheredRow.FindAllSubmatch(page, -1) {
+			got = append(got, string(m[1]))
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			return false, fmt.Sprintf("it lists the USB consoles %q, not %q", got, want), nil
+		}
+		fmt.Printf("ok: the constellation %s lists the USB consoles %q\n", name, list(names))
+		return true, "", nil
+	})
+}
+
+// image puts an image on mothership as the page Images does.
+func (c *checker) image(label, kernel, rootfs string) error {
+	files, sums := map[string][]byte{}, []string{}
+	form := url.Values{"family": {"slc"}, "label": {label}, "knows": {"yes"}, "password": {c.pass}}
+	for kind, path := range map[string]string{"kernel": kernel, "rootfs": rootfs} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files[kind] = b
+		form.Set(kind, strconv.Itoa(len(b)))
+		sums = append(sums, fmt.Sprintf("%x", sha256.Sum256(b)))
+	}
+	resp, err := c.request(http.MethodPost, "/images", strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	var up struct {
+		ID, Error string
+		Kinds     []string
+	}
+	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&up)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK || !slices.Equal(up.Kinds, []string{"kernel", "rootfs"}) {
+		return fmt.Errorf("HTTP %d: %s (%v)", resp.StatusCode, up.Error, err)
+	}
+	for _, kind := range up.Kinds {
+		resp, err := c.send(http.MethodPost, "/images/"+up.ID+"/"+kind, "application/octet-stream", bytes.NewReader(files[kind]))
+		if err != nil {
+			return err
+		}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("the %s: HTTP %d: %s", kind, resp.StatusCode, firstLine(b))
+		}
+	}
+	page, err := c.get("/images")
+	if err != nil {
+		return err
+	}
+	for _, sum := range sums {
+		if !bytes.Contains(page, []byte(sum)) {
+			return errors.New("the page Images does not show the SHA-256 " + sum)
+		}
+	}
+	fmt.Printf("ok: the image %s is on mothership, with its SHA-256s\n", label)
+	return nil
+}
+
+var newUpdateLink = regexp.MustCompile(`/updates/new\?image=([0-9a-f]+)`)
+
+// update starts an update of the device to the only image there is, called label; refused: the
+// words it must be refused with, "" for one that must be taken.
+func (c *checker) update(label, refused string) error {
+	page, err := c.get("/updates")
+	if err != nil {
+		return err
+	}
+	if !bytes.Contains(page, []byte(label)) {
+		return errors.New("there is no such image")
+	}
+	m := newUpdateLink.FindSubmatch(page)
+	if m == nil {
+		return errors.New("the page Updates offers no image")
+	}
+	const at = "2006-01-02T15:04"
+	now := time.Now().UTC()
+	resp, err := c.request(http.MethodPost, "/updates", strings.NewReader(url.Values{"image": {string(m[1])}, "unit": {c.device}, "first": {c.device},
+		"from": {now.Add(-time.Minute).Format(at)}, "until": {now.Add(time.Hour).Format(at)}, "idle": {"yes"}, "settle": {"10"}, "at_once": {"1"},
+		"confirm": {"yes"}, "password": {c.pass}}.Encode()))
+	if err != nil {
+		return err
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	started := resp.StatusCode == http.StatusSeeOther
+	switch {
+	case refused == "" && !started:
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, errorOf(b))
+	case refused != "" && (started || !strings.Contains(html.UnescapeString(string(b)), refused)):
+		return fmt.Errorf("HTTP %d, not refused with %q: %s", resp.StatusCode, refused, errorOf(b))
+	case refused != "":
+		fmt.Printf("ok: no update to %s: %s\n", label, refused)
+	default:
+		fmt.Printf("ok: the update to %s is started\n", label)
+	}
+	return nil
+}
+
+var updateLink = regexp.MustCompile(`href="(/updates/[0-9a-f]{32})"`)
+
+// updated waits until the newest update's page says text.
+func (c *checker) updated(text string) error {
+	page, err := c.get("/updates")
+	if err != nil {
+		return err
+	}
+	m := updateLink.FindSubmatch(page)
+	if m == nil {
+		return errors.New("the page Updates lists none")
+	}
+	return c.waitPage(string(m[1]), "the update's page", text)
+}
+
+// hidden checks that nothing mothership shows of the device holds text.
+func (c *checker) hidden(text string) error {
+	node, i, err := c.walkTree(func(id, _ string) bool { return id == c.device })
+	if err != nil || i < 0 {
+		return fmt.Errorf("the device is not in the tree (%v)", err)
+	}
+	if b, _ := json.Marshal(node); strings.Contains(string(b), text) {
+		return errors.New("the tree has it")
+	}
+	for _, path := range []string{"/d/" + c.device, "/api/d/" + c.device + "/ports", "/d/" + c.device + "/events", "/alerts", "/api/bookmarks"} {
+		b, err := c.get(path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(html.UnescapeString(string(b)), text) {
+			return fmt.Errorf("%s has it", path)
+		}
+	}
+	fmt.Printf("ok: %q is on no page about the device\n", text)
+	return nil
+}
+
+// endedWith waits for the terminal's end, with text in its reason.
+func (c *checker) endedWith(text string) error {
+	if c.ws == nil {
+		return errors.New("no terminal is open")
+	}
+	timer := time.NewTimer(c.wait)
+	defer timer.Stop()
+	for {
+		c.mu.Lock()
+		ended := c.ended
+		c.mu.Unlock()
+		if ended != nil {
+			if !strings.Contains(ended.Error(), text) {
+				return fmt.Errorf("the terminal ended with %v", ended)
+			}
+			c.setTerminal(nil)
+			fmt.Printf("ok: the terminal ended: %s\n", text)
+			return nil
+		}
+		select {
+		case <-c.readCh:
+		case <-timer.C:
+			return fmt.Errorf("still open after %v; the last of what came: %s", c.wait, c.tail())
+		}
+	}
+}
+
+func (c *checker) askRestart() (int, string, error) {
+	resp, err := c.request(http.MethodPost, "/d/"+c.device+"/restart", strings.NewReader("confirm=yes"))
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, string(b), err
+}
+
+func (c *checker) restart(text string) error {
+	path := "/d/" + c.device
+	if err := c.poll(func() (bool, string, error) { // until the switch has reached mothership
+		page, err := c.get(path)
+		return bytes.Contains(page, []byte(path+"/restart")), "the device's page offers no restart", err
+	}); err != nil {
+		return err
+	}
+	code, body, err := c.askRestart()
+	if err != nil {
+		return err
+	}
+	if code == http.StatusSeeOther {
+		page, err := c.get(path)
+		if err != nil {
+			return err
+		}
+		body = string(page)
+	}
+	if !strings.Contains(html.UnescapeString(body), text) {
+		return fmt.Errorf("HTTP %d, and the page does not say so: %s", code, errorOf([]byte(body)))
+	}
+	fmt.Printf("ok: asked for a restart: %s\n", text)
+	return nil
+}
+
+func (c *checker) noRestart() error {
+	path := "/d/" + c.device
+	if err := c.poll(func() (bool, string, error) {
+		page, err := c.get(path)
+		return !bytes.Contains(page, []byte(path+"/restart")), "the device's page offers a restart", err
+	}); err != nil {
+		return err
+	}
+	code, body, err := c.askRestart()
+	if err != nil {
+		return err
+	}
+	if code < 400 {
+		return fmt.Errorf("the form was taken: HTTP %d %s", code, firstLine([]byte(body)))
+	}
+	fmt.Printf("ok: no restart is offered, and the form is refused (HTTP %d)\n", code)
+	return nil
+}
+
+func (c *checker) noShutdown() error {
+	for _, word := range []string{"shutdown", "poweroff", "power"} {
+		resp, err := c.request(http.MethodPost, "/d/"+c.device+"/"+word, strings.NewReader("confirm=yes&action=shutdown"))
+		if err != nil {
+			return err
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusMethodNotAllowed {
+			return fmt.Errorf("POST %s: HTTP %d", word, resp.StatusCode)
+		}
+	}
+	fmt.Println("ok: no way to ask for a shutdown")
+	return nil
+}
+
 // --- Tags and constellations ---
 
 // list is a step's list of words separated by commas, "-" for none, sorted.
@@ -680,7 +1191,7 @@ func list(s string) []string {
 
 var (
 	portTagsSection = regexp.MustCompile(`(?s)<section id="porttags"[^>]*>(.*?)</section>`)
-	portTagRow      = regexp.MustCompile(`<tr><td class="num">(\d+)</td><td>(.*?)</td>`)
+	portTagRow      = regexp.MustCompile(`<tr[^>]*><td class="num">(\d+)</td><td>(.*?)</td>`)
 	tagChip         = regexp.MustCompile(`<span class="tagchip"[^>]*>(.*?)</span>`)
 )
 
@@ -837,12 +1348,20 @@ func (c *checker) open(p string) error {
 	if c.ws != nil {
 		return errors.New("a terminal is open already")
 	}
+	if name, ok := strings.CutPrefix(p, "usb:"); ok {
+		id, err := c.usbID(name)
+		if err != nil {
+			return err
+		}
+		p = "usb-" + id
+	}
 	u := *c.base
 	u.Scheme = "wss"
 	u.Path = fmt.Sprintf("/ws/d/%s/p/%s", c.device, p)
 	h := http.Header{}
 	h.Set("Origin", c.origin)
 	h.Set("Cookie", cookieName+"="+c.cookie)
+	h.Set("X-Con-Ng-Key", c.key)
 	ctx, cancel := context.WithTimeout(context.Background(), c.wait)
 	defer cancel()
 	ws, resp, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{HTTPClient: c.client, HTTPHeader: h})
@@ -852,11 +1371,15 @@ func (c *checker) open(p string) error {
 		}
 		return err
 	}
-	c.ws, c.readCh = ws, make(chan struct{}, 1)
+	c.setTerminal(ws)
 	go func() {
 		for {
 			_, data, err := ws.Read(context.Background())
 			c.mu.Lock()
+			if c.ws != ws { // closed meanwhile, and perhaps another opened
+				c.mu.Unlock()
+				return
+			}
 			if err != nil {
 				c.ended = err
 			} else {
@@ -874,6 +1397,13 @@ func (c *checker) open(p string) error {
 	}()
 	fmt.Printf("ok: opened port %s's terminal\n", p)
 	return nil
+}
+
+// setTerminal makes ws the open terminal, with nothing seen yet; nil: none is open.
+func (c *checker) setTerminal(ws *websocket.Conn) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ws, c.got, c.from, c.ended = ws, nil, 0, nil
 }
 
 // terminal is nil while the terminal is open, else why it is not.

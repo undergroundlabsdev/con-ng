@@ -1,0 +1,258 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The first program of the guest of tests/usb_serial/run.sh. "@ COMMAND" lines are for qemu's
+# monitor (run.py); "ok:", "fact" and "FAIL:" lines are the results; "@end" ends it.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev; mount -t debugfs dbg /sys/kernel/debug; mount -t tmpfs tmp /tmp
+exec > /dev/console 2>&1 < /dev/null
+ok() { echo "ok: $*"; }
+fail() { echo "FAIL: $*"; bad=1; }
+fact() { echo "fact $*"; }
+mods() { cut -d' ' -f1 /proc/modules | grep -E 'serial|acm|cp210|ftdi|pl2303|ch34' | grep -v '^g_\|^u_serial\|usb_f' | sort | tr '\n' ' '; }
+# wait_for N COMMAND: tenths of a second
+wait_for() { tries=$1; shift; until "$@"; do tries=$((tries - 1)); [ $tries -gt 0 ] || return 1; usleep 100000; done; }
+mine() { [ "$(stat -c '%U %a' "$1" 2> /dev/null)" = "consoled 600" ]; }
+gone() { [ ! -e "$1" ]; }
+taken() { [ -n "$(ls /sys/class/tty | grep -E 'ttyUSB|ttyACM')" ]; }
+none() { ! taken; }
+free_kb() { sync; echo 3 > /proc/sys/vm/drop_caches; awk '/^MemFree:/ { print $2 }' /proc/meminfo; }
+leaks() {
+    echo scan > /sys/kernel/debug/kmemleak || { fail "$1: kmemleak is not on"; return; }
+    for i in 1 2 3; do echo scan > /sys/kernel/debug/kmemleak; sleep 6; done
+    if grep -q unreferenced /sys/kernel/debug/kmemleak; then
+        fail "$1: kmemleak: $(grep -c unreferenced /sys/kernel/debug/kmemleak) objects"; head -40 /sys/kernel/debug/kmemleak
+    else ok "$1: kmemleak finds nothing"; fi
+    echo clear > /sys/kernel/debug/kmemleak
+}
+# grown NAME: the slab caches that grew most since the 40th plug, and who allocated what is there
+slabs() { awk 'NR > 2 { print $1, $2 * $4 / 1024 }' /proc/slabinfo | sort; }
+grown() {
+    slabs > /tmp/slab2
+    join /tmp/slab1 /tmp/slab2 2> /dev/null > /tmp/slabj || awk 'NR == FNR { a[$1] = $2; next } { print $1, a[$1] + 0, $2 }' /tmp/slab1 /tmp/slab2 > /tmp/slabj
+    awk '{ print int($3 - $2), $1 }' /tmp/slabj | sort -rn | head -5 > /tmp/top
+    sed "s/^/fact $1: grew by kB: /" /tmp/top
+    while read -r _ c; do
+        for f in /sys/kernel/debug/slab/$c/alloc_traces /sys/kernel/slab/$c/alloc_calls; do
+            [ -r "$f" ] && { echo "traces $c"; grep -A9 '^ *[0-9]' "$f" | head -36; }
+        done
+    done < /tmp/top
+}
+# storm NAME PLUG UNPLUG: 200 plugs with the services' calls going on; the memory after 40 and 200
+storm() {
+    port storm 1 > /tmp/s1 & s1=$!
+    port storm 2 > /tmp/s2 & s2=$!
+    port sysfs > /tmp/s3 & s3=$!
+    i=0 slow=0
+    while [ $i -lt $plugs ]; do
+        i=$((i + 1))
+        $2
+        wait_for 300 taken || { fail "$1: plug $i brings no tty"; ps; break; }
+        usleep $(( (i * 7919 % 400) * 1000 ))
+        $3
+        wait_for 300 none || { fail "$1: unplug $i: the tty stays"; ps; break; }
+        [ $((i % 50)) != 0 ] || echo "fact $1: $i"
+        [ $i != 40 ] || { early=$(free_kb); slabs > /tmp/slab1; }
+        # where it went, if it goes
+        case $((i % 80)) in 40) echo "fact $1: $i plugs: free $(free_kb) kB, slab $(awk '/^SUnreclaim:/ { print $2 }' /proc/meminfo) kB, of it kmemleak's own $(awk '/^kmemleak/ { n += $3 * $4 / 1024 } END { print int(n) }' /proc/slabinfo) kB" ;; esac
+    done
+    kill $s1 $s2 $s3
+    # (exit 1: it opened nothing, or nothing went away under it; 143, 139: it had ended before)
+    wait $s1 && wait $s2 && wait $s3 || fail "$1: the services' calls did not go on: $(cat /tmp/s1 /tmp/s2 /tmp/s3)"
+    late=$(free_kb)
+    [ $i = $plugs ] && ok "$1: $plugs plugs"
+    fact "$1: free memory after 40 plugs $early kB, after $i $late kB"
+    cat /tmp/s1 /tmp/s2 /tmp/s3 | sed "s/^/fact $1: /"
+    [ -z "$traces" ] || grown "$1"
+    leaks "$1"
+}
+
+# held NAME TTY PLUG UNPLUG: the other end takes nothing: a close waits 1 s, also when pulled
+held() {
+    msg=$(port close $2) && ok "$1, takes nothing: $msg" || fail "$1, takes nothing: $msg"
+    port close $2 > /tmp/c & c=$!; usleep 1800000; t0=$(cut -d. -f1 /proc/uptime); $4; wait_for 400 none
+    t1=$(($(cut -d. -f1 /proc/uptime) - t0)); wait $c && [ $t1 -le 3 ] && ok "$1, pulled during that close: gone after $t1 s; $(cat /tmp/c)" ||
+        fail "$1, pulled during that close: gone after $t1 s; $(cat /tmp/c)"
+    $3; wait_for 300 mine $2 && ok "$1: plugged in again" || fail "$1: plugged in again: no tty"
+}
+
+plugs=200
+for w in $(cat /proc/cmdline); do case $w in plugs=*) plugs=${w#plugs=} ;; only=*) only=${w#only=} ;; traces) traces=1 ;; orders=*) orders=${w#orders=} ;; sl811=*) v=${w#sl811=} ;; esac; done
+modprobe ohci-pci
+[ ! -e /usr/lib/con-ng/usb-serial ] || ( . /usr/lib/con-ng/usb-serial; while :; do usb_serial; sleep 2; done ) &
+p=/sys/module/sl811_model/parameters
+# The SL811 driver $v, on a chip of software (sl811/sl811-model.c)
+model() {
+    [ ! -e $p ] || return 0
+    echo "== the SL811 driver ($v) on a chip of software"
+    insmod /sl811-$v.ko || fail "sl811-$v"
+    echo "fact: $(grep sl811 /proc/modules)"
+}
+
+# A USB stick, pulled after so many packets of a read or a write, in each order of interrupts
+stick_there() { [ -e /sys/block/sda ] && [ -b /dev/sda ]; }
+stick_gone() { [ ! -e /sys/block/sda ]; }
+stick() {
+    model; modprobe usb-storage delay_use=0; echo 1 > $p/device; echo 1 > $p/plugged
+    wait_for 200 stick_there && ok "stick: a disk of $(cat /sys/block/sda/size) sectors" || { fail "stick: no disk"; return; }
+    dd if=/dev/urandom of=/tmp/a bs=64k count=48 2> /dev/null
+    dd if=/tmp/a of=/dev/sda bs=64k conv=fsync 2> /dev/null; echo 3 > /proc/sys/vm/drop_caches
+    dd if=/dev/sda of=/tmp/b bs=64k count=48 2> /dev/null; cmp /tmp/a /tmp/b && ok "stick: 3 MB written and read back" || fail "stick: not what was written"
+    rm -f /tmp/a /tmp/b; pulls=0
+    for o in ${orders:-0 1 2}; do
+        echo $o > $p/order
+        for how in read write; do
+            q=$(cat $p/queued2) was=$pulls
+            for n in ${points:-1 2 3 4 5 9 17 33 34 64 65 66 67 70 100 128 129 130 131 200 300 500 900 2000}; do
+                echo 3 > /proc/sys/vm/drop_caches
+                echo $n > $p/pull_after
+                if [ $how = read ]; then dd if=/dev/sda of=/dev/null bs=64k count=64 > /dev/null 2>&1 & else dd if=/dev/zero of=/dev/sda bs=64k count=64 conv=fsync > /dev/null 2>&1 & fi
+                d=$!
+                wait_for 400 stick_gone || { fail "stick, order $o, $how, pulled after $n packets: the disk stays"; return; }
+                wait_for 100 ended $d || { fail "stick, order $o, $how, pulled after $n packets: the program hangs"; return; }
+                [ "$(cat $p/plugged)" = N ] || fail "stick: not pulled"
+                echo 1 > $p/plugged; pulls=$((pulls + 1))
+                wait_for 200 stick_there || { fail "stick, order $o, $how, after $n packets: plugged in again, no disk"; return; }
+            done
+            # what is freed wrongly is the transfers behind the first: each order must have had them
+            q=$(($(cat $p/queued2) - q))
+            fact "stick, order $o, $how: $((pulls - was)) pulls, $q of them with two transfers or more queued"
+            [ $q -gt 0 ] || fail "stick, order $o, $how: not one pull with a queue"
+        done
+    done
+    # idle, and at any moment
+    echo 0 > $p/order; echo 0 > $p/plugged; wait_for 200 stick_gone || fail "stick, idle: the disk stays"
+    [ $(($(cat $p/queued2) * 3)) -gt $pulls ] && ok "stick: $pulls pulls" || fail "stick: hardly a pull with a queue: $(cat $p/queued2)"
+    leaks stick
+}
+ended() { ! kill -0 $1 2> /dev/null || [ "$(cut -d' ' -f3 /proc/$1/stat)" = Z ]; }
+# A hub as the second interface of a stick, whose driver has the first: refused, the stick stays
+hub() {
+    model; modprobe usb-storage delay_use=0; echo 0 > $p/order; echo 3 > $p/device; echo 1 > $p/plugged
+    wait_for 200 stick_there || { fail "stick and hub: no disk"; return; }
+    sleep 1; h=$(ls -d /sys/bus/usb/devices/*-1:1.1)
+    [ -d "$h" ] && [ ! -e "$h/driver" ] && ok "stick and hub: the hub has no driver" || fail "stick and hub: the hub was taken: '$h'"
+    dd if=/dev/sda of=/dev/null bs=64k count=16 2> /dev/null && ok "stick and hub: the stick is read" || fail "stick and hub: the stick cannot be read"
+    echo 0 > $p/plugged; wait_for 200 stick_gone && ok "stick and hub: pulled" || fail "stick and hub: the disk stays"
+}
+
+# A stick that must be reset and then sends a short device descriptor: what it had is freed.
+# Device 5 would have 255 configurations freed where there are 8.
+short_sent() { [ "$(cat $p/shorts)" -gt "$1" ]; }
+usb_none() { [ -z "$(ls -d /sys/bus/usb/devices/*-1 2> /dev/null)" ]; }
+reset() {
+    model; modprobe usb-storage delay_use=0; echo 0 > $p/order
+    for dev in 4 5; do
+        echo $dev > $p/device; i=0
+        while [ $i -lt 45 ]; do
+            i=$((i + 1)) n=$(cat $p/shorts)
+            echo 1 > $p/plugged
+            wait_for 300 short_sent $n && wait_for 300 usb_none || { fail "failed reset, device $dev, plug $i: $(cat $p/shorts) short descriptors, $(ls /sys/bus/usb/devices | tr '\n' ' ')"; grep . $p/plugged $p/frames; cat /sys/kernel/debug/usb/sl811h* /sys/kernel/debug/sl811h* 2> /dev/null; return; }
+            echo 0 > $p/plugged; sleep 1
+            [ $i != 5 ] || early=$(free_kb)
+        done
+        late=$(free_kb)
+        [ $((early - late)) -lt 400 ] && ok "failed reset, device $dev: 40 plugs, free memory $early kB, then $late kB" ||
+            fail "failed reset, device $dev: 40 plugs, free memory $early kB, then $late kB: $(((early - late) / 40)) kB a plug"
+        leaks "failed reset, device $dev"
+    done
+}
+
+# A stick at high speed (qemu's, on its EHCI): read twice, pulled while it is read, plugged in again
+fast() {
+    echo "== a stick on EHCI"
+    modprobe usb-storage delay_use=0; modprobe ehci-pci
+    fast_in() { echo "@ device_add usb-storage,id=k1,bus=ehci.0,drive=disk"; }
+    fast_in; wait_for 200 stick_there || { fail "EHCI: no disk"; return; }
+    for i in 1 2 3; do
+        echo 3 > /proc/sys/vm/drop_caches; a=$(md5sum < /dev/sda); echo 3 > /proc/sys/vm/drop_caches; b=$(md5sum < /dev/sda)
+        [ "$a" = "$b" ] && [ "$(cat /sys/block/sda/size)" = 65536 ] && ok "EHCI: 32 MB read twice, the same: $a" || fail "EHCI: '$a', then '$b'"
+        echo 3 > /proc/sys/vm/drop_caches
+        dd if=/dev/sda of=/dev/null bs=64k > /dev/null 2>&1 & d=$!
+        usleep 200000; echo "@ device_del k1"
+        wait_for 400 stick_gone && wait_for 100 ended $d && ok "EHCI: pulled" || fail "EHCI: pulled: the disk stays, or the program hangs"
+        fast_in; wait_for 200 stick_there || fail "EHCI: plugged in again: no disk"
+    done
+    leaks EHCI
+}
+sleep 5
+[ -z "$(mods)" ] && ok "nothing plugged in: no USB serial module" || fail "loaded with nothing plugged in: $(mods)"
+
+# want PART: all, or that one
+want() { [ -z "$only" ] || [ "$only" = "$1" ]; }
+[ -z "$v" ] || ! want hub || hub
+[ -z "$v" ] || ! want reset || reset
+[ -z "$v" ] || ! want fast || fast
+[ -z "$v" ] || ! want stick || stick
+[ -e /usr/lib/con-ng/usb-serial ] || only=stick
+if want ftdi; then
+echo "== FTDI (qemu's usb-serial) on OHCI"
+ftdi_in() { echo "@ device_add usb-serial,id=f1,bus=usb.0,chardev=c1,always-plugged=on"; }
+ftdi_out() { echo "@ device_del f1"; }
+t0=$(cut -d' ' -f1 /proc/uptime); ftdi_in
+if wait_for 200 mine /dev/ttyUSB0; then ok "plugged in: a tty, the service's, 0600 ($t0 to $(cut -d' ' -f1 /proc/uptime))"; else fail "no tty of the service's: $(ls -l /dev/ttyUSB*)"; fi
+[ "$(mods)" = "ftdi_sio usbserial " ] && ok "only its modules" || fail "modules: $(mods)"
+msg=$(port data /dev/ttyUSB0 64) && ok "data both ways: $msg" || fail "data: $msg"
+( port data /dev/ttyUSB0 100000 > /tmp/part; cat /tmp/part > /tmp/cut ) & sleep 1
+[ -c /dev/ttyUSB0 ] && [ ! -s /tmp/cut ] && open=1 || open=
+ftdi_out
+wait_for 150 test -s /tmp/cut && [ -n "$open" ] && grep -q "hung up" /tmp/cut && wait_for 50 gone /dev/ttyUSB0 && ok "pulled while open: the program hears of it, the tty goes" || fail "pulled while open"
+storm FTDI ftdi_in ftdi_out
+fi
+
+if want acm; then
+echo "== CDC-ACM (the kernel's serial gadget on dummy_hcd: two ports of one device)"
+modprobe dummy_hcd; modprobe g_serial n_ports=2; port echo /dev/ttyGS0 & echoer=$!
+port echo /dev/ttyGS1 & echoer2=$! # (unread, the gadget's own buffers grow with each plug)
+u=/sys/class/udc/dummy_udc.0/soft_connect
+wait_for 200 mine /dev/ttyACM0 && ok "plugged in: a tty, the service's, 0600" || fail "no ttyACM: $(ls -l /dev/ttyACM*; mods)"
+wait_for 50 mine /dev/ttyACM1 && ok "and its second port" || fail "no second port"
+case "$(mods)" in "cdc_acm " | "cdc_acm ftdi_sio usbserial ") true ;; *) false ;; esac && ok "cdc_acm came by itself" || fail "modules: $(mods)"
+msg=$(port data /dev/ttyACM0 64) && ok "data both ways: $msg" || fail "data: $msg"
+acm_in() { echo connect > $u; }
+acm_out() { echo disconnect > $u; }
+acm_out; wait_for 50 gone /dev/ttyACM0
+storm CDC-ACM acm_in acm_out
+kill -9 $echoer $echoer2; acm_in; wait_for 100 taken
+held CDC-ACM /dev/ttyACM0 acm_in acm_out
+acm_out
+
+echo "== the other drivers"
+for w in "cp210x usb:v10C4pEA60d0100dc00dsc00dp00icFFisc00ip00in00" "pl2303 usb:v067Bp2303d0300dc00dsc00dp00icFFisc00ip00in00" "ch341 usb:v1A86p7523d0264dcFFdsc00dp00icFFisc01ip02in00"; do
+    modprobe -q "${w#* }"; mods | grep -qw "${w%% *}" && ok "${w%% *} by an adapter's ID" || fail "${w%% *}: $(mods)"
+done
+fi
+
+if [ -n "$v" ] && want sl811; then
+    model
+    echo 0 > $p/device; echo 0 > $p/order
+    sl_in() { echo 1 > $p/plugged; }
+    sl_out() { echo 0 > $p/plugged; }
+    sl_silent() { echo 1 > $p/slow; usleep 300000; sl_out; echo 0 > $p/slow; }
+    sl_in
+    wait_for 200 mine /dev/ttyUSB0 && ok "SL811: a tty" || fail "SL811: no tty"
+    msg=$(port data /dev/ttyUSB0 64) && ok "SL811: data both ways: $msg" || fail "SL811: data: $msg"
+    for i in 1 2 3; do
+        t0=$(cut -d. -f1 /proc/uptime); msg=$(port data /dev/ttyUSB0 1); r=$?; t1=$(($(cut -d. -f1 /proc/uptime) - t0))
+        [ $r = 0 ] && [ $t1 -lt 5 ] && ok "SL811: opened again $i: $msg, $t1 s" || { fail "SL811: opened again $i: $msg, $t1 s"; grep . $p/*; }
+    done
+    a=$(cat $p/irqs); sleep 5; fact "SL811: closed, $((($(cat $p/irqs) - a) / 5)) interrupts a second"
+    sleep 7 < /dev/ttyUSB0 & sleep 1; a=$(cat $p/irqs); sleep 5; fact "SL811: open and idle, $((($(cat $p/irqs) - a) / 5)) interrupts a second"; wait $!
+    echo 1 > $p/hold; held SL811 /dev/ttyUSB0 sl_in sl_out; echo 0 > $p/hold
+    storm SL811 sl_in sl_out
+    for o in 1 2; do
+        echo $o > $p/order; plugs=60; storm "SL811, order $o" sl_in sl_out
+    done
+    # pulled while the services wait for an answer
+    echo 0 > $p/order; plugs=20; storm "SL811, falls silent" sl_in sl_silent; echo 0 > $p/slow
+    echo 2 > $p/device; sl_in; wait_for 200 mine /dev/ttyACM0 || fail "SL811: no ttyACM"
+    port modem /dev/ttyACM0 4000 > /tmp/m & m=$!; sleep 1; echo 2 > $p/notes_to; wait $m
+    [ "$(cat /tmp/m)" = "DCD " ] && ok "a notification in odd pieces" || fail "a notification in odd pieces: '$(cat /tmp/m)', not DCD"
+    port modem /dev/ttyACM0 4000 > /tmp/m & m=$!; sleep 1; echo 4 > $p/notes_to; wait $m
+    [ "$(cat /tmp/m)" = "DCD DSR " ] && ok "half a notification is left out" || fail "half a notification: '$(cat /tmp/m)', not DCD DSR"
+    # (what it wrote past the end is seen when the memory is freed: run.py finds the kernel's BUG)
+    port modem /dev/ttyACM0 3000 > /tmp/m & m=$!; sleep 1; echo 9 > $p/notes_to; wait $m
+    [ "$(cat $p/notes)" = 9 ] && ok "pieces that change the length: sent" || fail "pieces that change the length: $(cat $p/notes) sent"
+    sl_out; wait_for 100 none; plugs=60; storm "SL811, CDC-ACM" sl_in sl_out
+fi
+[ -z "$bad" ] && echo "guest: all passed" || echo "guest: FAILED"
+echo "@end"; sleep 1000

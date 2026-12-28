@@ -29,6 +29,7 @@ const (
 	attrNASIdentifier  = 32
 	attrCallingStation = 31
 	attrMessageAuth    = 80
+	attrFilterID       = 11
 	attrReplyMessage   = 18
 )
 
@@ -99,18 +100,18 @@ func deadlineOf(ctx context.Context, timeout time.Duration) time.Time {
 // radiusCheck asks over UDP, and believes only an answer whose Response Authenticator is
 // right and (unless requireMA is off) whose Message-Authenticator is.
 func radiusCheck(ctx context.Context, server, secret string, timeout time.Duration, requireMA bool, user, password, from string) Result {
-	fail := func(err error) Result { return Result{Server: server, Message: err.Error()} }
+	fail := func(err error) Result { return unanswered(server, err) }
 	req, ok := radiusRequest(secret, user, password, from)
 	if !ok {
 		return Result{Reached: true, Server: server, Message: "user name or password too long for RADIUS: refused"}
 	}
-	d := net.Dialer{Timeout: timeout}
+	deadline := deadlineOf(ctx, timeout)
+	d := net.Dialer{Deadline: deadline}
 	conn, err := d.DialContext(ctx, "udp", server)
 	if err != nil {
 		return fail(err)
 	}
 	defer conn.Close()
-	deadline := deadlineOf(ctx, timeout)
 	conn.SetDeadline(deadline)
 	buf := make([]byte, 4096)
 	note := ""
@@ -118,7 +119,11 @@ func radiusCheck(ctx context.Context, server, secret string, timeout time.Durati
 		if _, err := conn.Write(req); err != nil {
 			return fail(err)
 		}
-		conn.SetReadDeadline(time.Now().Add(timeout / 2))
+		if half := time.Now().Add(timeout / 2); half.Before(deadline) {
+			conn.SetReadDeadline(half)
+		} else {
+			conn.SetReadDeadline(deadline)
+		}
 		for {
 			n, err := conn.Read(buf)
 			if err != nil {
@@ -143,21 +148,18 @@ func radiusCheck(ctx context.Context, server, secret string, timeout time.Durati
 }
 
 // radsecCheck asks over TLS (RadSec): one request, one answer, on its own connection.
-func radsecCheck(ctx context.Context, server string, cfg *tls.Config, timeout time.Duration, user, password, from string) Result {
-	fail := func(err error) Result { return Result{Server: server, Message: err.Error()} }
+func radsecCheck(ctx context.Context, server string, cfg *tls.Config, timeout time.Duration, user, password, from string) (res Result) {
+	fail := func(err error) Result { return unanswered(server, err) }
 	req, ok := radiusRequest(radsecSecret, user, password, from)
 	if !ok {
 		return Result{Reached: true, Server: server, Message: "user name or password too long for RADIUS: refused"}
 	}
-	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: timeout}, Config: cfg}
-	dctx, cancel := context.WithDeadline(ctx, deadlineOf(ctx, timeout))
-	defer cancel()
-	conn, err := d.DialContext(dctx, "tcp", server)
+	conn, work, err := dial(ctx, server, cfg, timeout)
 	if err != nil {
-		return fail(fmt.Errorf("TLS: %v", err))
+		return fail(err)
 	}
 	defer conn.Close()
-	conn.SetDeadline(deadlineOf(ctx, timeout))
+	defer func() { res.Shake = work }()
 	if _, err := conn.Write(req); err != nil {
 		return fail(err)
 	}
@@ -198,6 +200,7 @@ func radiusAnswer(resp, req []byte, secret, server string, requireMA bool) (Resu
 	// The Message-Authenticator (RFC 3579; required on UDP since Blast-RADIUS, 2024): HMAC-MD5
 	// over the answer with the request authenticator in place and itself zeroed.
 	maAt, msg := -1, ""
+	var filters []string
 	for i := 20; i+2 <= len(resp); {
 		typ, l := resp[i], int(resp[i+1])
 		if l < 2 || i+l > len(resp) {
@@ -211,6 +214,8 @@ func radiusAnswer(resp, req []byte, secret, server string, requireMA bool) (Resu
 			maAt = i + 2
 		case attrReplyMessage:
 			msg = string(resp[i+2 : i+l])
+		case attrFilterID:
+			filters = append(filters, string(resp[i+2:i+l]))
 		}
 		i += l
 	}
@@ -228,7 +233,7 @@ func radiusAnswer(resp, req []byte, secret, server string, requireMA bool) (Resu
 	}
 	switch resp[0] {
 	case radAccessAccept:
-		return Result{OK: true, Reached: true, Server: server, Message: msg}, true
+		return Result{OK: true, Reached: true, Server: server, Message: msg, filters: filters}, true
 	case radAccessReject, radAccessChallenge:
 		return Result{Reached: true, Server: server, Message: msg}, true
 	}

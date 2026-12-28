@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
 # tools/export-public.sh: one fresh commit; excluded paths absent; a planted string (in a
-# file's text or its path), a private-key header and an FPGA design refused with file:line
-# only and nothing written; the required settings checked. Then this repository's own HEAD,
+# file's text or its path), a private-key header (but for the listed test keys) and an FPGA
+# design refused with file:line only and nothing written; the required settings checked. Then this repository's own HEAD,
 # exported with a test pattern file: the paths public-exclude.txt names are not in it.
 #
 # Usage: sh tests/test_export_public.sh     (needs git; the second part needs a git checkout)
@@ -44,13 +44,13 @@ sh "$exp" "$T/out1" 0.1.0-test1 > "$T/log" 2>&1 || fail "clean export refused: $
 [ ! -e "$T/out1/local" ] && [ ! -e "$T/out1/docs/inner" ] && [ ! -e "$T/out1/fpga/design.jam" ] ||
     fail "an excluded path was exported"
 [ "$(git -C "$T/out1" rev-list --count HEAD)" = 1 ] || fail "not one commit"
-[ "$(git -C "$T/out1" log -1 --format=%s)" = "con-ng 0.1.0-test1 (preview)" ] || fail "commit subject: $(git -C "$T/out1" log -1 --format=%s)"
+[ "$(git -C "$T/out1" log -1 --format=%s)" = "con-ng 0.1.0-test1" ] || fail "commit subject: $(git -C "$T/out1" log -1 --format=%s)"
 [ "$(git -C "$T/out1" log -1 --format='%an <%ae> %cn <%ce>')" = "Test Author <test@example.invalid> Test Author <test@example.invalid>" ] ||
     fail "author or committer"
 [ -z "$(git -C "$T/out1" status --porcelain)" ] || fail "the export's tree is not all committed"
 sh "$exp" "$T/out1" 0.1.0-test1 > /dev/null 2>&1 && fail "an existing DEST accepted"
 EXPORT_VERSION=0.1.0-test2 sh "$exp" "$T/out1b" > /dev/null 2>&1 || fail "EXPORT_VERSION not taken"
-[ "$(git -C "$T/out1b" log -1 --format=%s)" = "con-ng 0.1.0-test2 (preview)" ] || fail "EXPORT_VERSION subject"
+[ "$(git -C "$T/out1b" log -1 --format=%s)" = "con-ng 0.1.0-test2" ] || fail "EXPORT_VERSION subject"
 
 # A planted string in a kept file: refused, file:line only, DEST not made.
 echo "x $needle" >> keep/a.txt
@@ -85,8 +85,54 @@ git add keep/k.pem
 git commit -q -m key
 sh "$exp" "$T/out5" 1 > "$T/log" 2>&1 && fail "a private key accepted"
 grep -q 'keep/k.pem:1' "$T/log" || fail "the key's file:line not reported"
-git rm -q keep/k.pem
-git commit -q -m nokey
+# tools/public-test-keys.txt: a test key is let through by its exact path and checksum alone.
+list() { sha256sum "$@" > "$T/list"; { echo '# test keys'; cat "$T/list"; } > tools/public-test-keys.txt; git add -A; git commit -q -m "list $*"; }
+refused() { # WHAT REPORTED: the export of HEAD is refused, with REPORTED in what it says
+    sh "$exp" "$T/out5" 1 > "$T/log" 2>&1 && fail "$1: accepted"
+    [ ! -e "$T/out5" ] || fail "$1: DEST made"
+    grep -qF "$2" "$T/log" || fail "$1: '$2' not reported: $(cat "$T/log")"
+}
+list keep/k.pem
+sh "$exp" "$T/out5a" 1 > "$T/log" 2>&1 || fail "a listed test key refused: $(cat "$T/log")"
+[ -f "$T/out5a/keep/k.pem" ] || fail "the listed test key is not in the export"
+cp keep/k.pem keep/k2.pem; git add -A; git commit -q -m copy
+refused "a listed key's copy at another path" keep/k2.pem:1
+grep -q 'keep/k\.pem' "$T/log" && fail "the listed key reported beside its copy"
+git rm -q keep/k2.pem; git commit -q -m nocopy
+printf '%s PRIVATE KEY-----\n' '-----BEGIN RSA' >> keep/k.pem; git commit -q -am changed
+refused "a listed key that has changed" keep/k.pem:2
+grep -q 'keep/k.pem:1' "$T/log" || fail "a changed key: only its new line reported"
+# The list of HEAD counts, not the working tree's.
+sha256sum keep/k.pem > tools/public-test-keys.txt
+refused "a list that is not committed" keep/k.pem:1
+git checkout -q -- tools/public-test-keys.txt
+# A listed file is checked for all else.
+echo "$needle" >> keep/k.pem; list keep/k.pem
+refused "a planted string in a listed key" keep/k.pem:3
+git rm -q --cached keep/k.pem; rm keep/k.pem; git commit -q -m nokey
+# An entry for nothing: the file is gone, or holds no key; and a line that is no entry.
+refused "a listed key that is gone" "keep/k.pem"
+list keep/a.txt
+refused "a listed file without a key" "keep/a.txt"
+echo 'keep/' > tools/public-test-keys.txt; git commit -q -am bad
+refused "a directory in the list" "tools/public-test-keys.txt"
+git rm -q tools/public-test-keys.txt
+git commit -q -m nolist
+# tools/public-licence-texts.txt: in a listed file, a "Copyright" line may match a pattern; no other line may.
+printf 'Copyright (c) 2019 Somebody <%s>\n' "$needle" > keep/LIC.txt; git add -A; git commit -q -m licence
+refused "a notice in a file that is not listed" keep/LIC.txt:1
+lic() { sha256sum keep/LIC.txt > tools/public-licence-texts.txt; git add -A; git commit -q -m lic; }
+lic
+sh "$exp" "$T/out5l" 1 > "$T/log" 2>&1 || fail "a listed licence text refused: $(cat "$T/log")"
+[ -f "$T/out5l/keep/LIC.txt" ] || fail "the listed licence text is not in the export"
+echo more >> keep/LIC.txt; git commit -q -am changed
+refused "a listed licence text that has changed" keep/LIC.txt:1
+echo "see $needle" >> keep/LIC.txt; lic
+refused "another line of a listed licence text" keep/LIC.txt:3
+grep -q 'LIC.txt:1' "$T/log" && fail "the notice reported beside it"
+echo "no notice" > keep/LIC.txt; lic
+refused "a listed licence text without a notice" keep/LIC.txt
+git rm -q tools/public-licence-texts.txt keep/LIC.txt; git commit -q -m nolic
 # An FPGA design under another name, and a .jam file that is not excluded.
 cp fpga/design.jam keep/data.txt
 git add keep/data.txt

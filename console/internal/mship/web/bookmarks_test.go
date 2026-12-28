@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"con-ng/console/internal/guard"
 	"con-ng/console/internal/mship/bookmarks"
 	"con-ng/console/internal/mship/link"
 	"con-ng/console/internal/mship/store"
@@ -26,6 +27,7 @@ func (b *browser) postJSON(path, origin, body string) *httptest.ResponseRecorder
 		r.Header.Set("Origin", origin)
 	}
 	r.AddCookie(&http.Cookie{Name: "__Host-mothership", Value: b.cookie})
+	r.Header.Set(guard.KeyHeader, b.f.srv.guard.Key(b.cookie))
 	w := httptest.NewRecorder()
 	b.f.h.ServeHTTP(w, r)
 	return w

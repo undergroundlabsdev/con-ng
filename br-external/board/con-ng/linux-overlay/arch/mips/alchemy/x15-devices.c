@@ -9,7 +9,10 @@
  *  - the internal CompactFlash card, a pata_platform device on the Au1500's
  *    36-bit PC-card window, with no interrupt (the driver polls);
  *  - one I2C bus, bit-banged on GPIO2 lines 1 (SDA) and 2 (SCL), with an
- *    AD7414 temperature sensor, a MAX6900 clock and four 24c01 EEPROMs;
+ *    AD7414 temperature sensor, a clock and four 24c01 EEPROMs. The clock is a
+ *    MAX6900 at 0x50 on the original boards and a DS1337 at 0x68 on the newer
+ *    one (model 97, handoff 007): the product block's model says which, and only
+ *    that one is registered;
  *  - the front panel (display and keys) on the static bus at 0x0C000000
  *    (handoff 005; x15-panel.c). Only its first 8 bytes are used.
  *
@@ -43,6 +46,7 @@
 
 #include "x15.h"
 #include "x15-cmdline.h"
+#include "x15-info-core.h"
 
 #ifdef CONFIG_PCI
 #include <linux/pci.h>
@@ -214,12 +218,15 @@ static const struct software_node x15_slot_eeprom_nodes[] = {
 
 static struct i2c_board_info x15_i2c_chips[] __initdata = {
 	{ I2C_BOARD_INFO("ad7414", 0x48) },
-	{ I2C_BOARD_INFO("max6900", 0x50) },
 	{ I2C_BOARD_INFO("24c01", 0x54), .swnode = &x15_slot_eeprom_nodes[0] },
 	{ I2C_BOARD_INFO("24c01", 0x55), .swnode = &x15_slot_eeprom_nodes[1] },
 	{ I2C_BOARD_INFO("24c01", 0x56), .swnode = &x15_slot_eeprom_nodes[2] },
 	{ I2C_BOARD_INFO("x15-bootrec", 0x57) },
 };
+
+/* The clock: one of the two, by the board (x15_info_rtc_ds1337). */
+static struct i2c_board_info x15_rtc_max6900 __initdata = { I2C_BOARD_INFO("max6900", 0x50) };
+static struct i2c_board_info x15_rtc_ds1337 __initdata = { I2C_BOARD_INFO("ds1337", 0x68) };
 #endif /* CONFIG_I2C */
 
 
@@ -273,6 +280,13 @@ static int __init x15_devices_init(void)
 #if IS_ENABLED(CONFIG_I2C)
 	gpiod_add_lookup_table(&x15_i2c_gpios);
 	i2c_register_board_info(0, x15_i2c_chips, ARRAY_SIZE(x15_i2c_chips));
+	if (x15_info_rtc_ds1337(x15_info_get())) {
+		i2c_register_board_info(0, &x15_rtc_ds1337, 1);
+		pr_info("X15: clock: DS1337 at I2C 0x68 (newer board)\n");
+	} else {
+		i2c_register_board_info(0, &x15_rtc_max6900, 1);
+		pr_info("X15: clock: MAX6900 at I2C 0x50\n");
+	}
 #endif
 #ifdef CONFIG_X15_FPGA
 	gpiod_add_lookup_table(&x15_jtag_gpios);

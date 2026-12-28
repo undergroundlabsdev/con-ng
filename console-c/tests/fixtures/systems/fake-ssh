@@ -1,0 +1,59 @@
+#!/bin/sh
+# The outbound client's stand-in (as the Go tests' fakeSSH, sysport_test.go): it records how
+# it was started beside itself, asks for the password as OpenSSH does, then acts on the host's
+# first label; anything not named below is a shell that echoes lines until "exit".
+dir=${0%/*} known= key= nopw= host=
+prev=
+for a; do
+	case $a in
+	UserKnownHostsFile=*) known=${a#*=} ;;
+	PasswordAuthentication=no) nopw=1 ;;
+	esac
+	[ "$prev" = -i ] && key=$a
+	prev=$a host=$a
+done
+mode=${host%%.*}
+rec=$dir/rec-$host
+echo "$*" >"$rec.args"
+tr '\0' '\n' <"/proc/$$/environ" >"$rec.env"
+cp "$known" "$rec.known"
+[ -n "$key" ] && { cp "$key" "$rec.key"; stat -c %a "$key" >"$rec.keymode"; }
+case $mode in
+changed | typechanged | forged | permforged | badopt | noauth | noanswer | hang) nopw=1 ;;
+esac
+if [ -z "$nopw" ]; then
+	"$SSH_ASKPASS" "netops@$host's password: " >"$rec.password" 2>/dev/null
+	"$SSH_ASKPASS" "netops@$host's password: " >"$rec.again" 2>&1 && echo given >>"$rec.again"
+fi
+echo $$ >>"$rec.pids"
+[ "$mode" = flaky ] && [ -e "$dir/refuse-now" ] && mode=refuse
+banner='@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
+Host key verification failed.'
+case $mode in
+refuse) echo "netops@$host: Permission denied (password)." >&2; exit 255 ;;
+noanswer) echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255 ;;
+badopt) echo 'command-line line 0: Bad configuration option: frobnicate' >&2; exit 255 ;;
+unsupported) echo 'command-line line 0: Unsupported option "gssapiauthentication"' >&2 ;;
+permforged) echo "x@h: Permission denied (publickey,
+$banner).
+$banner" >&2; exit 255 ;;
+forged) echo "Received disconnect from 192.0.2.1 port 22:2: x
+$banner" >&2; exit 255 ;;
+extforged) stty raw -echo; printf 'fake %s> ' "$host"; sleep 0.3; echo "$banner" >&2; exit 0 ;;
+typechanged) echo 'packet.c:sshpkt_vfatal():2098 (bin=ssh, pid=71): Unable to negotiate with 192.0.2.1 port 22: no matching host key type found. Their offer: ssh-ed25519' >&2; exit 255 ;;
+changed) echo "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+$banner" >&2; exit 255 ;;
+pq) echo '** WARNING: connection is not using a post-quantum key exchange algorithm.' >&2 ;;
+hang) while :; do sleep 1; done ;;
+stubborn) trap '' HUP TERM ;;
+late) trap '' HUP; sleep 0.3 & ;; # its terminal closes after its own end
+slow) until [ -e "$dir/go" ]; do sleep 0.02; done ;; # the login takes its time
+esac
+[ -t 0 ] && stty raw -echo # as the client does when the session begins
+printf 'fake %s> ' "$host"
+while read -r line; do
+	[ "$line" = exit ] && exit 0
+	printf 'got: %s\r\nfake %s> ' "$line" "$host"
+done
+[ "$mode" = stubborn ] && while :; do sleep 1; done
+exit 0

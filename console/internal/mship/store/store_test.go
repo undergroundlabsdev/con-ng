@@ -3,9 +3,11 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -488,5 +490,82 @@ func TestStoreBeforeTagsOpens(t *testing.T) {
 	})
 	if err := d.Update("t", func(tx *Tx) error { return tx.Put(Tag{ID: 1, Name: "a", Color: "#000000"}) }); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A user record of before MustChange reads as false, and false is not written.
+func TestUserMustChangeOmitted(t *testing.T) {
+	var u User
+	if err := json.Unmarshal([]byte(`{"ID":"a","Name":"amy","Hash":"h","Groups":null,"TOTPSecret":null,"TOTPEnabled":false}`), &u); err != nil {
+		t.Fatal(err)
+	}
+	if u.MustChange {
+		t.Fatal("an old record must change")
+	}
+	b, _ := json.Marshal(u)
+	if strings.Contains(string(b), "MustChange") {
+		t.Fatalf("false written: %s", b)
+	}
+	u.MustChange = true
+	b, _ = json.Marshal(u)
+	if !strings.Contains(string(b), `"MustChange":true`) {
+		t.Fatalf("true not written: %s", b)
+	}
+}
+
+// A record without the fields of later versions has the same bytes as before, and a unit's
+// ports of systems are checked.
+func TestFieldsToCome(t *testing.T) {
+	for want, r := range map[string]any{
+		`{"ID":"d","Name":"","Branch":"","CertSerial":"","PrevSerial":"","CodeHash":"","CodeExpires":"0001-01-01T00:00:00Z","CodeTries":0,"Enrolled":false}`: Device{ID: "d"},
+		`{"ID":"u","Name":"","Hash":"","Groups":null,"TOTPSecret":null,"TOTPEnabled":false}`:                                                                 User{ID: "u"},
+		`{"Generation":0,"UnitDBVersion":0,"RootID":""}`:                                                                                                     Meta{},
+	} {
+		if b, err := json.Marshal(r); err != nil || string(b) != want {
+			t.Errorf("%s, not %s (%v)", b, want, err)
+		}
+	}
+	dir := t.TempDir()
+	d := open(t, dir)
+	id := func(i int) string { return fmt.Sprintf("%032x", i) }
+	var many []SystemPort
+	for i := range 17 {
+		many = append(many, SystemPort{System: id(i)})
+	}
+	put := func(ps []SystemPort) error {
+		return d.Update("t", func(tx *Tx) error { return tx.Put(Device{ID: "d", SystemPorts: ps}) })
+	}
+	for _, bad := range [][]SystemPort{many, {{System: "x"}}, {{System: id(1), Asked: -1}}, {{System: id(1), Given: 65536}}, {{System: id(1)}, {System: id(1)}}} {
+		if err := put(bad); err == nil {
+			t.Errorf("%v was taken", bad)
+		}
+	}
+	good := append(many[:15:15], SystemPort{System: id(99), Asked: 65535, Given: 10022})
+	if err := put(good); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	d = open(t, dir)
+	d.View(func(v *View) {
+		if got, _ := v.Device("d"); !reflect.DeepEqual(got.SystemPorts, good) {
+			t.Errorf("%v", got.SystemPorts)
+		}
+	})
+}
+
+func TestUSBPortsChecked(t *testing.T) {
+	d := open(t, t.TempDir())
+	id := func(i int) string { return fmt.Sprintf("%032x", i) }
+	var many []USBPort
+	for i := range 17 {
+		many = append(many, USBPort{ID: id(i)})
+	}
+	for _, bad := range [][]USBPort{many, {{ID: "x"}}, {{ID: id(1)}, {ID: id(1)}}} {
+		if d.Update("t", func(tx *Tx) error { return tx.Put(&Device{ID: "d", USB: bad}) }) == nil {
+			t.Errorf("%v was taken", bad)
+		}
+	}
+	if err := d.Update("t", func(tx *Tx) error { return tx.Put(Device{ID: "d", USB: many[:16]}) }); err != nil {
+		t.Error(err)
 	}
 }

@@ -1,0 +1,17 @@
+{
+  "systems": {
+    "101": {
+      "password": "con-ng:1:0001010101010101:lna7hgFV1F3B79MHIeqfW982PpkQQvArz+l1Uy94seN3RWnE2blYnL33BwNDSfFEa5D3Yno=",
+      "host": "192.0.2.7",
+      "tcp_port": 2222,
+      "username": "netadmin",
+      "host_key_fingerprint": "SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0"
+    }
+  },
+  "keys": {
+    "LAB": {
+      "private_key": "con-ng:1:0001010101010101:+AyTe5OlLys6MD1v5djOSVI64/+cYT3scurRa81B8MJ+nR6cVOPKI7Woys0Y61pofHQ3+OiVqNxQa+3+dOn2j6nEhsSKLMRUO465jOAzTbuhnEyu0ZZ/D+Rs3pdOiC3N4akbH86kCzvlKlG48DXOICkyL6FicNTZz6A0P1zqP14cxAnk0OzJIoNtewzLPQSHUpRbPxo/n8ICQ6OxoPvdwJshdhHd6QVmKnYc0nad/5kofHvrLIOS6s19NLFiOvSmDyje9hYHcO/BEXsTLS5Tc3N5G+Ogbw5bGSaS4R5doReBjiVDmZpfEybBWaPdujd8LJaWRoNkY5DI7rl0DzTs+VB9GuAjHypyizR0f5yULfroXLgNbdf17D8Lpr4pKWI47sAaSXeGdVOvzjaCUbdho6VsVlTc+wWQFOTQG9gZSQr2EhEdS6Yjr2fi1eYF4A==",
+      "fingerprint": "SHA256:d9dK8T1NIceqBacN+17htpdyJ+O0D/C9LSeYKbObn0c"
+    }
+  }
+}

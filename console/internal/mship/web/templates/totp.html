@@ -1,7 +1,7 @@
 {{template "head" "TOTP"}}
 <body class="login">
 <main class="wide">
-<img class="logo" src="/static/logo.svg" alt="" width="96" height="96">
+<img class="logo" src="{{static "/static/logo.svg"}}" alt="" width="96" height="96">
 <h1>mothership</h1>
 {{if .On}}
 <p class="note">{{.Name}}: TOTP is on. Every login needs a code from your authenticator app as well as the password.</p>

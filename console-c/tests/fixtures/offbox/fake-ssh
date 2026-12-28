@@ -1,0 +1,39 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The outbound client's stand-in for test_offbox.c, with the server in it (no network): the
+# files beside it say what the server is: hostkey (its key, "TYPE BASE64"), password (the one
+# it takes), key (the private key it takes, whole), deny (a command that holds this fails),
+# slow (it waits before it answers), says (what the client says as it fails). commands: what it was asked to run. The server's folder is
+# srv; its sftp-server is the test program itself (exe has its path; runner: what runs it, under qemu).
+dir=${0%/*} known= key= nopw= sub= prev= last= host=
+for a; do
+	case $a in
+	UserKnownHostsFile=*) known=${a#*=} ;;
+	PasswordAuthentication=no) nopw=1 ;;
+	-s) sub=1 ;;
+	esac
+	[ "$prev" = -i ] && key=$a
+	[ "$prev" = -- ] && host=$a
+	prev=$a last=$a
+done
+echo "$*" >>"$dir/args"
+read -r _ pinned <"$known"
+if [ "$pinned" != "$(cat "$dir/hostkey")" ]; then
+	echo '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
+Host key verification failed.' >&2
+	exit 255
+fi
+in=
+[ -n "$key" ] && cmp -s "$key" "$dir/key" && in=1
+if [ -z "$in$nopw" ] && [ "$("$SSH_ASKPASS" "store@$host's password: ")" = "$(cat "$dir/password")" ]; then
+	in=1
+fi
+[ -n "$in" ] || { echo "store@$host: Permission denied (publickey,password)." >&2; exit 255; }
+echo "sshconnect2.c:ssh_userauth2():482 (bin=ssh, pid=$$): Authenticated to $host ([$host]:22) using \"password\"." >&2
+echo "$last" >>"$dir/commands"
+[ -s "$dir/says" ] && { cat "$dir/says" >&2; exit 1; }
+[ -e "$dir/slow" ] && exec sleep 600
+cd "$dir/srv" || exit 1
+[ -s "$dir/deny" ] && case $last in *"$(cat "$dir/deny")"*) echo denied >&2; exit 1 ;; esac
+[ -n "$sub" ] && exec env "OFFBOX_TEST_SFTP=$last" $(cat "$dir/runner") "$(cat "$dir/exe")"
+exec sh -c "$last"

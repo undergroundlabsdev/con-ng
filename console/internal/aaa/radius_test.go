@@ -26,7 +26,7 @@ func TestHidePasswordRFCExample(t *testing.T) {
 // fakeRADIUS answers Access-Requests: accept for alice/right, reject otherwise; it checks
 // the request's Message-Authenticator and signs its answers as a server would. It is
 // written apart from the client's code, from RFC 2865 and RFC 3579.
-func fakeRADIUS(t *testing.T, secret string, sign bool) string {
+func fakeRADIUS(t *testing.T, secret string, sign bool, filters ...string) string {
 	t.Helper()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -82,6 +82,9 @@ func fakeRADIUS(t *testing.T, secret string, sign bool) string {
 				code = 2
 			}
 			attrs := []byte{}
+			for _, f := range filters {
+				attrs = append(append(attrs, 11, byte(len(f)+2)), f...)
+			}
 			maOff := -1
 			if sign {
 				maOff = 20 + len(attrs) + 2

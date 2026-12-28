@@ -1,0 +1,2341 @@
+> open
+ok
+> views
+[]
+> keys
+[]
+> cat systems.json
+none
+> cat systems-secrets.json
+none
+> set alice {"n":101,"name":"core","host":"192.0.2.1","tcp_port":22,"username":"admin","alerts":["<up>"],"log_off":true}
+audit alice|system NET-A defined: core, 192.0.2.1, admin|101|system NET-A defined: core|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "core",
+|       "host": "192.0.2.1",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "log_off": true,
+|       "alerts": [
+|         "\u003cup\u003e"
+|       ],
+|       "algorithms": {},
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> views
+[{"n":101,"name":"core","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"log_off":true,"alerts":["\u003cup\u003e"],"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":true,"protocol":"ssh"}]
+> creds 101
+ok
+false   0
+> gen 101
+0
+> set alice {"n":102,"name":"core","host":"192.0.2.2","tcp_port":22,"username":"admin"}
+error systems NET-A and NET-B are both named "core"
+> set alice {"n":102,"name":"edge","host":"192.0.2.2","tcp_port":22,"username":"admin","ssh_port":3101}
+error SSH to systems NET-A and NET-B would both be on TCP port 3101
+> set alice {"n":102,"name":"edge","host":"192.0.2.2","tcp_port":22,"username":"admin","key":"nokey"}
+error the key nokey is not on this unit: make it or paste it under Keys
+> set alice {"n":102,"name":"ed ge","host":"192.0.2.2","tcp_port":22,"username":"admin"}
+error the system's name: 1 to 32 letters, digits, '.', '-' and '_' (not "ed ge")
+> set alice {"n":102,"name":"edge","host":"192.0.2.2","tcp_port":22,"username":"admin","algorithms":{"kex":["diffie-hellman-group1-sha1"],"hostkeys":["ssh-rsa"]}}
+audit alice|system NET-B defined: edge, 192.0.2.2, admin|102|system NET-B defined: edge|false
+ok
+> pw 101 s3cret "<é>"
+ok
+> pw 103 x
+error there is no system NET-C
+> pw 101 ab
+error the password cannot hold a line break or a NUL
+> pw 101 ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp
+error the password is too long (at most 1024 bytes)
+> gen 101
+1
+> creds 101
+ok
+true s3cret "<é>"  0
+> cat systems-secrets.json
+| {
+|   "systems": {
+|     "101": {
+|       "password": "s3cret \"\u003cé\u003e\"",
+|       "host": "192.0.2.1",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "host_key_fingerprint": "none"
+|     }
+|   }
+| }
+| 
+> pin 101 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
+ok
+> pin 101 host ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
+ok
+> pin 101 junk
+error the host key is not one OpenSSH key: its type and the key in base64
+> pin 103 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
+error there is no system NET-C
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "core",
+|       "host": "192.0.2.1",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "log_off": true,
+|       "alerts": [
+|         "\u003cup\u003e"
+|       ],
+|       "algorithms": {},
+|       "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "edge",
+|       "host": "192.0.2.2",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "algorithms": {
+|         "kex": [
+|           "diffie-hellman-group1-sha1"
+|         ],
+|         "hostkeys": [
+|           "ssh-rsa"
+|         ]
+|       },
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> cat systems-secrets.json
+| {
+|   "systems": {
+|     "101": {
+|       "password": "s3cret \"\u003cé\u003e\"",
+|       "host": "192.0.2.1",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "host_key_fingerprint": "SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0"
+|     }
+|   }
+| }
+| 
+> set bob {"n":101,"name":"core2","host":"192.0.2.1","tcp_port":22,"username":"admin","host_key":"ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQC7"}
+audit bob|system NET-A changed: core2, 192.0.2.1, admin|101|system NET-A changed: core2|false
+ok
+> set bob {"n":101,"name":"core2","host":"h.example","tcp_port":2222,"username":"root"}
+audit bob|system NET-A changed: core2, h.example, root|101|system NET-A changed: core2|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "core2",
+|       "host": "h.example",
+|       "tcp_port": 2222,
+|       "username": "root",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "edge",
+|       "host": "192.0.2.2",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "algorithms": {
+|         "kex": [
+|           "diffie-hellman-group1-sha1"
+|         ],
+|         "hostkeys": [
+|           "ssh-rsa"
+|         ]
+|       },
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> cat systems-secrets.json
+| {
+|   "systems": {
+|     "101": {
+|       "password": "s3cret \"\u003cé\u003e\"",
+|       "host": "h.example",
+|       "tcp_port": 2222,
+|       "username": "root",
+|       "host_key_fingerprint": "SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0"
+|     }
+|   }
+| }
+| 
+> creds 101
+ok
+true s3cret "<é>"  0
+> import k1 rsa-2048-openssh
+audit alice|key k1 added (imported, SHA256:78GpzhT26eKPkKDTZ+Y6wWRA9vxZ6ihBHfHHEdD30L0)|0||true
+ok
+{"name":"k1","type":"imported","public":"ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDDUPvyYFbsAgzzPOm1h4/ljqM1PpYoBH2woSzr7wLgpVhfMKbMn5eQkxWpcRnfUgN556yGl273tcH5RZB1xIakjlinZuxk6eZ+61l1IWmJaOGvzLKOZ5tstuOC6eMpVHzxRCE2L+3eRBpp9qANaXs8ikYKCI/xpWgdheyypuovNqZ6AxugfsYT7pkLmrbcIV4E3rTyxypzbCn42E2IDOEZkZPWAyOnI4Y+ZkBSGd76jH0kSytvOI1wCqUBFB7g1DEYOneKJm5KC1TppQJsMM1j7GBbE5P0CJL8IosR955lZsiJeHcfAZrVKAydu6cz8+Mta9yMHwUt7VZ8T395347j k1","fingerprint":"SHA256:78GpzhT26eKPkKDTZ+Y6wWRA9vxZ6ihBHfHHEdD30L0","made": "T","by":"alice","private":true,"used_by":[]}
+> import K1 ecdsa-p384-openssh
+error there is already a key k1
+> import k2 rsa-2048-openssh
+error this key is on the unit already, as k1
+> import job ecdsa-p384-openssh
+error the name "job" is kept for the key being made
+> import a/b ecdsa-p384-openssh
+error the key's name: 1 to 32 letters, digits, '.', '-' and '_' (not "a/b")
+> import k2 ecdsa-p384-pkcs8.pem
+audit alice|key k2 added (imported, SHA256:d9dK8T1NIceqBacN+17htpdyJ+O0D/C9LSeYKbObn0c)|0||true
+ok
+{"name":"k2","type":"imported","public":"ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBJaNrqMqK/o4aqTArwLT7rJU6EwbF5NCZaTCLpulDeqQsc0ZT+n6sN107jfxNUUSuErU458k8Y5qmmK59iiFlUL4BfBVPdKpna+QpTfL5DAozlGkCM6JLXSn7qhezjF+oQ== k2","fingerprint":"SHA256:d9dK8T1NIceqBacN+17htpdyJ+O0D/C9LSeYKbObn0c","made": "T","by":"alice","private":true,"used_by":[]}
+> import k3 ecdsa-p384-passphrase-openssh
+error a key with a passphrase cannot be used: the unit logs in unattended
+> import B-3 ed25519-openssh
+audit alice|key B-3 added (imported, SHA256:vDwBK6A8+GP/lxAr4E0MaETeeXzkYnxnMaZlWbPNmac)|0||true
+ok
+{"name":"B-3","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMW/hRIao28xhjYB0hrxLl1rD7zqb6KfHJ3IaNMZROz B-3","fingerprint":"SHA256:vDwBK6A8+GP/lxAr4E0MaETeeXzkYnxnMaZlWbPNmac","made": "T","by":"alice","private":true,"used_by":[]}
+> import k4 ed25519-pkcs8.pem
+audit alice|key k4 added (imported, SHA256:xgE6pog+tdelxFUGHTzU6aP4w1LS3d1Y9md5aPA/3IA)|0||true
+ok
+{"name":"k4","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEcOnsQQmjplcO5v0aSzWJzmMGYjp71pOB5CshPb+GOT k4","fingerprint":"SHA256:xgE6pog+tdelxFUGHTzU6aP4w1LS3d1Y9md5aPA/3IA","made": "T","by":"alice","private":true,"used_by":[]}
+> import k5 rsa-2048-pkcs1.pem
+audit alice|key k5 added (imported, SHA256:YpWBXDQLBo0hloStLsT6Iy4XEiqG1RiJC+8oyiRHlcU)|0||true
+ok
+{"name":"k5","type":"imported","public":"ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDYM8wSWqAw3P5HV5JO+qHwTRL5dblcYOz/HPuYMYHONen+Y0Atv17knxNwFi/zYVqppoUP/GSKcQ403lSKNRACx/Ds0/dE4Mdob2nmb02satq+ml1fq5BbYeiEDqnKQaqxxk2w+OJ5HzGUFhxGPZr6jaZHdnaXIBMZUXErRCk0LGEY/8XjOCIx3EIHVfiUm03jwEJmkTc3xFWW22LdDA2XqfmbfGRPlb1YXF+Ny8xfDXRqpbDOp36y4IRJL2npfeHbWJNQVxfhvQQ+9/kOfyP9VFjYcUsqwnos/woaRQp0VsmBl6QGTGh4So9e5Y0DE5XnOYS+cS6HhIqBeogaH6Lf k5","fingerprint":"SHA256:YpWBXDQLBo0hloStLsT6Iy4XEiqG1RiJC+8oyiRHlcU","made": "T","by":"alice","private":true,"used_by":[]}
+> import k6 ecdsa-p256-sec1.pem
+audit alice|key k6 added (imported, SHA256:f0t3t58NOtr861M/vcYcaQzURMq5YEyjYV6+/XlzE8A)|0||true
+ok
+{"name":"k6","type":"imported","public":"ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBPfUAzOxrjpHu19en71rCbiKhyqxVFF4uEilCqwQuHGktaChvVBaqto8PtMNB089dUEXlkXPWErr9rhc696t+i4= k6","fingerprint":"SHA256:f0t3t58NOtr861M/vcYcaQzURMq5YEyjYV6+/XlzE8A","made": "T","by":"alice","private":true,"used_by":[]}
+> keys
+[{"name":"B-3","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMW/hRIao28xhjYB0hrxLl1rD7zqb6KfHJ3IaNMZROz B-3","fingerprint":"SHA256:vDwBK6A8+GP/lxAr4E0MaETeeXzkYnxnMaZlWbPNmac","made": "T","by":"alice","private":true,"used_by":[]},{"name":"k1","type":"imported","public":"ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDDUPvyYFbsAgzzPOm1h4/ljqM1PpYoBH2woSzr7wLgpVhfMKbMn5eQkxWpcRnfUgN556yGl273tcH5RZB1xIakjlinZuxk6eZ+61l1IWmJaOGvzLKOZ5tstuOC6eMpVHzxRCE2L+3eRBpp9qANaXs8ikYKCI/xpWgdheyypuovNqZ6AxugfsYT7pkLmrbcIV4E3rTyxypzbCn42E2IDOEZkZPWAyOnI4Y+ZkBSGd76jH0kSytvOI1wCqUBFB7g1DEYOneKJm5KC1TppQJsMM1j7GBbE5P0CJL8IosR955lZsiJeHcfAZrVKAydu6cz8+Mta9yMHwUt7VZ8T395347j k1","fingerprint":"SHA256:78GpzhT26eKPkKDTZ+Y6wWRA9vxZ6ihBHfHHEdD30L0","made": "T","by":"alice","private":true,"used_by":[]},{"name":"k2","type":"imported","public":"ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBJaNrqMqK/o4aqTArwLT7rJU6EwbF5NCZaTCLpulDeqQsc0ZT+n6sN107jfxNUUSuErU458k8Y5qmmK59iiFlUL4BfBVPdKpna+QpTfL5DAozlGkCM6JLXSn7qhezjF+oQ== k2","fingerprint":"SHA256:d9dK8T1NIceqBacN+17htpdyJ+O0D/C9LSeYKbObn0c","made": "T","by":"alice","private":true,"used_by":[]},{"name":"k4","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEcOnsQQmjplcO5v0aSzWJzmMGYjp71pOB5CshPb+GOT k4","fingerprint":"SHA256:xgE6pog+tdelxFUGHTzU6aP4w1LS3d1Y9md5aPA/3IA","made": "T","by":"alice","private":true,"used_by":[]},{"name":"k5","type":"imported","public":"ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDYM8wSWqAw3P5HV5JO+qHwTRL5dblcYOz/HPuYMYHONen+Y0Atv17knxNwFi/zYVqppoUP/GSKcQ403lSKNRACx/Ds0/dE4Mdob2nmb02satq+ml1fq5BbYeiEDqnKQaqxxk2w+OJ5HzGUFhxGPZr6jaZHdnaXIBMZUXErRCk0LGEY/8XjOCIx3EIHVfiUm03jwEJmkTc3xFWW22LdDA2XqfmbfGRPlb1YXF+Ny8xfDXRqpbDOp36y4IRJL2npfeHbWJNQVxfhvQQ+9/kOfyP9VFjYcUsqwnos/woaRQp0VsmBl6QGTGh4So9e5Y0DE5XnOYS+cS6HhIqBeogaH6Lf k5","fingerprint":"SHA256:YpWBXDQLBo0hloStLsT6Iy4XEiqG1RiJC+8oyiRHlcU","made": "T","by":"alice","private":true,"used_by":[]},{"name":"k6","type":"imported","public":"ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBPfUAzOxrjpHu19en71rCbiKhyqxVFF4uEilCqwQuHGktaChvVBaqto8PtMNB089dUEXlkXPWErr9rhc696t+i4= k6","fingerprint":"SHA256:f0t3t58NOtr861M/vcYcaQzURMq5YEyjYV6+/XlzE8A","made": "T","by":"alice","private":true,"used_by":[]}]
+> cat system-keys.json
+| {
+|   "keys": [
+|     {
+|       "name": "B-3",
+|       "type": "imported",
+|       "public": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMW/hRIao28xhjYB0hrxLl1rD7zqb6KfHJ3IaNMZROz B-3",
+|       "fingerprint": "SHA256:vDwBK6A8+GP/lxAr4E0MaETeeXzkYnxnMaZlWbPNmac",
+|       "made": "T",
+|       "by": "alice"
+|     },
+|     {
+|       "name": "k1",
+|       "type": "imported",
+|       "public": "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDDUPvyYFbsAgzzPOm1h4/ljqM1PpYoBH2woSzr7wLgpVhfMKbMn5eQkxWpcRnfUgN556yGl273tcH5RZB1xIakjlinZuxk6eZ+61l1IWmJaOGvzLKOZ5tstuOC6eMpVHzxRCE2L+3eRBpp9qANaXs8ikYKCI/xpWgdheyypuovNqZ6AxugfsYT7pkLmrbcIV4E3rTyxypzbCn42E2IDOEZkZPWAyOnI4Y+ZkBSGd76jH0kSytvOI1wCqUBFB7g1DEYOneKJm5KC1TppQJsMM1j7GBbE5P0CJL8IosR955lZsiJeHcfAZrVKAydu6cz8+Mta9yMHwUt7VZ8T395347j k1",
+|       "fingerprint": "SHA256:78GpzhT26eKPkKDTZ+Y6wWRA9vxZ6ihBHfHHEdD30L0",
+|       "made": "T",
+|       "by": "alice"
+|     },
+|     {
+|       "name": "k2",
+|       "type": "imported",
+|       "public": "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBJaNrqMqK/o4aqTArwLT7rJU6EwbF5NCZaTCLpulDeqQsc0ZT+n6sN107jfxNUUSuErU458k8Y5qmmK59iiFlUL4BfBVPdKpna+QpTfL5DAozlGkCM6JLXSn7qhezjF+oQ== k2",
+|       "fingerprint": "SHA256:d9dK8T1NIceqBacN+17htpdyJ+O0D/C9LSeYKbObn0c",
+|       "made": "T",
+|       "by": "alice"
+|     },
+|     {
+|       "name": "k4",
+|       "type": "imported",
+|       "public": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEcOnsQQmjplcO5v0aSzWJzmMGYjp71pOB5CshPb+GOT k4",
+|       "fingerprint": "SHA256:xgE6pog+tdelxFUGHTzU6aP4w1LS3d1Y9md5aPA/3IA",
+|       "made": "T",
+|       "by": "alice"
+|     },
+|     {
+|       "name": "k5",
+|       "type": "imported",
+|       "public": "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDYM8wSWqAw3P5HV5JO+qHwTRL5dblcYOz/HPuYMYHONen+Y0Atv17knxNwFi/zYVqppoUP/GSKcQ403lSKNRACx/Ds0/dE4Mdob2nmb02satq+ml1fq5BbYeiEDqnKQaqxxk2w+OJ5HzGUFhxGPZr6jaZHdnaXIBMZUXErRCk0LGEY/8XjOCIx3EIHVfiUm03jwEJmkTc3xFWW22LdDA2XqfmbfGRPlb1YXF+Ny8xfDXRqpbDOp36y4IRJL2npfeHbWJNQVxfhvQQ+9/kOfyP9VFjYcUsqwnos/woaRQp0VsmBl6QGTGh4So9e5Y0DE5XnOYS+cS6HhIqBeogaH6Lf k5",
+|       "fingerprint": "SHA256:YpWBXDQLBo0hloStLsT6Iy4XEiqG1RiJC+8oyiRHlcU",
+|       "made": "T",
+|       "by": "alice"
+|     },
+|     {
+|       "name": "k6",
+|       "type": "imported",
+|       "public": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBPfUAzOxrjpHu19en71rCbiKhyqxVFF4uEilCqwQuHGktaChvVBaqto8PtMNB089dUEXlkXPWErr9rhc696t+i4= k6",
+|       "fingerprint": "SHA256:f0t3t58NOtr861M/vcYcaQzURMq5YEyjYV6+/XlzE8A",
+|       "made": "T",
+|       "by": "alice"
+|     }
+|   ]
+| }
+| 
+> cat systems-secrets.json
+| {
+|   "systems": {
+|     "101": {
+|       "password": "s3cret \"\u003cé\u003e\"",
+|       "host": "h.example",
+|       "tcp_port": 2222,
+|       "username": "root",
+|       "host_key_fingerprint": "SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0"
+|     }
+|   },
+|   "keys": {
+|     "B-3": {
+|       "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACDjFv4USGqNvMYY2AdIa8S5daw+86m+inxydyGjTGUTswAAAIiTgpolk4Ka\nJQAAAAtzc2gtZWQyNTUxOQAAACDjFv4USGqNvMYY2AdIa8S5daw+86m+inxydyGjTGUTsw\nAAAEB7yqNBd4NajQk/aAbiI7nJmBVEeQX30wdCLIlv3OAP0eMW/hRIao28xhjYB0hrxLl1\nrD7zqb6KfHJ3IaNMZROzAAAAAAECAwQF\n-----END OPENSSH PRIVATE KEY-----\n",
+|       "fingerprint": "SHA256:vDwBK6A8+GP/lxAr4E0MaETeeXzkYnxnMaZlWbPNmac"
+|     },
+|     "k1": {
+|       "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAABFwAAAAdzc2gtcn\nNhAAAAAwEAAQAAAQEAw1D78mBW7AIM8zzptYeP5Y6jNT6WKAR9sKEs6+8C4KVYXzCmzJ+X\nkJMVqXEZ31IDeeeshpdu97XB+UWQdcSGpI5Yp2bsZOnmfutZdSFpiWjhr8yyjmebbLbjgu\nnjKVR88UQhNi/t3kQaafagDWl7PIpGCgiP8aVoHYXssqbqLzamegMboH7GE+6ZC5q23CFe\nBN608scqc2wp+NhNiAzhGZGT1gMjpyOGPmZAUhne+ox9JEsrbziNcAqlARQe4NQxGDp3ii\nZuSgtU6aUCbDDNY+xgWxOT9AiS/CKLEfeeZWbIiXh3HwGa1SgMnbunM/PjLWvcjB8FLe1W\nfE9/ed+O4wAAA7gKXvIoCl7yKAAAAAdzc2gtcnNhAAABAQDDUPvyYFbsAgzzPOm1h4/ljq\nM1PpYoBH2woSzr7wLgpVhfMKbMn5eQkxWpcRnfUgN556yGl273tcH5RZB1xIakjlinZuxk\n6eZ+61l1IWmJaOGvzLKOZ5tstuOC6eMpVHzxRCE2L+3eRBpp9qANaXs8ikYKCI/xpWgdhe\nyypuovNqZ6AxugfsYT7pkLmrbcIV4E3rTyxypzbCn42E2IDOEZkZPWAyOnI4Y+ZkBSGd76\njH0kSytvOI1wCqUBFB7g1DEYOneKJm5KC1TppQJsMM1j7GBbE5P0CJL8IosR955lZsiJeH\ncfAZrVKAydu6cz8+Mta9yMHwUt7VZ8T395347jAAAAAwEAAQAAAQAZneAFiIwt9RDkwBr4\n85g0Z/JQ8+32vqwLhAAjy5vJgfYmufdOhCn5TMk9CXf2ucd58CBJIMhtlbmkq3KId6efIo\npPHmknzSOthsmbWrAAVTCwgXzzv3P7nLsXOvzPuWSPsjtW449jpPP/7NhOGgUPSiVogHn8\nnBCdOqjyP4Ecguf25h2lFasaiOQY7zIQPwQJaiguk2JQgYTGMuXkzjLVYnxsZox+WyzICh\nNW4dusS51iU3AT8hG6utKfG/les0/c4sB6qoIE8Xiklk9WWYOLUIztYcOQ7d/V23aN1IME\nE+SYp2S1BWID+8MFFeLdabKUVvz9bJjScnG7Pd9PfDGxAAAAgDDTWLjbuiGzTTA6cPxqTj\nvNxY5kgUEK1dwaXP/bJ03rKhpaes9gOzwPbV/GDQrhCe1WlzzqRgwzao0KqjF0fOB2r3ny\neRf21Y5Ns3t1FGLZees+p+mrvjyoxI6LIcrFT3yEKVQl0+tyFVDpVGQgxRouC3AMwJrWAL\nZatvkXJOZWAAAAgQD4EXbK7FqBAVKldHL0+zXdepKhE4Izk3+jVdgYJCigOdPxn+tNK1/4\nijRh4d5WKHxeVI0GKzkmnkQrHTyR0f1g5nn92hVcRpWN0AM7ex/i+CV7yv/xFQ455boWUr\nnXznAGsWgoAeYrrScix1becMSS+n63+adVKp4lZWw/fpCZUQAAAIEAyY+5rGofHJs9LZF8\n4JYtVD1zgena9Hcul1p5WSdPaJog2LuFmzfS4z/Olz5LoWqxQY4fBImccTwN8ecZsyFfpk\nTTEGCe77CmDa8k5i3m/89xaIiNAOuIgmeSoaau6UEllfjiiWMBV9rjFevAPAdbNrQbsuSX\ndW2r5qf1LYFr1/MAAAAAAQID\n-----END OPENSSH PRIVATE KEY-----\n",
+|       "fingerprint": "SHA256:78GpzhT26eKPkKDTZ+Y6wWRA9vxZ6ihBHfHHEdD30L0"
+|     },
+|     "k2": {
+|       "private_key": "-----BEGIN PRIVATE KEY-----\nMIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDCuxkzbtB4JZgcr2lhC\nBsraRO0+SYsNKlILrvdWNAloNWPv6+dXrconfjEQ2ZSV6D2hZANiAASWja6jKiv6\nOGqkwK8C0+6yVOhMGxeTQmWkwi6bpQ3qkLHNGU/p+rDddO438TVFErhK1OOfJPGO\nappiufYohZVC+AXwVT3SqZ2vkKU3y+QwKM5RpAjOiS10p+6oXs4xfqE=\n-----END PRIVATE KEY-----\n",
+|       "fingerprint": "SHA256:d9dK8T1NIceqBacN+17htpdyJ+O0D/C9LSeYKbObn0c"
+|     },
+|     "k4": {
+|       "private_key": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIEUmoX3c+V4aaz+M+bjJP9b95SxStRCigMGI0WD67khc\n-----END PRIVATE KEY-----\n",
+|       "fingerprint": "SHA256:xgE6pog+tdelxFUGHTzU6aP4w1LS3d1Y9md5aPA/3IA"
+|     },
+|     "k5": {
+|       "private_key": "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA2DPMElqgMNz+R1eSTvqh8E0S+XW5XGDs/xz7mDGBzjXp/mNA\nLb9e5J8TcBYv82FaqaaFD/xkinEONN5UijUQAsfw7NP3RODHaG9p5m9NrGravppd\nX6uQW2HohA6pykGqscZNsPjieR8xlBYcRj2a+o2mR3Z2lyATGVFxK0QpNCxhGP/F\n4zgiMdxCB1X4lJtN48BCZpE3N8RVltti3QwNl6n5m3xkT5W9WFxfjcvMXw10aqWw\nzqd+suCESS9p6X3h21iTUFcX4b0EPvf5Dn8j/VRY2HFLKsJ6LP8KGkUKdFbJgZek\nBkxoeEqPXuWNAxOV5zmEvnEuh4SKgXqIGh+i3wIDAQABAoIBABK0eIVl/dH8bKtz\nch8PJA+MO4YFn2HUqOxxb3r9XYOfunzdzWGn2ufgs2fRI5jk5VkkJQL7DR/FJDuC\nuMG0UYxMDBYRSKVW5Smt6fWbz5aJMB+pb0alqzmcwOcb9aigAcqbo4EaJ03fWwS6\n3PtevRfMRYSNRTlR9xULrMTXgtEWlQYHgBjFLBpChA+bqTZkrsNTsGwyFLVPQBZF\n5XEHWb6eHFOUTpqL38cphlqi5x7jWA+i0S66u6Mbw0KZ4kdXtdSTcwRNnnRkEXUn\nN+Ej2QlHh99ojyX3iRy/VggGVVXv/fr3g4CFeDBVRnQT0NKqjKpZniVAwOCU9p+L\nWUtJVVECgYEA/VqbJKStQr4aYHCoPbSI511M/Eo2CkpAkGd8F7aIurD/QCC9P58v\n1MU+nL54BkWJoF6ODa/wePvdsO7XpVuec5AryBH/sW4dTkxzPqpvONUNwfL76I9t\nEZNS8E7EXxBquOSmmT9kJA62QVgP9QfSCahDDRTMR/vIMRSrxjQtFlsCgYEA2nXb\n0edYiVTv62z5AMPQEXZbQ/Liw9ioR1QgAZrIjIOGM2Xy95dF7X6PMwuXPR/QoW9h\n6r+K8IBoIBdhB2k2J+/qFKsfvcVpcodNU+JnaUFafmH2ZgOweO6Iqwah7b+bVy8o\n6qDwAD62CpoZ6PVqNoLD4I0/2WRfST0KUUQC9M0CgYBxHR7fQVbJ0a5dGG9E/XGS\nOqnAijGObpBc6JcSz0BEefm8W+GioiPszxOhT7iutCU6IH0zxzWKDolwEXLeNQWN\nevTRIpgSU6Np7eAWPmnh6d12llG6By8fBbOl7sTl3KKJYiyvhwniv17H1dVqBM/V\n1/X3xS1fhh5fK2d12p22uQKBgQDSnsjVYdeRaCt77m9Plno3K8YoB7crnOn5Axls\nkp+CIZg0W7lZjiYkKF3FmAozK0ZJLorX+d3pq9M4BXJN49kLvhoP3UBYBUl52wrp\nsiGDcDfgG3CkwC/XGBr50QYzowUQlG49b/aUNeHq7NHIMTw62+4fw+7oGAZqJQia\nexjijQKBgEwiiK7Czbkg3pKAe39wdPHSVldf+v3buvkgtdZlBNskGAMzNLgKoJ6x\nhJNrbkOAcfe+yvSkwqpjABxPAseIPv0NFaI1hV7Q2SyEFVFEWgYAnhCLoXozw4rD\nanug7L9425/RgUps+hhuk2WV7EIVROK00hbJfAaR+Gw6M1pUOyx+\n-----END RSA PRIVATE KEY-----\n",
+|       "fingerprint": "SHA256:YpWBXDQLBo0hloStLsT6Iy4XEiqG1RiJC+8oyiRHlcU"
+|     },
+|     "k6": {
+|       "private_key": "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIP9qQjglAwwbG3otyO88gPcwVtY+E/3LkhqB5C4HFo5eoAoGCCqGSM49\nAwEHoUQDQgAE99QDM7GuOke7X16fvWsJuIqHKrFUUXi4SKUKrBC4caS1oKG9UFqq\n2jw+0w0HTz11QReWRc9YSuv2uFzr3q36Lg==\n-----END EC PRIVATE KEY-----\n",
+|       "fingerprint": "SHA256:f0t3t58NOtr861M/vcYcaQzURMq5YEyjYV6+/XlzE8A"
+|     }
+|   }
+| }
+| 
+> set alice {"n":103,"name":"keyed","host":"192.0.2.3","tcp_port":22,"username":"admin","key":"K1"}
+audit alice|system NET-C defined: keyed, 192.0.2.3, admin, key k1|103|system NET-C defined: keyed|false
+ok
+> views
+[{"n":101,"name":"core2","host":"h.example","tcp_port":2222,"username":"root","ssh_off":false,"algorithms":{},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","password_set":true,"key_missing":false,"needs_credentials":false,"protocol":"ssh"},{"n":102,"name":"edge","host":"192.0.2.2","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"kex":["diffie-hellman-group1-sha1"],"hostkeys":["ssh-rsa"]},"password_set":false,"key_missing":false,"needs_credentials":true,"protocol":"ssh"},{"n":103,"name":"keyed","host":"192.0.2.3","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"key":"k1","password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"ssh"}]
+> creds 103
+ok
+true  ssh-rsa 1799
+> rmkey k1
+error key k1 is used by NET-C
+> rmkey nokey
+error there is no key nokey
+> rmkey K2
+audit alice|key k2 removed|0||true
+ok
+> keys
+[{"name":"B-3","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMW/hRIao28xhjYB0hrxLl1rD7zqb6KfHJ3IaNMZROz B-3","fingerprint":"SHA256:vDwBK6A8+GP/lxAr4E0MaETeeXzkYnxnMaZlWbPNmac","made": "T","by":"alice","private":true,"used_by":[]},{"name":"k1","type":"imported","public":"ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDDUPvyYFbsAgzzPOm1h4/ljqM1PpYoBH2woSzr7wLgpVhfMKbMn5eQkxWpcRnfUgN556yGl273tcH5RZB1xIakjlinZuxk6eZ+61l1IWmJaOGvzLKOZ5tstuOC6eMpVHzxRCE2L+3eRBpp9qANaXs8ikYKCI/xpWgdheyypuovNqZ6AxugfsYT7pkLmrbcIV4E3rTyxypzbCn42E2IDOEZkZPWAyOnI4Y+ZkBSGd76jH0kSytvOI1wCqUBFB7g1DEYOneKJm5KC1TppQJsMM1j7GBbE5P0CJL8IosR955lZsiJeHcfAZrVKAydu6cz8+Mta9yMHwUt7VZ8T395347j k1","fingerprint":"SHA256:78GpzhT26eKPkKDTZ+Y6wWRA9vxZ6ihBHfHHEdD30L0","made": "T","by":"alice","private":true,"used_by":[103]},{"name":"k4","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEcOnsQQmjplcO5v0aSzWJzmMGYjp71pOB5CshPb+GOT k4","fingerprint":"SHA256:xgE6pog+tdelxFUGHTzU6aP4w1LS3d1Y9md5aPA/3IA","made": "T","by":"alice","private":true,"used_by":[]},{"name":"k5","type":"imported","public":"ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDYM8wSWqAw3P5HV5JO+qHwTRL5dblcYOz/HPuYMYHONen+Y0Atv17knxNwFi/zYVqppoUP/GSKcQ403lSKNRACx/Ds0/dE4Mdob2nmb02satq+ml1fq5BbYeiEDqnKQaqxxk2w+OJ5HzGUFhxGPZr6jaZHdnaXIBMZUXErRCk0LGEY/8XjOCIx3EIHVfiUm03jwEJmkTc3xFWW22LdDA2XqfmbfGRPlb1YXF+Ny8xfDXRqpbDOp36y4IRJL2npfeHbWJNQVxfhvQQ+9/kOfyP9VFjYcUsqwnos/woaRQp0VsmBl6QGTGh4So9e5Y0DE5XnOYS+cS6HhIqBeogaH6Lf k5","fingerprint":"SHA256:YpWBXDQLBo0hloStLsT6Iy4XEiqG1RiJC+8oyiRHlcU","made": "T","by":"alice","private":true,"used_by":[]},{"name":"k6","type":"imported","public":"ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBPfUAzOxrjpHu19en71rCbiKhyqxVFF4uEilCqwQuHGktaChvVBaqto8PtMNB089dUEXlkXPWErr9rhc696t+i4= k6","fingerprint":"SHA256:f0t3t58NOtr861M/vcYcaQzURMq5YEyjYV6+/XlzE8A","made": "T","by":"alice","private":true,"used_by":[]}]
+> open
+ok
+> views
+[{"n":101,"name":"core2","host":"h.example","tcp_port":2222,"username":"root","ssh_off":false,"algorithms":{},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","password_set":true,"key_missing":false,"needs_credentials":false,"protocol":"ssh"},{"n":102,"name":"edge","host":"192.0.2.2","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"kex":["diffie-hellman-group1-sha1"],"hostkeys":["ssh-rsa"]},"password_set":false,"key_missing":false,"needs_credentials":true,"protocol":"ssh"},{"n":103,"name":"keyed","host":"192.0.2.3","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"key":"k1","password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"ssh"}]
+> keys
+[{"name":"B-3","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMW/hRIao28xhjYB0hrxLl1rD7zqb6KfHJ3IaNMZROz B-3","fingerprint":"SHA256:vDwBK6A8+GP/lxAr4E0MaETeeXzkYnxnMaZlWbPNmac","made": "T","by":"alice","private":true,"used_by":[]},{"name":"k1","type":"imported","public":"ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDDUPvyYFbsAgzzPOm1h4/ljqM1PpYoBH2woSzr7wLgpVhfMKbMn5eQkxWpcRnfUgN556yGl273tcH5RZB1xIakjlinZuxk6eZ+61l1IWmJaOGvzLKOZ5tstuOC6eMpVHzxRCE2L+3eRBpp9qANaXs8ikYKCI/xpWgdheyypuovNqZ6AxugfsYT7pkLmrbcIV4E3rTyxypzbCn42E2IDOEZkZPWAyOnI4Y+ZkBSGd76jH0kSytvOI1wCqUBFB7g1DEYOneKJm5KC1TppQJsMM1j7GBbE5P0CJL8IosR955lZsiJeHcfAZrVKAydu6cz8+Mta9yMHwUt7VZ8T395347j k1","fingerprint":"SHA256:78GpzhT26eKPkKDTZ+Y6wWRA9vxZ6ihBHfHHEdD30L0","made": "T","by":"alice","private":true,"used_by":[103]},{"name":"k4","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEcOnsQQmjplcO5v0aSzWJzmMGYjp71pOB5CshPb+GOT k4","fingerprint":"SHA256:xgE6pog+tdelxFUGHTzU6aP4w1LS3d1Y9md5aPA/3IA","made": "T","by":"alice","private":true,"used_by":[]},{"name":"k5","type":"imported","public":"ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDYM8wSWqAw3P5HV5JO+qHwTRL5dblcYOz/HPuYMYHONen+Y0Atv17knxNwFi/zYVqppoUP/GSKcQ403lSKNRACx/Ds0/dE4Mdob2nmb02satq+ml1fq5BbYeiEDqnKQaqxxk2w+OJ5HzGUFhxGPZr6jaZHdnaXIBMZUXErRCk0LGEY/8XjOCIx3EIHVfiUm03jwEJmkTc3xFWW22LdDA2XqfmbfGRPlb1YXF+Ny8xfDXRqpbDOp36y4IRJL2npfeHbWJNQVxfhvQQ+9/kOfyP9VFjYcUsqwnos/woaRQp0VsmBl6QGTGh4So9e5Y0DE5XnOYS+cS6HhIqBeogaH6Lf k5","fingerprint":"SHA256:YpWBXDQLBo0hloStLsT6Iy4XEiqG1RiJC+8oyiRHlcU","made": "T","by":"alice","private":true,"used_by":[]},{"name":"k6","type":"imported","public":"ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBPfUAzOxrjpHu19en71rCbiKhyqxVFF4uEilCqwQuHGktaChvVBaqto8PtMNB089dUEXlkXPWErr9rhc696t+i4= k6","fingerprint":"SHA256:f0t3t58NOtr861M/vcYcaQzURMq5YEyjYV6+/XlzE8A","made": "T","by":"alice","private":true,"used_by":[]}]
+> pw 103 both
+ok
+> creds 103
+ok
+true both ssh-rsa 1799
+> pw 101 
+ok
+> creds 101
+ok
+false   0
+> cat systems-secrets.json
+| {
+|   "systems": {
+|     "103": {
+|       "password": "both",
+|       "host": "192.0.2.3",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "host_key_fingerprint": "none"
+|     }
+|   },
+|   "keys": {
+|     "B-3": {
+|       "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACDjFv4USGqNvMYY2AdIa8S5daw+86m+inxydyGjTGUTswAAAIiTgpolk4Ka\nJQAAAAtzc2gtZWQyNTUxOQAAACDjFv4USGqNvMYY2AdIa8S5daw+86m+inxydyGjTGUTsw\nAAAEB7yqNBd4NajQk/aAbiI7nJmBVEeQX30wdCLIlv3OAP0eMW/hRIao28xhjYB0hrxLl1\nrD7zqb6KfHJ3IaNMZROzAAAAAAECAwQF\n-----END OPENSSH PRIVATE KEY-----\n",
+|       "fingerprint": "SHA256:vDwBK6A8+GP/lxAr4E0MaETeeXzkYnxnMaZlWbPNmac"
+|     },
+|     "k1": {
+|       "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAABFwAAAAdzc2gtcn\nNhAAAAAwEAAQAAAQEAw1D78mBW7AIM8zzptYeP5Y6jNT6WKAR9sKEs6+8C4KVYXzCmzJ+X\nkJMVqXEZ31IDeeeshpdu97XB+UWQdcSGpI5Yp2bsZOnmfutZdSFpiWjhr8yyjmebbLbjgu\nnjKVR88UQhNi/t3kQaafagDWl7PIpGCgiP8aVoHYXssqbqLzamegMboH7GE+6ZC5q23CFe\nBN608scqc2wp+NhNiAzhGZGT1gMjpyOGPmZAUhne+ox9JEsrbziNcAqlARQe4NQxGDp3ii\nZuSgtU6aUCbDDNY+xgWxOT9AiS/CKLEfeeZWbIiXh3HwGa1SgMnbunM/PjLWvcjB8FLe1W\nfE9/ed+O4wAAA7gKXvIoCl7yKAAAAAdzc2gtcnNhAAABAQDDUPvyYFbsAgzzPOm1h4/ljq\nM1PpYoBH2woSzr7wLgpVhfMKbMn5eQkxWpcRnfUgN556yGl273tcH5RZB1xIakjlinZuxk\n6eZ+61l1IWmJaOGvzLKOZ5tstuOC6eMpVHzxRCE2L+3eRBpp9qANaXs8ikYKCI/xpWgdhe\nyypuovNqZ6AxugfsYT7pkLmrbcIV4E3rTyxypzbCn42E2IDOEZkZPWAyOnI4Y+ZkBSGd76\njH0kSytvOI1wCqUBFB7g1DEYOneKJm5KC1TppQJsMM1j7GBbE5P0CJL8IosR955lZsiJeH\ncfAZrVKAydu6cz8+Mta9yMHwUt7VZ8T395347jAAAAAwEAAQAAAQAZneAFiIwt9RDkwBr4\n85g0Z/JQ8+32vqwLhAAjy5vJgfYmufdOhCn5TMk9CXf2ucd58CBJIMhtlbmkq3KId6efIo\npPHmknzSOthsmbWrAAVTCwgXzzv3P7nLsXOvzPuWSPsjtW449jpPP/7NhOGgUPSiVogHn8\nnBCdOqjyP4Ecguf25h2lFasaiOQY7zIQPwQJaiguk2JQgYTGMuXkzjLVYnxsZox+WyzICh\nNW4dusS51iU3AT8hG6utKfG/les0/c4sB6qoIE8Xiklk9WWYOLUIztYcOQ7d/V23aN1IME\nE+SYp2S1BWID+8MFFeLdabKUVvz9bJjScnG7Pd9PfDGxAAAAgDDTWLjbuiGzTTA6cPxqTj\nvNxY5kgUEK1dwaXP/bJ03rKhpaes9gOzwPbV/GDQrhCe1WlzzqRgwzao0KqjF0fOB2r3ny\neRf21Y5Ns3t1FGLZees+p+mrvjyoxI6LIcrFT3yEKVQl0+tyFVDpVGQgxRouC3AMwJrWAL\nZatvkXJOZWAAAAgQD4EXbK7FqBAVKldHL0+zXdepKhE4Izk3+jVdgYJCigOdPxn+tNK1/4\nijRh4d5WKHxeVI0GKzkmnkQrHTyR0f1g5nn92hVcRpWN0AM7ex/i+CV7yv/xFQ455boWUr\nnXznAGsWgoAeYrrScix1becMSS+n63+adVKp4lZWw/fpCZUQAAAIEAyY+5rGofHJs9LZF8\n4JYtVD1zgena9Hcul1p5WSdPaJog2LuFmzfS4z/Olz5LoWqxQY4fBImccTwN8ecZsyFfpk\nTTEGCe77CmDa8k5i3m/89xaIiNAOuIgmeSoaau6UEllfjiiWMBV9rjFevAPAdbNrQbsuSX\ndW2r5qf1LYFr1/MAAAAAAQID\n-----END OPENSSH PRIVATE KEY-----\n",
+|       "fingerprint": "SHA256:78GpzhT26eKPkKDTZ+Y6wWRA9vxZ6ihBHfHHEdD30L0"
+|     },
+|     "k4": {
+|       "private_key": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIEUmoX3c+V4aaz+M+bjJP9b95SxStRCigMGI0WD67khc\n-----END PRIVATE KEY-----\n",
+|       "fingerprint": "SHA256:xgE6pog+tdelxFUGHTzU6aP4w1LS3d1Y9md5aPA/3IA"
+|     },
+|     "k5": {
+|       "private_key": "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA2DPMElqgMNz+R1eSTvqh8E0S+XW5XGDs/xz7mDGBzjXp/mNA\nLb9e5J8TcBYv82FaqaaFD/xkinEONN5UijUQAsfw7NP3RODHaG9p5m9NrGravppd\nX6uQW2HohA6pykGqscZNsPjieR8xlBYcRj2a+o2mR3Z2lyATGVFxK0QpNCxhGP/F\n4zgiMdxCB1X4lJtN48BCZpE3N8RVltti3QwNl6n5m3xkT5W9WFxfjcvMXw10aqWw\nzqd+suCESS9p6X3h21iTUFcX4b0EPvf5Dn8j/VRY2HFLKsJ6LP8KGkUKdFbJgZek\nBkxoeEqPXuWNAxOV5zmEvnEuh4SKgXqIGh+i3wIDAQABAoIBABK0eIVl/dH8bKtz\nch8PJA+MO4YFn2HUqOxxb3r9XYOfunzdzWGn2ufgs2fRI5jk5VkkJQL7DR/FJDuC\nuMG0UYxMDBYRSKVW5Smt6fWbz5aJMB+pb0alqzmcwOcb9aigAcqbo4EaJ03fWwS6\n3PtevRfMRYSNRTlR9xULrMTXgtEWlQYHgBjFLBpChA+bqTZkrsNTsGwyFLVPQBZF\n5XEHWb6eHFOUTpqL38cphlqi5x7jWA+i0S66u6Mbw0KZ4kdXtdSTcwRNnnRkEXUn\nN+Ej2QlHh99ojyX3iRy/VggGVVXv/fr3g4CFeDBVRnQT0NKqjKpZniVAwOCU9p+L\nWUtJVVECgYEA/VqbJKStQr4aYHCoPbSI511M/Eo2CkpAkGd8F7aIurD/QCC9P58v\n1MU+nL54BkWJoF6ODa/wePvdsO7XpVuec5AryBH/sW4dTkxzPqpvONUNwfL76I9t\nEZNS8E7EXxBquOSmmT9kJA62QVgP9QfSCahDDRTMR/vIMRSrxjQtFlsCgYEA2nXb\n0edYiVTv62z5AMPQEXZbQ/Liw9ioR1QgAZrIjIOGM2Xy95dF7X6PMwuXPR/QoW9h\n6r+K8IBoIBdhB2k2J+/qFKsfvcVpcodNU+JnaUFafmH2ZgOweO6Iqwah7b+bVy8o\n6qDwAD62CpoZ6PVqNoLD4I0/2WRfST0KUUQC9M0CgYBxHR7fQVbJ0a5dGG9E/XGS\nOqnAijGObpBc6JcSz0BEefm8W+GioiPszxOhT7iutCU6IH0zxzWKDolwEXLeNQWN\nevTRIpgSU6Np7eAWPmnh6d12llG6By8fBbOl7sTl3KKJYiyvhwniv17H1dVqBM/V\n1/X3xS1fhh5fK2d12p22uQKBgQDSnsjVYdeRaCt77m9Plno3K8YoB7crnOn5Axls\nkp+CIZg0W7lZjiYkKF3FmAozK0ZJLorX+d3pq9M4BXJN49kLvhoP3UBYBUl52wrp\nsiGDcDfgG3CkwC/XGBr50QYzowUQlG49b/aUNeHq7NHIMTw62+4fw+7oGAZqJQia\nexjijQKBgEwiiK7Czbkg3pKAe39wdPHSVldf+v3buvkgtdZlBNskGAMzNLgKoJ6x\nhJNrbkOAcfe+yvSkwqpjABxPAseIPv0NFaI1hV7Q2SyEFVFEWgYAnhCLoXozw4rD\nanug7L9425/RgUps+hhuk2WV7EIVROK00hbJfAaR+Gw6M1pUOyx+\n-----END RSA PRIVATE KEY-----\n",
+|       "fingerprint": "SHA256:YpWBXDQLBo0hloStLsT6Iy4XEiqG1RiJC+8oyiRHlcU"
+|     },
+|     "k6": {
+|       "private_key": "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIP9qQjglAwwbG3otyO88gPcwVtY+E/3LkhqB5C4HFo5eoAoGCCqGSM49\nAwEHoUQDQgAE99QDM7GuOke7X16fvWsJuIqHKrFUUXi4SKUKrBC4caS1oKG9UFqq\n2jw+0w0HTz11QReWRc9YSuv2uFzr3q36Lg==\n-----END EC PRIVATE KEY-----\n",
+|       "fingerprint": "SHA256:f0t3t58NOtr861M/vcYcaQzURMq5YEyjYV6+/XlzE8A"
+|     }
+|   }
+| }
+| 
+> remove 104 alice
+error there is no system NET-D
+> remove 101 alice
+audit alice|system NET-A removed: core2, h.example, root|101|system NET-A removed: core2|false
+ok
+> remove 103 alice
+audit alice|system NET-C removed: keyed, 192.0.2.3, admin|103|system NET-C removed: keyed|false
+ok
+> rmkey k1
+audit alice|key k1 removed|0||true
+ok
+> keys
+[{"name":"B-3","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMW/hRIao28xhjYB0hrxLl1rD7zqb6KfHJ3IaNMZROz B-3","fingerprint":"SHA256:vDwBK6A8+GP/lxAr4E0MaETeeXzkYnxnMaZlWbPNmac","made": "T","by":"alice","private":true,"used_by":[]},{"name":"k4","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEcOnsQQmjplcO5v0aSzWJzmMGYjp71pOB5CshPb+GOT k4","fingerprint":"SHA256:xgE6pog+tdelxFUGHTzU6aP4w1LS3d1Y9md5aPA/3IA","made": "T","by":"alice","private":true,"used_by":[]},{"name":"k5","type":"imported","public":"ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDYM8wSWqAw3P5HV5JO+qHwTRL5dblcYOz/HPuYMYHONen+Y0Atv17knxNwFi/zYVqppoUP/GSKcQ403lSKNRACx/Ds0/dE4Mdob2nmb02satq+ml1fq5BbYeiEDqnKQaqxxk2w+OJ5HzGUFhxGPZr6jaZHdnaXIBMZUXErRCk0LGEY/8XjOCIx3EIHVfiUm03jwEJmkTc3xFWW22LdDA2XqfmbfGRPlb1YXF+Ny8xfDXRqpbDOp36y4IRJL2npfeHbWJNQVxfhvQQ+9/kOfyP9VFjYcUsqwnos/woaRQp0VsmBl6QGTGh4So9e5Y0DE5XnOYS+cS6HhIqBeogaH6Lf k5","fingerprint":"SHA256:YpWBXDQLBo0hloStLsT6Iy4XEiqG1RiJC+8oyiRHlcU","made": "T","by":"alice","private":true,"used_by":[]},{"name":"k6","type":"imported","public":"ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBPfUAzOxrjpHu19en71rCbiKhyqxVFF4uEilCqwQuHGktaChvVBaqto8PtMNB089dUEXlkXPWErr9rhc696t+i4= k6","fingerprint":"SHA256:f0t3t58NOtr861M/vcYcaQzURMq5YEyjYV6+/XlzE8A","made": "T","by":"alice","private":true,"used_by":[]}]
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 102,
+|       "name": "edge",
+|       "host": "192.0.2.2",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "algorithms": {
+|         "kex": [
+|           "diffie-hellman-group1-sha1"
+|         ],
+|         "hostkeys": [
+|           "ssh-rsa"
+|         ]
+|       },
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> cat system-keys.json
+| {
+|   "keys": [
+|     {
+|       "name": "B-3",
+|       "type": "imported",
+|       "public": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMW/hRIao28xhjYB0hrxLl1rD7zqb6KfHJ3IaNMZROz B-3",
+|       "fingerprint": "SHA256:vDwBK6A8+GP/lxAr4E0MaETeeXzkYnxnMaZlWbPNmac",
+|       "made": "T",
+|       "by": "alice"
+|     },
+|     {
+|       "name": "k4",
+|       "type": "imported",
+|       "public": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEcOnsQQmjplcO5v0aSzWJzmMGYjp71pOB5CshPb+GOT k4",
+|       "fingerprint": "SHA256:xgE6pog+tdelxFUGHTzU6aP4w1LS3d1Y9md5aPA/3IA",
+|       "made": "T",
+|       "by": "alice"
+|     },
+|     {
+|       "name": "k5",
+|       "type": "imported",
+|       "public": "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDYM8wSWqAw3P5HV5JO+qHwTRL5dblcYOz/HPuYMYHONen+Y0Atv17knxNwFi/zYVqppoUP/GSKcQ403lSKNRACx/Ds0/dE4Mdob2nmb02satq+ml1fq5BbYeiEDqnKQaqxxk2w+OJ5HzGUFhxGPZr6jaZHdnaXIBMZUXErRCk0LGEY/8XjOCIx3EIHVfiUm03jwEJmkTc3xFWW22LdDA2XqfmbfGRPlb1YXF+Ny8xfDXRqpbDOp36y4IRJL2npfeHbWJNQVxfhvQQ+9/kOfyP9VFjYcUsqwnos/woaRQp0VsmBl6QGTGh4So9e5Y0DE5XnOYS+cS6HhIqBeogaH6Lf k5",
+|       "fingerprint": "SHA256:YpWBXDQLBo0hloStLsT6Iy4XEiqG1RiJC+8oyiRHlcU",
+|       "made": "T",
+|       "by": "alice"
+|     },
+|     {
+|       "name": "k6",
+|       "type": "imported",
+|       "public": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBPfUAzOxrjpHu19en71rCbiKhyqxVFF4uEilCqwQuHGktaChvVBaqto8PtMNB089dUEXlkXPWErr9rhc696t+i4= k6",
+|       "fingerprint": "SHA256:f0t3t58NOtr861M/vcYcaQzURMq5YEyjYV6+/XlzE8A",
+|       "made": "T",
+|       "by": "alice"
+|     }
+|   ]
+| }
+| 
+> views
+[{"n":102,"name":"edge","host":"192.0.2.2","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"kex":["diffie-hellman-group1-sha1"],"hostkeys":["ssh-rsa"]},"password_set":false,"key_missing":false,"needs_credentials":true,"protocol":"ssh"}]
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh"},{"n":102,"name":"b","host":"192.0.2.2","tcp_port":22,"username":"admin"},{"n":103,"name":"c","host":"192.0.2.3","tcp_port":22,"username":"admin","key":"gone"}]}
+> write systems-secrets.json 600 {"systems":{"101":{"password":"p1","host":"192.0.2.1","tcp_port":22,"username":"admin","host_key_fingerprint":"none"},"102":{"password":"p2","host":"192.0.2.2","tcp_port":22,"username":"admin"},"103":{"password":"p3","host":"192.0.2.9","tcp_port":22,"username":"admin","host_key_fingerprint":"none"},"110":{"password":"p4","host":"x","tcp_port":22,"username":"admin"}},"keys":{"gone":{"private_key":"x","fingerprint":"SHA256:zzz"},"also":{"private_key":"x","fingerprint":"SHA256:zzz"}}}
+> open
+audit -|key also: its private half no longer matches a key in the list and is removed|0||true
+audit -|key gone: its private half no longer matches a key in the list and is removed|0||true
+audit -|system NET-A: its saved password is removed: the accepted host key is not the one it was saved under|101||false
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","password_set":false,"key_missing":false,"needs_credentials":true,"protocol":"ssh"},{"n":102,"name":"b","host":"192.0.2.2","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"password_set":true,"key_missing":false,"needs_credentials":false,"protocol":"ssh"},{"n":103,"name":"c","host":"192.0.2.3","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"key":"gone","password_set":false,"key_missing":true,"needs_credentials":true,"protocol":"ssh"}]
+> creds 101
+ok
+false   0
+> creds 102
+ok
+true p2  0
+> creds 103
+error the key gone is not on this unit
+false   0
+> cat systems-secrets.json
+| {
+|   "systems": {
+|     "102": {
+|       "password": "p2",
+|       "host": "192.0.2.2",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "host_key_fingerprint": "none"
+|     }
+|   }
+| }
+| 
+> open
+ok
+> remove 102 bob
+audit bob|system NET-B removed: b, 192.0.2.2, admin|102|system NET-B removed: b|false
+ok
+> cat systems-secrets.json
+| {
+|   "systems": {}
+| }
+| 
+> set bob {"n":103,"name":"c2","host":"192.0.2.3","tcp_port":22,"username":"admin","key":"GONE"}
+audit bob|system NET-C changed: c2, 192.0.2.3, admin, key gone|103|system NET-C changed: c2|false
+ok
+> set bob {"n":103,"name":"c2","host":"192.0.2.3","tcp_port":22,"username":"admin","key":"other"}
+error the key other is not on this unit: make it or paste it under Keys
+> pin 101 
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.1",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "id": "ID"
+|     },
+|     {
+|       "n": 103,
+|       "name": "c2",
+|       "host": "192.0.2.3",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "key": "gone",
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> reset
+> open
+ok
+> set alice {"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","protocol":"ssh"}
+audit alice|system NET-A defined: a, 192.0.2.1, admin|101|system NET-A defined: a|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.1",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> pin 101 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
+ok
+> pw 101 old
+ok
+> set alice {"n":101,"name":"a","host":"192.0.2.1","tcp_port":23,"protocol":"telnet","key":"k"}
+error this system is reached by Telnet: people log in by hand, and nothing is saved for it
+> set alice {"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","protocol":"telnet"}
+error this system is reached by Telnet: people log in by hand, and nothing is saved for it
+> gen 101
+1
+> set alice {"n":101,"name":"a","host":"192.0.2.1","tcp_port":23,"protocol":"telnet","log_off":true}
+audit alice|system NET-A changed: a, 192.0.2.1, by Telnet (not encrypted); its accepted host key and saved password are removed|101|system NET-A changed: a, by Telnet (not encrypted)|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.1",
+|       "tcp_port": 23,
+|       "username": "telnet(no-login)",
+|       "ssh_off": false,
+|       "log_off": true,
+|       "algorithms": {},
+|       "protocol": "telnet",
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> cat systems-secrets.json
+| {
+|   "systems": {}
+| }
+| 
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":23,"username":"","ssh_off":false,"log_off":true,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"telnet"}]
+> creds 101
+ok
+false   0
+> pw 101 x
+error this system is reached by Telnet: people log in by hand, and nothing is saved for it
+> pw 101 
+ok
+> pin 101 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
+error this system is reached by Telnet: people log in by hand, and nothing is saved for it
+> pin 101 
+ok
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":23,"username":"","ssh_off":false,"log_off":true,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"telnet"}]
+> set bob {"n":101,"name":"a","host":"192.0.2.1","tcp_port":23,"protocol":"telnet"}
+audit bob|system NET-A changed: a, 192.0.2.1, by Telnet (not encrypted)|101|system NET-A changed: a, by Telnet (not encrypted)|false
+ok
+> set bob {"n":102,"name":"b","host":"192.0.2.2","tcp_port":22,"username":"admin"}
+audit bob|system NET-B defined: b, 192.0.2.2, admin|102|system NET-B defined: b|false
+ok
+> pin 102 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
+ok
+> set bob {"n":102,"name":"b","host":"192.0.2.2","tcp_port":23,"protocol":"telnet"}
+audit bob|system NET-B changed: b, 192.0.2.2, by Telnet (not encrypted); its accepted host key is removed|102|system NET-B changed: b, by Telnet (not encrypted)|false
+ok
+> set bob {"n":103,"name":"c","host":"192.0.2.3","tcp_port":22,"username":"admin"}
+audit bob|system NET-C defined: c, 192.0.2.3, admin|103|system NET-C defined: c|false
+ok
+> pw 103 x
+ok
+> set bob {"n":103,"name":"c","host":"192.0.2.3","tcp_port":23,"protocol":"telnet"}
+audit bob|system NET-C changed: c, 192.0.2.3, by Telnet (not encrypted); its saved password is removed|103|system NET-C changed: c, by Telnet (not encrypted)|false
+ok
+> set bob {"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin"}
+audit bob|system NET-A changed: a, 192.0.2.1, admin|101|system NET-A changed: a|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.1",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "192.0.2.2",
+|       "tcp_port": 23,
+|       "username": "telnet(no-login)",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "protocol": "telnet",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 103,
+|       "name": "c",
+|       "host": "192.0.2.3",
+|       "tcp_port": 23,
+|       "username": "telnet(no-login)",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "protocol": "telnet",
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":true,"protocol":"ssh"},{"n":102,"name":"b","host":"192.0.2.2","tcp_port":23,"username":"","ssh_off":false,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"telnet"},{"n":103,"name":"c","host":"192.0.2.3","tcp_port":23,"username":"","ssh_off":false,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"telnet"}]
+> remove 102 bob
+audit bob|system NET-B removed: b, 192.0.2.2, by Telnet (not encrypted)|102|system NET-B removed: b|false
+ok
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"h","tcp_port":23,"username":"telnet(no-login)","ssh_off":false,"alerts":["x"],"log_off":true,"idle_min":5,"algorithms":{"kex":["diffie-hellman-group1-sha1"]},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","key":"k"},{"n":102,"name":"b","host":"h","tcp_port":443,"username":"tls(no-login)","algorithms":{},"protocol":"tls","http":true}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"h","tcp_port":23,"username":"","ssh_off":false,"log_off":true,"idle_min":5,"alerts":["x"],"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"telnet"},{"n":102,"name":"b","host":"h","tcp_port":443,"username":"","ssh_off":true,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"tls"}]
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "h",
+|       "tcp_port": 23,
+|       "username": "telnet(no-login)",
+|       "ssh_off": false,
+|       "log_off": true,
+|       "idle_min": 5,
+|       "alerts": [
+|         "x"
+|       ],
+|       "algorithms": {},
+|       "protocol": "telnet",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "tls(no-login)",
+|       "ssh_off": true,
+|       "algorithms": {},
+|       "protocol": "tls",
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> set bob {"n":103,"name":"c","host":"192.0.2.3","tcp_port":22,"username":"admin"}
+audit bob|system NET-C defined: c, 192.0.2.3, admin|103|system NET-C defined: c|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "h",
+|       "tcp_port": 23,
+|       "username": "telnet(no-login)",
+|       "ssh_off": false,
+|       "log_off": true,
+|       "idle_min": 5,
+|       "alerts": [
+|         "x"
+|       ],
+|       "algorithms": {},
+|       "protocol": "telnet",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "tls(no-login)",
+|       "ssh_off": true,
+|       "algorithms": {},
+|       "protocol": "tls",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 103,
+|       "name": "c",
+|       "host": "192.0.2.3",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> creds 101
+ok
+false   0
+> pw 102 x
+error this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+> pin 102 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
+error this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+> set bob {"n":102,"name":"b","host":"192.0.2.2","tcp_port":22,"username":"admin","protocol":"tls"}
+error this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+> set bob {"n":102,"name":"b","host":"192.0.2.2","tcp_port":22,"username":"admin"}
+audit bob|system NET-B changed: b, 192.0.2.2, admin|102|system NET-B changed: b|false
+ok
+> views
+[{"n":101,"name":"a","host":"h","tcp_port":23,"username":"","ssh_off":false,"log_off":true,"idle_min":5,"alerts":["x"],"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"telnet"},{"n":102,"name":"b","host":"192.0.2.2","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":true,"protocol":"ssh"},{"n":103,"name":"c","host":"192.0.2.3","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":true,"protocol":"ssh"}]
+> write systems.json 600 {"systems":[{"n":102,"name":"b","host":"h","tcp_port":443,"username":"newer(no-login)","algorithms":{},"protocol":"newer","present":"x","open_min":3,"cert":{"sha384":"y","tls":"z","at":"","via":"w"}}]}
+> open
+ok
+> views
+[{"n":102,"name":"b","host":"h","tcp_port":443,"username":"newer(no-login)","ssh_off":false,"algorithms":{},"present":"x","open_min":3,"cert":{"sha384":"y","tls":"z","at":"","via":"w"},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"newer"}]
+> ready 102
+error this system has no port to open
+false false none port 3 0
+> set bob {"n":103,"name":"c","host":"192.0.2.3","tcp_port":22,"username":"admin"}
+audit bob|system NET-C defined: c, 192.0.2.3, admin|103|system NET-C defined: c|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "newer(no-login)",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "protocol": "newer",
+|       "present": "x",
+|       "open_min": 3,
+|       "cert": {
+|         "sha384": "y",
+|         "tls": "z",
+|         "at": "",
+|         "via": "w"
+|       },
+|       "id": "ID"
+|     },
+|     {
+|       "n": 103,
+|       "name": "c",
+|       "host": "192.0.2.3",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> pw 102 x
+error this system was defined by a newer con-ng, with a protocol that this one does not know
+> pin 102 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
+error this system was defined by a newer con-ng, with a protocol that this one does not know
+> free 3400
+> mend
+ok
+> accept 101 {"place":{"protocol":"newer","host":"h","tcp_port":443},"cert":null}
+error there is no system NET-A
+> free
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"ilo","host":"192.0.2.31","tcp_port":443,"username":"web-tls(no-login)","ssh_off":true,"ssh_port":3301,"algorithms":{},"protocol":"web-tls","cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.2","at":"2026-12-24"}},{"n":102,"name":"old-ilo","host":"192.0.2.32","tcp_port":443,"username":"web-oldtls(no-login)","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls","present":"both","open_min":120,"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"ssl3","at":"2026-12-24","via":"mothership"}},{"n":103,"name":"pdu","host":"192.0.2.33","tcp_port":80,"username":"web-tcp(no-login)","ssh_off":true,"ssh_port":3098,"algorithms":{},"protocol":"web-tcp","present":"port"},{"n":104,"name":"ldap","host":"192.0.2.34","tcp_port":636,"username":"tls(no-login)","ssh_off":true,"ssh_port":3097,"algorithms":{},"protocol":"tls","open_min":5},{"n":105,"name":"bmc","host":"192.0.2.35","tcp_port":443,"username":"oldtls(no-login)","ssh_off":true,"ssh_port":3096,"algorithms":{},"protocol":"oldtls","open_min":1440,"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.0","at":"2026-12-24"}},{"n":106,"name":"plc","host":"192.0.2.36","tcp_port":502,"username":"tcp(no-login)","ssh_off":true,"ssh_port":1024,"algorithms":{},"protocol":"tcp"}]}
+> open
+ok
+> views
+[{"n":101,"name":"ilo","host":"192.0.2.31","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3301,"algorithms":{},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.2","at":"2026-12-24"},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"web-tls"},{"n":102,"name":"old-ilo","host":"192.0.2.32","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"present":"both","open_min":120,"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"ssl3","at":"2026-12-24","via":"mothership"},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"web-oldtls"},{"n":103,"name":"pdu","host":"192.0.2.33","tcp_port":80,"username":"","ssh_off":true,"ssh_port":3098,"algorithms":{},"present":"port","password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"web-tcp"},{"n":104,"name":"ldap","host":"192.0.2.34","tcp_port":636,"username":"","ssh_off":true,"ssh_port":3097,"algorithms":{},"open_min":5,"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"tls"},{"n":105,"name":"bmc","host":"192.0.2.35","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3096,"algorithms":{},"open_min":1440,"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.0","at":"2026-12-24"},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"oldtls"},{"n":106,"name":"plc","host":"192.0.2.36","tcp_port":502,"username":"","ssh_off":true,"ssh_port":1024,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"tcp"}]
+> ready 101
+ok
+true true new link 60 3301
+> ready 102
+error through mothership only: this unit cannot speak with the device itself
+true true old both 120 3099
+> ready 103
+ok
+true true none port 60 3098
+> ready 104
+error no certificate is accepted for this device yet: an administrator has to make the first connection
+true false new port 5 3097
+> ready 106
+ok
+true false none port 60 1024
+> ready 107
+error this system has no port to open
+false false none port 60 0
+> set bob {"n":107,"name":"c","host":"192.0.2.7","tcp_port":22,"username":"admin"}
+audit bob|system NET-G defined: c, 192.0.2.7, admin|107|system NET-G defined: c|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "ilo",
+|       "host": "192.0.2.31",
+|       "tcp_port": 443,
+|       "username": "web-tls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3301,
+|       "algorithms": {},
+|       "protocol": "web-tls",
+|       "cert": {
+|         "sha384": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+|         "tls": "1.2",
+|         "at": "2026-12-24"
+|       },
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "old-ilo",
+|       "host": "192.0.2.32",
+|       "tcp_port": 443,
+|       "username": "web-oldtls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3099,
+|       "algorithms": {},
+|       "protocol": "web-oldtls",
+|       "present": "both",
+|       "open_min": 120,
+|       "cert": {
+|         "sha384": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+|         "tls": "ssl3",
+|         "at": "2026-12-24",
+|         "via": "mothership"
+|       },
+|       "id": "ID"
+|     },
+|     {
+|       "n": 103,
+|       "name": "pdu",
+|       "host": "192.0.2.33",
+|       "tcp_port": 80,
+|       "username": "web-tcp(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3098,
+|       "algorithms": {},
+|       "protocol": "web-tcp",
+|       "present": "port",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 104,
+|       "name": "ldap",
+|       "host": "192.0.2.34",
+|       "tcp_port": 636,
+|       "username": "tls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3097,
+|       "algorithms": {},
+|       "protocol": "tls",
+|       "open_min": 5,
+|       "id": "ID"
+|     },
+|     {
+|       "n": 105,
+|       "name": "bmc",
+|       "host": "192.0.2.35",
+|       "tcp_port": 443,
+|       "username": "oldtls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3096,
+|       "algorithms": {},
+|       "protocol": "oldtls",
+|       "open_min": 1440,
+|       "cert": {
+|         "sha384": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+|         "tls": "1.0",
+|         "at": "2026-12-24"
+|       },
+|       "id": "ID"
+|     },
+|     {
+|       "n": 106,
+|       "name": "plc",
+|       "host": "192.0.2.36",
+|       "tcp_port": 502,
+|       "username": "tcp(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 1024,
+|       "algorithms": {},
+|       "protocol": "tcp",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 107,
+|       "name": "c",
+|       "host": "192.0.2.7",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> mend
+ok
+> clash 5 3099
+error TCP port 3099 is used by NET-B
+> clash 5 3107
+error SSH to port 5 and NET-G would both be on TCP port 3107
+> clash 5 0
+ok
+> by 5 3099
+"NET-B"
+> by 102 3099
+""
+> by 5 3107
+"NET-G"
+> by 5 9
+""
+> reset
+> open
+ok
+> free 3777 3005 3100
+> set alice {"n":101,"name":"a","host":"192.0.2.1","tcp_port":443,"protocol":"web-tls"}
+audit alice|system NET-A defined: a, 192.0.2.1, by a web page over TLS|101|system NET-A defined: a, by a web page over TLS|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.1",
+|       "tcp_port": 443,
+|       "username": "web-tls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3777,
+|       "algorithms": {},
+|       "protocol": "web-tls",
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3777,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"web-tls"}]
+> ready 101
+error no certificate is accepted for this device yet: an administrator has to make the first connection
+true true new link 60 3777
+> set alice {"n":101,"name":"a2","host":"192.0.2.1","tcp_port":443,"protocol":"web-tls","present":"link","open_min":60,"ssh_port":5000}
+audit alice|system NET-A changed: a2, 192.0.2.1, by a web page over TLS|101|system NET-A changed: a2, by a web page over TLS|false
+ok
+> views
+[{"n":101,"name":"a2","host":"192.0.2.1","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3777,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"web-tls"}]
+> set alice {"n":102,"name":"b","host":"192.0.2.2","tcp_port":443,"protocol":"web-tls"}
+audit alice|system NET-B defined: b, 192.0.2.2, by a web page over TLS|102|system NET-B defined: b, by a web page over TLS|false
+ok
+> set alice {"n":102,"name":"b","host":"192.0.2.2","tcp_port":443,"protocol":"tcp"}
+error the port on this unit: 1024 to 65535
+> set alice {"n":102,"name":"b","host":"192.0.2.2","tcp_port":443,"protocol":"tcp","ssh_port":3006}
+error TCP port 3006 is used by port 5
+> set alice {"n":102,"name":"b","host":"192.0.2.2","tcp_port":443,"protocol":"tcp","ssh_port":3777}
+error TCP port 3777 is used by NET-A
+> set alice {"n":102,"name":"b","host":"192.0.2.2","tcp_port":443,"protocol":"tcp","ssh_port":3005,"open_min":5}
+audit alice|system NET-B changed: b, 192.0.2.2, by a port, TCP (not encrypted)|102|system NET-B changed: b, by a port, TCP (not encrypted)|false
+ok
+> set alice {"n":103,"name":"c","host":"192.0.2.3","tcp_port":443,"protocol":"web-tls"}
+audit alice|system NET-C defined: c, 192.0.2.3, by a web page over TLS|103|system NET-C defined: c, by a web page over TLS|false
+ok
+> set alice {"n":104,"name":"d","host":"192.0.2.4","tcp_port":443,"protocol":"web-tls"}
+error no TCP port of this unit is free
+> set alice {"n":101,"name":"a","host":"192.0.2.1","tcp_port":443,"protocol":"web-oldtls","present":"both","ssh_port":3777,"ssh_off":false}
+audit alice|system NET-A changed: a, 192.0.2.1, by a web page over old SSL/TLS (insecure)|101|system NET-A changed: a, by a web page over old SSL/TLS (insecure)|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.1",
+|       "tcp_port": 443,
+|       "username": "web-oldtls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3777,
+|       "algorithms": {},
+|       "protocol": "web-oldtls",
+|       "present": "both",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "192.0.2.2",
+|       "tcp_port": 443,
+|       "username": "tcp(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3005,
+|       "algorithms": {},
+|       "protocol": "tcp",
+|       "open_min": 5,
+|       "id": "ID"
+|     },
+|     {
+|       "n": 103,
+|       "name": "c",
+|       "host": "192.0.2.3",
+|       "tcp_port": 443,
+|       "username": "web-tls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3100,
+|       "algorithms": {},
+|       "protocol": "web-tls",
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> remove 103 alice
+audit alice|system NET-C removed: c, 192.0.2.3, by a web page over TLS|103|system NET-C removed: c|false
+ok
+> accept 101 {"place":{"protocol":"web-tls","host":"192.0.2.1","tcp_port":443},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.0","at":"2026-12-24"}}
+error this system was changed meanwhile, and nothing was done: look at it again
+> accept 101 {"place":{"protocol":"web-oldtls","host":"192.0.2.2","tcp_port":443},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.0","at":"2026-12-24"}}
+error this system was changed meanwhile, and nothing was done: look at it again
+> accept 101 {"place":{"protocol":"web-oldtls","host":"192.0.2.1","tcp_port":444},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.0","at":"2026-12-24"}}
+error this system was changed meanwhile, and nothing was done: look at it again
+> accept 101 {"place":{"protocol":"web-oldtls","host":"192.0.2.1","tcp_port":443},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.3","at":"2026-12-24"}}
+error TLS 1.3 is not old: choose TLS
+> accept 101 {"place":{"protocol":"web-oldtls","host":"192.0.2.1","tcp_port":443},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"2","at":"2026-12-24"}}
+error there is no TLS version "2"
+> accept 101 {"place":{"protocol":"web-oldtls","host":"192.0.2.1","tcp_port":443},"cert":{"sha384":"AB","tls":"1.0","at":"2026-12-24"}}
+error a certificate is named by its SHA-384, 96 hex digits
+> accept 101 {"place":{"protocol":"web-oldtls","host":"192.0.2.1","tcp_port":443},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.0","at":""}}
+error "" is not a day
+> accept 101 {"place":{"protocol":"web-oldtls","host":"192.0.2.1","tcp_port":443},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.0","at":"2026-02-29"}}
+error "2026-02-29" is not a day
+> accept 101 {"place":{"protocol":"web-oldtls","host":"192.0.2.1","tcp_port":443},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.0","at":"2026-12-24","until":"x"}}
+error "x" is not a day
+> accept 101 {"place":{"protocol":"web-oldtls","host":"192.0.2.1","tcp_port":443},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.0","at":"2026-12-24","via":"x"}}
+error seen by "x"
+> accept 101 {"place":{"protocol":"web-oldtls","host":"192.0.2.1","tcp_port":443},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"ssl3","at":"2026-12-24","until":"2028-02-29","via":"mothership"}}
+audit alice|system NET-A: certificate accepted for old SSL/TLS (insecure), version ssl3: SHA-384 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, seen by mothership, not by this unit|101||false
+ok
+> ready 101
+error through mothership only: this unit cannot speak with the device itself
+true true old both 60 3777
+> accept 101 {"place":{"protocol":"web-oldtls","host":"192.0.2.1","tcp_port":443},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.0","at":"2026-12-24"}}
+audit alice|system NET-A: certificate accepted for old SSL/TLS (insecure), version 1.0: SHA-384 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef|101||false
+ok
+> ready 101
+ok
+true true old both 60 3777
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.1",
+|       "tcp_port": 443,
+|       "username": "web-oldtls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3777,
+|       "algorithms": {},
+|       "protocol": "web-oldtls",
+|       "present": "both",
+|       "cert": {
+|         "sha384": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+|         "tls": "1.0",
+|         "at": "2026-12-24"
+|       },
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "192.0.2.2",
+|       "tcp_port": 443,
+|       "username": "tcp(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3005,
+|       "algorithms": {},
+|       "protocol": "tcp",
+|       "open_min": 5,
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> set alice {"n":101,"name":"a","host":"192.0.2.1","tcp_port":443,"protocol":"oldtls","ssh_port":3777}
+audit alice|system NET-A changed: a, 192.0.2.1, by a port, old SSL/TLS (insecure)|101|system NET-A changed: a, by a port, old SSL/TLS (insecure)|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.1",
+|       "tcp_port": 443,
+|       "username": "oldtls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3777,
+|       "algorithms": {},
+|       "protocol": "oldtls",
+|       "cert": {
+|         "sha384": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+|         "tls": "1.0",
+|         "at": "2026-12-24"
+|       },
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "192.0.2.2",
+|       "tcp_port": 443,
+|       "username": "tcp(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3005,
+|       "algorithms": {},
+|       "protocol": "tcp",
+|       "open_min": 5,
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> set alice {"n":101,"name":"a","host":"192.0.2.1","tcp_port":443,"protocol":"tls","ssh_port":3777}
+audit alice|system NET-A changed: a, 192.0.2.1, by a port, TLS|101|system NET-A changed: a, by a port, TLS|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.1",
+|       "tcp_port": 443,
+|       "username": "tls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3777,
+|       "algorithms": {},
+|       "protocol": "tls",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "192.0.2.2",
+|       "tcp_port": 443,
+|       "username": "tcp(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3005,
+|       "algorithms": {},
+|       "protocol": "tcp",
+|       "open_min": 5,
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> accept 101 {"place":{"protocol":"tls","host":"192.0.2.1","tcp_port":443},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.0","at":"2026-12-24"}}
+error TLS 1.0 is old: choose old SSL/TLS
+> accept 101 {"place":{"protocol":"tls","host":"192.0.2.1","tcp_port":443},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.3","at":"2026-12-24"}}
+audit alice|system NET-A: certificate accepted for TLS, version 1.3: SHA-384 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef|101||false
+ok
+> accept 101 {"place":{"protocol":"tls","host":"192.0.2.1","tcp_port":443},"cert":null}
+audit alice|system NET-A: no certificate is accepted any more|101||false
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3777,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"tls"},{"n":102,"name":"b","host":"192.0.2.2","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3005,"algorithms":{},"open_min":5,"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"tcp"}]
+> accept 101 {"place":{"protocol":"tls","host":"192.0.2.1","tcp_port":443},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.3","at":"2026-12-24"}}
+audit alice|system NET-A: certificate accepted for TLS, version 1.3: SHA-384 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef|101||false
+ok
+> set alice {"n":101,"name":"a","host":"192.0.2.9","tcp_port":443,"protocol":"tls","ssh_port":3777}
+audit alice|system NET-A changed: a, 192.0.2.9, by a port, TLS|101|system NET-A changed: a, by a port, TLS|false
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.9","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3777,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"tls"},{"n":102,"name":"b","host":"192.0.2.2","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3005,"algorithms":{},"open_min":5,"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"tcp"}]
+> set alice {"n":102,"name":"b","host":"192.0.2.2","tcp_port":443,"protocol":"web-tcp","ssh_port":3005,"present":"port"}
+audit alice|system NET-B changed: b, 192.0.2.2, by a web page (not encrypted)|102|system NET-B changed: b, by a web page (not encrypted)|false
+ok
+> accept 102 {"place":{"protocol":"web-tcp","host":"192.0.2.2","tcp_port":443},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.2","at":"2026-12-24"}}
+error this system's connection has no certificate
+> accept 105 {"place":{},"cert":null}
+error there is no system NET-E
+> pw 102 x
+error this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+> pw 102 
+ok
+> pin 102 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
+error this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+> pin 102 
+ok
+> set alice {"n":105,"name":"e","host":"192.0.2.5","tcp_port":22,"username":"admin"}
+audit alice|system NET-E defined: e, 192.0.2.5, admin|105|system NET-E defined: e|false
+ok
+> accept 105 {"place":{"protocol":"ssh","host":"192.0.2.5","tcp_port":22},"cert":null}
+error this system has no certificate
+> set alice {"n":105,"name":"e","host":"192.0.2.5","tcp_port":22,"username":"admin","ssh_port":3005}
+error TCP port 3005 is used by NET-B
+> pin 105 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
+ok
+> pw 105 x
+ok
+> set alice {"n":105,"name":"e","host":"192.0.2.5","tcp_port":443,"protocol":"tcp","ssh_port":3105}
+error TCP port 3105 is used by port 5
+> free 3777 3005 3100 3200
+> set alice {"n":105,"name":"e","host":"192.0.2.5","tcp_port":443,"protocol":"tcp","ssh_port":3200}
+audit alice|system NET-E changed: e, 192.0.2.5, by a port, TCP (not encrypted); its accepted host key and saved password are removed|105|system NET-E changed: e, by a port, TCP (not encrypted)|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.9",
+|       "tcp_port": 443,
+|       "username": "tls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3777,
+|       "algorithms": {},
+|       "protocol": "tls",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "192.0.2.2",
+|       "tcp_port": 443,
+|       "username": "web-tcp(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3005,
+|       "algorithms": {},
+|       "protocol": "web-tcp",
+|       "present": "port",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 105,
+|       "name": "e",
+|       "host": "192.0.2.5",
+|       "tcp_port": 443,
+|       "username": "tcp(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3200,
+|       "algorithms": {},
+|       "protocol": "tcp",
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> cat systems-secrets.json
+| {
+|   "systems": {}
+| }
+| 
+> remove 105 alice
+audit alice|system NET-E removed: e, 192.0.2.5, by a port, TCP (not encrypted)|105|system NET-E removed: e|false
+ok
+> set alice {"n":103,"name":"c","host":"192.0.2.3","tcp_port":443,"protocol":"web-tls"}
+audit alice|system NET-C defined: c, 192.0.2.3, by a web page over TLS|103|system NET-C defined: c, by a web page over TLS|false
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.9","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3777,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"tls"},{"n":102,"name":"b","host":"192.0.2.2","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3005,"algorithms":{},"present":"port","password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"web-tcp"},{"n":103,"name":"c","host":"192.0.2.3","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3100,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"web-tls"}]
+> free 3300 5000
+> mend
+audit -|system NET-C: TCP port 3100 is used by port 5: it has TCP port 3300 now|103||false
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.9","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3777,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"tls"},{"n":102,"name":"b","host":"192.0.2.2","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3005,"algorithms":{},"present":"port","password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"web-tcp"},{"n":103,"name":"c","host":"192.0.2.3","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3300,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"web-tls"}]
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.9",
+|       "tcp_port": 443,
+|       "username": "tls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3777,
+|       "algorithms": {},
+|       "protocol": "tls",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "192.0.2.2",
+|       "tcp_port": 443,
+|       "username": "web-tcp(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3005,
+|       "algorithms": {},
+|       "protocol": "web-tcp",
+|       "present": "port",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 103,
+|       "name": "c",
+|       "host": "192.0.2.3",
+|       "tcp_port": 443,
+|       "username": "web-tls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3300,
+|       "algorithms": {},
+|       "protocol": "web-tls",
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> mend
+ok
+> free 80
+> mend
+error no TCP port of this unit is free
+> free
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"h","tcp_port":443,"username":"web-tls(no-login)","ssh_off":false,"ssh_port":3099,"alerts":["x"],"log_off":true,"idle_min":5,"algorithms":{"kex":["diffie-hellman-group1-sha1"]},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","key":"k"},{"n":102,"name":"b","host":"h","tcp_port":443,"username":"x","algorithms":{},"protocol":"tls","ssh_port":443,"present":"both","open_min":3,"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.1","at":"2026-12-24"}},{"n":103,"name":"c","host":"h","tcp_port":443,"username":"","algorithms":{},"protocol":"web-tcp","ssh_port":99999,"present":"tab","open_min":1441,"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.2","at":"2026-12-24"}},{"n":104,"name":"d","host":"h","tcp_port":443,"username":"u","algorithms":{},"protocol":"ssh","present":"tab","open_min":7,"cert":{}},{"n":105,"name":"e","host":"h","tcp_port":443,"username":"u","algorithms":{},"protocol":"telnet","present":"tab","open_min":7,"cert":{}},{"n":106,"name":"f","host":"h","tcp_port":443,"username":"","algorithms":{},"protocol":"web-tls","ssh_port":3300,"cert":null}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"h","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"web-tls"},{"n":102,"name":"b","host":"h","tcp_port":443,"username":"","ssh_off":true,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"tls"},{"n":103,"name":"c","host":"h","tcp_port":443,"username":"","ssh_off":true,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"web-tcp"},{"n":104,"name":"d","host":"h","tcp_port":443,"username":"u","ssh_off":false,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":true,"protocol":"ssh"},{"n":105,"name":"e","host":"h","tcp_port":443,"username":"","ssh_off":false,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"telnet"},{"n":106,"name":"f","host":"h","tcp_port":443,"username":"","ssh_off":true,"ssh_port":3300,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"web-tls"}]
+> ready 102
+error no certificate is accepted for this device yet: an administrator has to make the first connection
+true false new port 60 0
+> free 3300 3400 1024
+> set bob {"n":107,"name":"g","host":"192.0.2.7","tcp_port":22,"username":"admin"}
+audit bob|system NET-G defined: g, 192.0.2.7, admin|107|system NET-G defined: g|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "web-tls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3099,
+|       "algorithms": {},
+|       "protocol": "web-tls",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "tls(no-login)",
+|       "ssh_off": true,
+|       "algorithms": {},
+|       "protocol": "tls",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 103,
+|       "name": "c",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "web-tcp(no-login)",
+|       "ssh_off": true,
+|       "algorithms": {},
+|       "protocol": "web-tcp",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 104,
+|       "name": "d",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "u",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "id": "ID"
+|     },
+|     {
+|       "n": 105,
+|       "name": "e",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "telnet(no-login)",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "protocol": "telnet",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 106,
+|       "name": "f",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "web-tls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3300,
+|       "algorithms": {},
+|       "protocol": "web-tls",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 107,
+|       "name": "g",
+|       "host": "192.0.2.7",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> mend
+audit -|system NET-A: TCP port 3099 is used by port 5: it has TCP port 3400 now|101||false
+audit -|system NET-C: TCP port 0 is used by port 5: it has TCP port 1024 now|103||false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "web-tls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3400,
+|       "algorithms": {},
+|       "protocol": "web-tls",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "tls(no-login)",
+|       "ssh_off": true,
+|       "algorithms": {},
+|       "protocol": "tls",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 103,
+|       "name": "c",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "web-tcp(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 1024,
+|       "algorithms": {},
+|       "protocol": "web-tcp",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 104,
+|       "name": "d",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "u",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "id": "ID"
+|     },
+|     {
+|       "n": 105,
+|       "name": "e",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "telnet(no-login)",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "protocol": "telnet",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 106,
+|       "name": "f",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "web-tls(no-login)",
+|       "ssh_off": true,
+|       "ssh_port": 3300,
+|       "algorithms": {},
+|       "protocol": "web-tls",
+|       "id": "ID"
+|     },
+|     {
+|       "n": 107,
+|       "name": "g",
+|       "host": "192.0.2.7",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> free
+> reset
+> open
+ok
+> set alice {"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","view_only":true}}
+audit alice|system NET-A defined: a, 192.0.2.1, a screen, by VNC|101|system NET-A defined: a|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.1",
+|       "tcp_port": 5900,
+|       "username": "vnc(no-login)",
+|       "ssh_off": true,
+|       "algorithms": {},
+|       "protocol": "vnc",
+|       "screen": {
+|         "user": "op",
+|         "domain": "",
+|         "sec": "",
+|         "tls": "",
+|         "view_only": true
+|       },
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":true},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> creds 101
+ok
+false   0
+> pin 101 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
+error this system is shown as a screen: it has no host key, no key and no terminal
+> set alice {"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","sec":"none"},"cert":{"sha384":"x"}}
+audit alice|system NET-A changed: a, 192.0.2.1, a screen, by VNC|101|system NET-A changed: a|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.1",
+|       "tcp_port": 5900,
+|       "username": "vnc(no-login)",
+|       "ssh_off": true,
+|       "algorithms": {},
+|       "protocol": "vnc",
+|       "screen": {
+|         "user": "op",
+|         "domain": "",
+|         "sec": "",
+|         "tls": "",
+|         "view_only": false
+|       },
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> set alice {"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin"}
+audit alice|system NET-A changed: a, 192.0.2.1, admin|101|system NET-A changed: a|false
+ok
+> pin 101 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh
+ok
+> set alice {"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"rdp","screen":{"user":"op","domain":"D"},"idle_min":30}
+audit alice|system NET-A changed: a, 192.0.2.1, a screen, by RDP; its accepted host key is removed|101|system NET-A changed: a|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.1",
+|       "tcp_port": 5900,
+|       "username": "rdp(no-login)",
+|       "ssh_off": true,
+|       "idle_min": 30,
+|       "algorithms": {},
+|       "protocol": "rdp",
+|       "screen": {
+|         "user": "op",
+|         "domain": "D",
+|         "sec": "",
+|         "tls": "",
+|         "view_only": false
+|       },
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> set alice {"n":102,"name":"b","host":"192.0.2.2","tcp_port":22,"username":"admin"}
+audit alice|system NET-B defined: b, 192.0.2.2, admin|102|system NET-B defined: b|false
+ok
+> pw 102 x
+ok
+> set alice {"n":102,"name":"b","host":"192.0.2.2","tcp_port":5900,"username":"","ssh_off":true,"protocol":"ilo4","screen":{"user":"op"}}
+audit alice|system NET-B changed: b, 192.0.2.2, a screen, by iLO 4; its saved password is removed|102|system NET-B changed: b|false
+ok
+> cat systems-secrets.json
+| {
+|   "systems": {}
+| }
+| 
+> creds 102
+ok
+false   0
+> remove 102 bob
+audit bob|system NET-B removed: b, 192.0.2.2, a screen, by iLO 4|102|system NET-B removed: b|false
+ok
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-vnc","tls":"new"},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.3","at":"2026-12-25","until":"2027-01-01"}},{"n":102,"name":"b","host":"h","tcp_port":3389,"username":"rdp(no-login)","ssh_off":false,"ssh_port":3107,"alerts":["x"],"log_off":true,"idle_min":2,"algorithms":{"macs":["hmac-md5"]},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","key":"k"},{"n":103,"name":"c","host":"h","tcp_port":443,"username":"spice(no-login)","algorithms":{},"protocol":"spice","cert":{"sha384":"x","tls":"y","at":"2026-12-25"},"screen":{"user":"u","sec":"z","new":1}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.3","at":"2026-12-25","until":"2027-01-01"},"screen":{"user":"op","domain":"","sec":"x509-vnc","tls":"new","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"},{"n":102,"name":"b","host":"h","tcp_port":3389,"username":"","ssh_off":true,"idle_min":5,"algorithms":{},"screen":{"user":"","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"rdp"},{"n":103,"name":"c","host":"h","tcp_port":443,"username":"spice(no-login)","ssh_off":false,"algorithms":{},"cert":{"sha384":"x","tls":"y","at":"2026-12-25"},"screen":{"user":"u","domain":"","sec":"z","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"spice"}]
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.1",
+|       "tcp_port": 5900,
+|       "username": "vnc(no-login)",
+|       "ssh_off": true,
+|       "algorithms": {},
+|       "protocol": "vnc",
+|       "cert": {
+|         "sha384": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+|         "tls": "1.3",
+|         "at": "2026-12-25",
+|         "until": "2027-01-01"
+|       },
+|       "screen": {
+|         "user": "op",
+|         "domain": "",
+|         "sec": "x509-vnc",
+|         "tls": "new",
+|         "view_only": false
+|       },
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "h",
+|       "tcp_port": 3389,
+|       "username": "rdp(no-login)",
+|       "ssh_off": true,
+|       "idle_min": 5,
+|       "algorithms": {},
+|       "protocol": "rdp",
+|       "screen": {
+|         "user": "",
+|         "domain": "",
+|         "sec": "",
+|         "tls": "",
+|         "view_only": false
+|       },
+|       "id": "ID"
+|     },
+|     {
+|       "n": 103,
+|       "name": "c",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "spice(no-login)",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "protocol": "spice",
+|       "cert": {
+|         "sha384": "x",
+|         "tls": "y",
+|         "at": "2026-12-25"
+|       },
+|       "screen": {
+|         "user": "u",
+|         "domain": "",
+|         "sec": "z",
+|         "tls": "",
+|         "view_only": false
+|       },
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> set bob {"n":101,"name":"a2","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op2","view_only":true},"idle_min":5}
+audit bob|system NET-A changed: a2, 192.0.2.1, a screen, by VNC|101|system NET-A changed: a2|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a2",
+|       "host": "192.0.2.1",
+|       "tcp_port": 5900,
+|       "username": "vnc(no-login)",
+|       "ssh_off": true,
+|       "idle_min": 5,
+|       "algorithms": {},
+|       "protocol": "vnc",
+|       "cert": {
+|         "sha384": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+|         "tls": "1.3",
+|         "at": "2026-12-25",
+|         "until": "2027-01-01"
+|       },
+|       "screen": {
+|         "user": "op2",
+|         "domain": "",
+|         "sec": "x509-vnc",
+|         "tls": "new",
+|         "view_only": true
+|       },
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "h",
+|       "tcp_port": 3389,
+|       "username": "rdp(no-login)",
+|       "ssh_off": true,
+|       "idle_min": 5,
+|       "algorithms": {},
+|       "protocol": "rdp",
+|       "screen": {
+|         "user": "",
+|         "domain": "",
+|         "sec": "",
+|         "tls": "",
+|         "view_only": false
+|       },
+|       "id": "ID"
+|     },
+|     {
+|       "n": 103,
+|       "name": "c",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "spice(no-login)",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "protocol": "spice",
+|       "cert": {
+|         "sha384": "x",
+|         "tls": "y",
+|         "at": "2026-12-25"
+|       },
+|       "screen": {
+|         "user": "u",
+|         "domain": "",
+|         "sec": "z",
+|         "tls": "",
+|         "view_only": false
+|       },
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> open
+ok
+> views
+[{"n":101,"name":"a2","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"idle_min":5,"algorithms":{},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.3","at":"2026-12-25","until":"2027-01-01"},"screen":{"user":"op2","domain":"","sec":"x509-vnc","tls":"new","view_only":true},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"},{"n":102,"name":"b","host":"h","tcp_port":3389,"username":"","ssh_off":true,"idle_min":5,"algorithms":{},"screen":{"user":"","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"rdp"},{"n":103,"name":"c","host":"h","tcp_port":443,"username":"spice(no-login)","ssh_off":false,"algorithms":{},"cert":{"sha384":"x","tls":"y","at":"2026-12-25"},"screen":{"user":"u","domain":"","sec":"z","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"spice"}]
+> set bob {"n":101,"name":"a2","host":"192.0.2.1","tcp_port":5901,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op2"}}
+audit bob|system NET-A changed: a2, 192.0.2.1, a screen, by VNC; its accepted login is removed|101|system NET-A changed: a2|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a2",
+|       "host": "192.0.2.1",
+|       "tcp_port": 5901,
+|       "username": "vnc(no-login)",
+|       "ssh_off": true,
+|       "algorithms": {},
+|       "protocol": "vnc",
+|       "screen": {
+|         "user": "op2",
+|         "domain": "",
+|         "sec": "",
+|         "tls": "",
+|         "view_only": false
+|       },
+|       "id": "ID"
+|     },
+|     {
+|       "n": 102,
+|       "name": "b",
+|       "host": "h",
+|       "tcp_port": 3389,
+|       "username": "rdp(no-login)",
+|       "ssh_off": true,
+|       "idle_min": 5,
+|       "algorithms": {},
+|       "protocol": "rdp",
+|       "screen": {
+|         "user": "",
+|         "domain": "",
+|         "sec": "",
+|         "tls": "",
+|         "view_only": false
+|       },
+|       "id": "ID"
+|     },
+|     {
+|       "n": 103,
+|       "name": "c",
+|       "host": "h",
+|       "tcp_port": 443,
+|       "username": "spice(no-login)",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "protocol": "spice",
+|       "cert": {
+|         "sha384": "x",
+|         "tls": "y",
+|         "at": "2026-12-25"
+|       },
+|       "screen": {
+|         "user": "u",
+|         "domain": "",
+|         "sec": "z",
+|         "tls": "",
+|         "view_only": false
+|       },
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-vnc","tls":"old"},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.0","at":"2026-12-25"}}]}
+> open
+ok
+> set bob {"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin"}
+audit bob|system NET-A changed: a, 192.0.2.1, admin; its accepted login is removed|101|system NET-A changed: a|false
+ok
+> cat systems.json
+| {
+|   "systems": [
+|     {
+|       "n": 101,
+|       "name": "a",
+|       "host": "192.0.2.1",
+|       "tcp_port": 22,
+|       "username": "admin",
+|       "ssh_off": false,
+|       "algorithms": {},
+|       "id": "ID"
+|     }
+|   ]
+| }
+| 
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"vnc","tls":""}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"vnc","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"vnc","tls":"","via":"mothership"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"vnc","tls":"","via":"mothership","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"vnc","tls":"","via":"me"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"vnc","tls":"new"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"tls-vnc","tls":""}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"tls-vnc","tls":"older"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"tls-vnc","tls":"ew old"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"tls-vnc","tls":"old"},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-vnc","tls":"new"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"ra2","tls":""}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"","tls":""},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"","tls":"new"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":"op","domain":"","sec":"","tls":"","via":"mothership"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":null,"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"vnc"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"rdp","screen":{"user":"op","domain":"","sec":"nla","tls":"new"},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25","via":"mothership"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25","via":"mothership"},"screen":{"user":"op","domain":"","sec":"nla","tls":"new","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"rdp"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"rdp","screen":{"user":"op","domain":"","sec":"nla","tls":"new","via":"mothership"},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"rdp"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"rdp","screen":{"user":"op","domain":"","sec":"vnc","tls":""}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"rdp"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"ilo4","screen":{"user":"op","domain":"","sec":"login","tls":"old"},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25"},"screen":{"user":"op","domain":"","sec":"login","tls":"old","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"ilo4"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"ilo4","screen":{"user":"op","domain":"","sec":"login","tls":"new"},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"ilo4"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"rdp","screen":{"user":"op","domain":"","sec":"tls","tls":"new"},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"rdp"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"rdp","screen":{"user":"op","domain":"","sec":"tls","tls":"new"},"cert":{"sha384":"0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A","tls":"1.2","at":"2026-12-25"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"rdp"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"rdp","screen":{"user":"op","domain":"","sec":"tls","tls":"new"},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.4","at":"2026-12-25"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"rdp"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"rdp","screen":{"user":"op","domain":"","sec":"tls","tls":"new"},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25","at":""}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"rdp"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"rdp","screen":{"user":"op","domain":"","sec":"tls","tls":"new"},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25","at":"2026-02-29"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"rdp"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"rdp","screen":{"user":"op","domain":"","sec":"tls","tls":"new"},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25","at":"2028-02-29"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2028-02-29"},"screen":{"user":"op","domain":"","sec":"tls","tls":"new","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"rdp"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"rdp","screen":{"user":"op","domain":"","sec":"tls","tls":"new"},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25","until":"soon"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"rdp"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"rdp","screen":{"user":"op","domain":"","sec":"tls","tls":"new"},"cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25","via":"x"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"algorithms":{},"screen":{"user":"op","domain":"","sec":"","tls":"","view_only":false},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"rdp"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","cert":{"sha384":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","tls":"1.2","at":"2026-12-25"},"screen":{"user":"u"}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":true,"protocol":"ssh"}]
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":23,"protocol":"telnet","screen":{}}]}
+> open
+ok
+> views
+[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":23,"username":"","ssh_off":false,"algorithms":{},"password_set":false,"key_missing":false,"needs_credentials":false,"protocol":"telnet"}]
+> reset
+> write systems.json 600 
+> open
+error DIR/systems.json: unexpected end of JSON input
+> reset
+> write systems.json 600 {
+> open
+error DIR/systems.json: unexpected end of JSON input
+> reset
+> write systems.json 600 []
+> open
+error DIR/systems.json: json: cannot unmarshal array into Go value of type systems.defsFile
+> reset
+> write systems.json 600 null
+> open
+ok
+> reset
+> write systems.json 600 {}
+> open
+ok
+> reset
+> write systems.json 600 {"systems":null}
+> open
+ok
+> reset
+> write systems.json 600 {"systems":{}}
+> open
+error DIR/systems.json: json: cannot unmarshal object into Go struct field defsFile.systems of type []systems.Def
+> reset
+> write systems.json 600 {"systems":[5]}
+> open
+error DIR/systems.json: json: cannot unmarshal number into defsFile.systems.0 of type systems.Def
+> reset
+> write systems.json 600 {"systems":[null]}
+> open
+error DIR/systems.json: system 0: there is no system 0: systems are 101 (NET-A) to 116 (NET-P)
+> reset
+> write systems.json 600 {"systems":[{}]}
+> open
+error DIR/systems.json: system 0: there is no system 0: systems are 101 (NET-A) to 116 (NET-P)
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin"},{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin"}]}
+> open
+error DIR/systems.json: system NET-A is there twice
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin"},{"n":102,"name":"a","host":"192.0.2.2","tcp_port":22,"username":"admin"}]}
+> open
+error DIR/systems.json: systems NET-A and NET-B are both named "a"
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin"},{"n":102,"name":"b","host":"192.0.2.2","tcp_port":22,"username":"admin","ssh_port":3101}]}
+> open
+error DIR/systems.json: SSH to systems NET-A and NET-B would both be on TCP port 3101
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","algorithms":{"hostkeys":["ssh-ed25519-cert-v01@openssh.com"]}}]}
+> open
+ok
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","algorithms":{"kex":["x"]}}]}
+> open
+error DIR/systems.json: system NET-A: "x" is not an algorithm the client offers
+> reset
+> write systems.json 600 {"systems":[{"n":5,"name":"a","host":"192.0.2.-95","tcp_port":22,"username":"admin"}]}
+> open
+error DIR/systems.json: system 5: there is no system 5: systems are 101 (NET-A) to 116 (NET-P)
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","alerts":5}]}
+> open
+error DIR/systems.json: json: cannot unmarshal number into Go struct field defsFile.systems.0.alerts of type []string
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","algorithms":{"kex":5}}]}
+> open
+error DIR/systems.json: json: cannot unmarshal number into Go struct field defsFile.systems.0.algorithms.kex of type []string
+> reset
+> write systems.json 600 {"other":1,"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","other":[1]}]}
+> open
+ok
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":null}]}
+> open
+ok
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin"},{"n":"x"}]}
+> open
+error DIR/systems.json: json: cannot unmarshal string into Go struct field defsFile.systems.1.n of type int
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","protocol":"T"}]}
+> open
+error DIR/systems.json: system NET-A: the protocol "T" is not one that con-ng has
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","protocol":"tls","cert":5}]}
+> open
+error DIR/systems.json: json: cannot unmarshal number into Go struct field defsFile.systems.0.cert of type systems.Cert
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","protocol":"tls","cert":{"tls":5}}]}
+> open
+error DIR/systems.json: json: cannot unmarshal number into Go struct field defsFile.systems.0.cert.tls of type string
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","open_min":"x"}]}
+> open
+error DIR/systems.json: json: cannot unmarshal string into Go struct field defsFile.systems.0.open_min of type int
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":5}]}
+> open
+error DIR/systems.json: json: cannot unmarshal number into Go struct field defsFile.systems.0.screen of type systems.Screen
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"user":5}}]}
+> open
+error DIR/systems.json: json: cannot unmarshal number into Go struct field defsFile.systems.0.screen.user of type string
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{},"cert":[]}]}
+> open
+error DIR/systems.json: json: cannot unmarshal array into Go struct field defsFile.systems.0.cert of type systems.Cert
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"vnc","screen":{"domain":"d"}}]}
+> open
+error DIR/systems.json: system NET-A: VNC has no domain
+> reset
+> write systems.json 600 {"systems":[{"n":101,"name":"a","host":"192.0.2.1","tcp_port":5900,"username":"","ssh_off":true,"protocol":"rdp","screen":{"view_only":true}}]}
+> open
+error DIR/systems.json: system NET-A: RDP has no view only: con-ng could not enforce it
+> reset
+> write systems.json 644 {}
+> open
+error DIR/systems.json can be read by others (mode 0644); want 0600
+> reset
+> write systems-secrets.json 640 {}
+> open
+error DIR/systems-secrets.json can be read by others (mode 0640): it holds the systems' passwords and keys; want 0600
+> reset
+> write systems-secrets.json 600 
+> open
+error DIR/systems-secrets.json: not the systems' secrets as the service writes them
+> reset
+> write systems-secrets.json 600 {
+> open
+error DIR/systems-secrets.json: not the systems' secrets as the service writes them
+> reset
+> write systems-secrets.json 600 []
+> open
+error DIR/systems-secrets.json: not the systems' secrets as the service writes them
+> reset
+> write systems-secrets.json 600 {}
+> open
+ok
+> reset
+> write systems-secrets.json 600 null
+> open
+ok
+> reset
+> write systems-secrets.json 600 {"systems":{"101":5}}
+> open
+error DIR/systems-secrets.json: not the systems' secrets as the service writes them
+> reset
+> write systems-secrets.json 600 {"systems":{"5":{"password":"x"}}}
+> open
+error DIR/systems-secrets.json: no system "5"
+> reset
+> write systems-secrets.json 600 {"systems":{"0101":{}}}
+> open
+error DIR/systems-secrets.json: no system "0101"
+> reset
+> write systems-secrets.json 600 {"systems":{"101":{}}}
+> open
+ok
+> reset
+> write systems-secrets.json 600 {"systems":{"a\"b":{}}}
+> open
+error DIR/systems-secrets.json: no system "a\"b"
+> reset
+> write systems-secrets.json 600 {"keys":{"a b":{"private_key":"x","fingerprint":"SHA256:x"}}}
+> open
+error DIR/systems-secrets.json: a key's private half that is not as the service writes it
+> reset
+> write systems-secrets.json 600 {"keys":{"a":{"private_key":"","fingerprint":"SHA256:x"}}}
+> open
+error DIR/systems-secrets.json: a key's private half that is not as the service writes it
+> reset
+> write systems-secrets.json 600 {"keys":{"a":{"private_key":"x","fingerprint":"MD5:x"}}}
+> open
+error DIR/systems-secrets.json: a key's private half that is not as the service writes it
+> reset
+> write systems-secrets.json 600 {"keys":[]}
+> open
+error DIR/systems-secrets.json: not the systems' secrets as the service writes them
+> reset
+> write system-keys.json 644 {}
+> open
+error DIR/system-keys.json can be read by others (mode 0644); want 0600
+> reset
+> write system-keys.json 600 
+> open
+error DIR/system-keys.json: unexpected end of JSON input
+> reset
+> write system-keys.json 600 {}
+> open
+ok
+> keys
+[]
+> reset
+> write system-keys.json 600 {"keys":[]}
+> open
+ok
+> keys
+[]
+> reset
+> write system-keys.json 600 {"keys":[5]}
+> open
+error DIR/system-keys.json: json: cannot unmarshal number into keysFile.keys.0 of type systems.Key
+> reset
+> write system-keys.json 600 {"keys":[{"name":"k","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh k","fingerprint":"SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0","made":"2026-12-13T10:00:00Z","by":"alice"}]}
+> open
+ok
+> keys
+[{"name":"k","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh k","fingerprint":"SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0","made": "T","by":"alice","private":false,"used_by":[]}]
+> reset
+> write system-keys.json 600 {"keys":[{"name":"a b","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh k","fingerprint":"SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0","made":"2026-12-13T10:00:00Z","by":"a"}]}
+> open
+error DIR/system-keys.json: the key's name: 1 to 32 letters, digits, '.', '-' and '_' (not "a b")
+> reset
+> write system-keys.json 600 {"keys":[{"name":"k","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","fingerprint":"SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0","made":"2026-12-13T10:00:00Z","by":"a"}]}
+> open
+error DIR/system-keys.json: key k: its public line is not TYPE KEY NAME
+> reset
+> write system-keys.json 600 {"keys":[{"name":"k","type":"imported","public":"ssh-ed25519 !! k","fingerprint":"SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0","made":"2026-12-13T10:00:00Z","by":"a"}]}
+> open
+error DIR/system-keys.json: key k: its public line is not base64
+> reset
+> write system-keys.json 600 {"keys":[{"name":"k","type":"imported","public":"ssh-ed25519 AAAA k","fingerprint":"SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0","made":"2026-12-13T10:00:00Z","by":"a"}]}
+> open
+error DIR/system-keys.json: key k: its public line is not one SSH key
+> reset
+> write system-keys.json 600 {"keys":[{"name":"k","type":"rsa-2048","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh k","fingerprint":"SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0","made":"2026-12-13T10:00:00Z","by":"a"}]}
+> open
+error DIR/system-keys.json: key k: type "rsa-2048" does not match its key (ssh-ed25519)
+> reset
+> write system-keys.json 600 {"keys":[{"name":"k","type":"zz","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh k","fingerprint":"SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0","made":"2026-12-13T10:00:00Z","by":"a"}]}
+> open
+error DIR/system-keys.json: key k: type "zz" does not match its key (ssh-ed25519)
+> reset
+> write system-keys.json 600 {"keys":[{"name":"k","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh k","fingerprint":"SHA256:x","made":"2026-12-13T10:00:00Z","by":"a"}]}
+> open
+error DIR/system-keys.json: key k: its fingerprint is not its key's
+> reset
+> write system-keys.json 600 {"keys":[{"name":"k","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh k","fingerprint":"SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0","made":"2026-12-13T10:00:00Z","by":"alice"},{"name":"K","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh K","fingerprint":"SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0","made":"2026-12-13T10:00:00Z","by":"alice"}]}
+> open
+error DIR/system-keys.json: keys k and K have one name
+> reset
+> write system-keys.json 600 {"keys":[{"name":"k","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh k","fingerprint":"SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0","made":"2026-12-13T10:00:00Z","by":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}
+> open
+error DIR/system-keys.json: key k: who made it is not a user name
+> reset
+> write system-keys.json 600 {"keys":[{"name":"k","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh k","fingerprint":"SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0","made":"2026-12-13T10:00:00Z","by":"alice"}]}
+> open
+ok
+> keys
+[{"name":"k","type":"imported","public":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh k","fingerprint":"SHA256:TGIk2D1DFZBKmjWssB2+Qdiona/OUK1TSuWAAHMK+n0","made": "T","by":"alice","private":false,"used_by":[]}]

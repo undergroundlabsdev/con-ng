@@ -127,9 +127,22 @@ func TestSetKeys(t *testing.T) {
 
 func TestSystemNamesRefused(t *testing.T) {
 	s, _ := OpenStore(filepath.Join(t.TempDir(), "users.json"))
-	for _, n := range []string{"root", "daemon", "bin", "sys", "sync", "mail", "www-data", "operator", "nobody", "sshd", "consoled"} {
+	for _, n := range []string{"root", "daemon", "bin", "sys", "sync", "mail", "www-data", "operator", "nobody", "sshd", "consoled", "recovery", "con-neigh", "condev", "conproxy", "condial"} {
 		if err := s.SetPassword(n, "pw", RoleUser); err == nil {
 			t.Errorf("a user named %q is accepted: it is a system account", n)
+		}
+	}
+}
+
+// Those of the services, on whichever make they run.
+func TestServiceNamesRefused(t *testing.T) {
+	s, _ := OpenStore(filepath.Join(t.TempDir(), "users.json"))
+	for _, n := range []string{"uplink", "lighttpd"} {
+		if err := s.SetPassword(n, "pw", RoleUser); err == nil {
+			t.Errorf("a user named %q is accepted: it is a system account", n)
+		}
+		if err := s.Create(n, "pw", RoleUser, nil, nil, false); err == nil {
+			t.Errorf("a user named %q is made: it is a system account", n)
 		}
 	}
 }
@@ -138,7 +151,7 @@ func TestReloadAfterAnotherWriter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "users.json")
 	service, _ := OpenStore(path)
 	if _, ok := service.Lookup("alice"); ok {
-		t.Fatal("alice before she exists")
+		t.Fatal("alice before the account exists")
 	}
 	// The root-run command on the unit writes the file while the service runs.
 	cmd, _ := OpenStore(path)

@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The internal USB drive's service (con-usb run: the port logs on it, the copies of the
+# settings), in the background: nothing waits for the drive. At shutdown the last changes of the
+# settings are copied and the drive is put away, after the console service has ended
+# (S70console) and before the settings are made read only (S10settings).
+CONUSB=${CON_NG_CON_USB:-/usr/sbin/con-usb}
+case "${1:-}" in
+start) "$CONUSB" start ;;
+stop) "$CONUSB" stop ;;
+restart) "$CONUSB" stop; "$CONUSB" start ;;
+*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac
+exit 0

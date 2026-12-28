@@ -3,6 +3,7 @@
 package web
 
 import (
+	"con-ng/console/internal/portlabel"
 	"net/http"
 	"strconv"
 	"strings"
@@ -52,6 +53,13 @@ type filterUnit struct {
 
 // tagged says whether one of its ports has a tag that matches.
 func (u filterUnit) tagged(q string) bool {
+	for _, list := range u.usbTags {
+		for _, t := range list {
+			if matchesText(t.Name, q) {
+				return true
+			}
+		}
+	}
 	for _, list := range u.tags {
 		for _, t := range list {
 			if matchesText(t.Name, q) {
@@ -73,7 +81,10 @@ func portNumberIn(q string) int {
 
 // portMatches says whether the port's number, name or one of its tags matches.
 func portMatches(p treePort, q string, num int) bool {
-	if p.N == num || matchesText(p.Name, q) {
+	if p.USB != "" && matchesText(portlabel.Label(p.N), q) { // "usb-1", as it is shown
+		return true
+	}
+	if p.USB == "" && p.N == num || matchesText(p.Name, q) {
 		return true
 	}
 	for _, t := range p.Tags {

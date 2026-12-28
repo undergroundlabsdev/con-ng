@@ -1,0 +1,15 @@
+connect	{"type":"connect","port":103,"system":"0123456789abcdef0123456789abcdef","user":"bob","access":"use"}
+connect-service	{"type":"connect","port":103,"system":"0123456789abcdef0123456789abcdef","service":"console","user":"bob","access":"use"}
+connect-cert	{"type":"connect","port":103,"system":"0123456789abcdef0123456789abcdef","for":"cert","user":"bob","access":"use"}
+connect-longest	{"type":"connect","port":116,"system":"0123456789abcdef0123456789abcdef","service":"ssssssssssssssssssssssssssssssss","for":"cert","user":"\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c","access":"manage"}
+screen	{"type":"screen","port":104,"system":"0123456789abcdef0123456789abcdef","user":"bob","access":"use","take":false}
+screen-take	{"type":"screen","port":104,"system":"0123456789abcdef0123456789abcdef","user":"bob","access":"use","take":true}
+screen-end	{"type":"screen","port":104,"system":"0123456789abcdef0123456789abcdef","user":"bob","access":"use","end":"0123456789abcdef0123456789abcdef"}
+screen-longest	{"type":"screen","port":116,"system":"0123456789abcdef0123456789abcdef","user":"\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c\u003c","access":"manage","take":false}
+snapshot	{"type":"snapshot","port":3,"snapshot":"000123-0a1b2c3d","user":"bob","access":"watch"}
+snapshot-usb	{"type":"snapshot","port":201,"usb":"0123456789abcdef0123456789abcdef","snapshot":"000123-0a1b2c3d","user":"bob","access":"watch"}
+snapshot-bad-short	{"type":"snapshot","port":3,"snapshot":"00012-0a1b2c3d","user":"bob","access":"watch"}
+snapshot-bad-path	{"type":"snapshot","port":3,"snapshot":"../../000123-0a1b2c3d","user":"bob","access":"watch"}
+snapshot-bad-capitals	{"type":"snapshot","port":3,"snapshot":"000123-0A1B2C3D","user":"bob","access":"watch"}
+snapshot-bad-long	{"type":"snapshot","port":3,"snapshot":"0000000000000123-0a1b2c3d","user":"bob","access":"watch"}
+control-later	{"type":"control","can":"systems usb connect screen snapshot users"}

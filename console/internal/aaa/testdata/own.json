@@ -1,0 +1,15 @@
+[
+{"what": "nobody chosen: the server decides", "server": "yes", "typed": "theirs", "ok": true, "asked": true},
+{"what": "nobody chosen, the server's no", "server": "no", "typed": "own", "ok": false, "asked": true},
+{"what": "nobody chosen, silence", "server": "silent", "typed": "own", "ok": true, "asked": true},
+{"what": "chosen: his own password", "name": "ann", "uid": "same", "server": "no", "typed": "own", "ok": true, "own": true},
+{"what": "chosen: the server would say yes to another", "name": "ann", "uid": "same", "server": "yes", "typed": "theirs", "ok": false, "own": true},
+{"what": "chosen, silence", "name": "ann", "uid": "same", "server": "silent", "typed": "own", "ok": true, "own": true},
+{"what": "chosen, silence, a wrong one", "name": "ann", "uid": "same", "server": "silent", "typed": "theirs", "ok": false, "own": true},
+{"what": "somebody else is chosen", "name": "eva", "uid": "same", "server": "no", "typed": "own", "ok": false, "asked": true},
+{"what": "another uid", "name": "ann", "uid": "other", "server": "no", "typed": "own", "ok": false, "asked": true, "void": "this is another user with the same name"},
+{"what": "no such user", "name": "zoe", "uid": "other", "server": "no", "typed": "own", "ok": false, "asked": true, "void": "the unit has no such user any more"},
+{"what": "no administrator any more", "name": "ann", "uid": "same", "role": "user", "server": "no", "typed": "own", "ok": false, "asked": true, "void": "no longer an administrator"},
+{"what": "the password must be changed", "name": "ann", "uid": "same", "change": true, "server": "no", "typed": "own", "ok": false, "asked": true, "void": "the password must be changed first"},
+{"what": "the factory password, without the order to change it", "name": "ann", "uid": "same", "factory": true, "server": "no", "typed": "factory", "ok": false, "asked": true, "save": "it is the factory password"}
+]

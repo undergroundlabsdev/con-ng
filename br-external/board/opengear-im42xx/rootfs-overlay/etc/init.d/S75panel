@@ -1,0 +1,70 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The front panel: the two system LEDs and the Erase button (con-consoled panel, as root).
+#
+# The LEDs: both solid while the unit starts, is reset or writes its flash; in normal running
+# the top one solid and the bottom one blinking slowly; the bottom one blinking fast while the
+# Erase button is armed; both blinking in turn while it is held; both blinking together once it
+# has been held long enough and is to be let go; the top one blinking and the
+# bottom one solid when the console service does not run, or a reset failed.
+#
+# The Erase button: one press arms it for 30 seconds and changes nothing; pressed again and
+# held for 10 seconds within them, then let go, the unit goes back to its factory settings
+# (con-reset -y). Letting go earlier cancels; held for more than a minute, nothing is reset.
+# (The button pressed at a restart is the boot loader's network recovery: con-reset waits for
+# its release.) Each step is said on the unit's console, in the log (tag panel),
+# in the activity record and in the web UI. con-panel factory-reset off turns it off.
+#
+# Started after the console service, whose state holds the setting; it goes on whatever
+# becomes of the service, and is started again if it ends.
+# The surroundings come from variables so that tests can replace them.
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+RUN=${CON_NG_RUN:-/run/con-ng}
+PROC=${CON_NG_PROC:-/proc}
+AGAIN=${CON_NG_PANEL_AGAIN:-5}
+PIDFILE=$RUN/panel.pid
+
+# cmdline PID: its command line, the arguments split by spaces.
+cmdline() { { tr '\0' ' ' < "$PROC/$1/cmdline"; } 2> /dev/null; }
+
+start() {
+    [ -x "$BIN" ] || return 0
+    install -d -m 0755 "$RUN"
+    # Running already: the pid file names this script's loop (not another process that has
+    # since been given the same number).
+    pid=$(cat "$PIDFILE" 2> /dev/null)
+    case "$pid" in '' | *[!0-9]*) ;; *)
+        case "$(cmdline "$pid")" in *S75panel*) return 0 ;; esac ;;
+    esac
+    (
+        while :; do
+            "$BIN" -state "$STATE" panel 2>&1 | logger -t panel
+            sleep "$AGAIN"
+        done
+    ) < /dev/null > /dev/null 2>&1 &
+    echo $! > "$PIDFILE"
+}
+
+# The loop first, then the program itself by its command line; a reset it has started is a
+# program of its own and goes on (it is what restarts the unit).
+stop() {
+    pid=$(cat "$PIDFILE" 2> /dev/null)
+    case "$pid" in '' | *[!0-9]*) ;; *)
+        case "$(cmdline "$pid")" in *S75panel*) kill "$pid" 2> /dev/null ;; esac ;;
+    esac
+    rm -f "$PIDFILE"
+    for p in "$PROC"/[0-9]*; do
+        case "$(cmdline "${p##*/}")" in
+        "$BIN -state $STATE panel "*) kill "${p##*/}" 2> /dev/null ;;
+        esac
+    done
+    return 0
+}
+
+case "${1:-}" in
+start) start ;;
+stop) stop ;;
+restart) stop; sleep 1; start ;;
+*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -16,7 +17,10 @@ import (
 	"con-ng/console/internal/mship/registry"
 	"con-ng/console/internal/mship/rights"
 	"con-ng/console/internal/mship/store"
+	"con-ng/console/internal/port"
 	"con-ng/console/internal/portops"
+	"con-ng/console/internal/portset"
+	"con-ng/console/internal/unitid"
 )
 
 // A unit's ports on mothership (design 4.2, 5.1, 5.2): the device's page lists them from the
@@ -25,6 +29,12 @@ import (
 // their level on the device's branch (viewer: watch, operator: use, admin: manage), capped
 // by the unit's policy as its hello (or its latest policy message) gave it. The unit
 // enforces its policy itself; mothership offers no more than it allows.
+//
+// A unit's defined systems (ports 101-116) are listed after its serial ports and opened as
+// they are, from a unit whose hello offers them (it has the setting systems), at the lower
+// of the person's access, the unit's setting systems and use: nothing else is done on a system
+// here (no settings, tags, bookmarks, alerts or break), and its host is shown only to those
+// asked about at manage (the branch's administrators, where the unit's policy lets manage).
 //
 // This file: what a person is offered on a device's ports, and the list of them;
 // terminal.go: a port's terminal.
@@ -73,8 +83,25 @@ func unitPolicy(h *link.Hello) (p mpolicy.Policy, note string) {
 
 // portOffer is what mothership offers a person on a device's ports.
 type portOffer struct {
-	Level mpolicy.Level // the access a terminal is opened at; None: no terminal, no list
-	Why   string        // why none, or what caps it; "" when nothing does
+	Level   mpolicy.Level // the access a serial port's terminal is opened at; None: none
+	Systems mpolicy.Level // the access a defined system's terminal is opened at (at most use)
+	Why     string        // why none, or what caps it; "" when nothing does
+}
+
+// ask is the level the unit is asked for its ports at: the higher of the two (the unit caps
+// each kind by its own setting, and mothership caps each port again: askPorts); None: the
+// person is offered no port, and the unit is not asked.
+func (o portOffer) ask() mpolicy.Level { return max(o.Level, o.Systems) }
+
+// systemsOf is the access the person is offered on the unit's defined systems: none unless
+// the unit is online and its hello offers port streams and systems (its setting systems,
+// which only such a unit sends), else the lower of the person's access, that setting and use.
+func systemsOf(person rights.Level, live registry.Live) mpolicy.Level {
+	h := live.Hello
+	if h == nil || !live.Online || !has(h.Can, "port") || h.Systems == "" {
+		return mpolicy.None
+	}
+	return min(accessOf(person), mpolicy.SystemsLevel(h.Systems), mpolicy.Use)
 }
 
 // offerOf is the person's offer, from their level on the device's branch and the unit's
@@ -89,17 +116,39 @@ func offerOf(person rights.Level, live registry.Live) portOffer {
 	}
 	p, _ := unitPolicy(live.Hello)
 	policy := p.PortLevel()
+	sys := systemsOf(person, live)
 	switch {
-	case policy == mpolicy.None:
+	case policy == mpolicy.None && sys == mpolicy.None:
 		return portOffer{Why: noPorts}
 	case !live.Online:
 		return portOffer{Why: "the unit is offline"}
 	}
-	o := portOffer{Level: min(accessOf(person), policy)}
-	if policy == mpolicy.Watch {
-		o.Why = watchOnly
-	}
+	o := portOffer{Level: min(accessOf(person), policy), Systems: sys}
+	o.Why = offerNote(policy, sys != mpolicy.None && mpolicy.SystemsLevel(live.Hello.Systems) == mpolicy.Watch, sys != mpolicy.None)
 	return o
+}
+
+// offerNote is what caps the offer, in words, for the note beside the list: the unit's ports
+// policy (none or watch) and, where the person is offered systems (systems), whether the
+// unit's setting lets mothership only watch them (sysWatch). Without systems, as before.
+func offerNote(policy mpolicy.Level, sysWatch, systems bool) string {
+	switch {
+	case !systems && policy == mpolicy.Watch:
+		return watchOnly
+	case !systems:
+		return ""
+	case policy == mpolicy.None && sysWatch:
+		return "this unit's policy offers mothership its systems, none of its serial ports, and lets it only watch the systems"
+	case policy == mpolicy.None:
+		return "this unit's policy offers mothership its systems, none of its serial ports"
+	case policy == mpolicy.Watch && sysWatch:
+		return "this unit's policy lets mothership only watch its serial ports and its systems"
+	case policy == mpolicy.Watch:
+		return "this unit's policy lets mothership only watch its serial ports"
+	case sysWatch:
+		return "this unit's policy lets mothership only watch its systems"
+	}
+	return ""
 }
 
 // --- The ports list ---
@@ -118,17 +167,26 @@ type portsEntry struct {
 	err   error
 }
 
-// unitPorts asks the unit for its ports at the level given, in the person's name: port N
-// at index N-1, each with a list of who is on it (empty, never null), as the unit's
-// own list has it, and the access it gives the person. One request at a time per device and level: who
+// unitPorts asks the unit for its ports at the level given, in the person's name: its
+// serial ports, port N at index N-1, then its defined systems by number (look a port up by
+// its number: portByNumber), each with a list of who is on it (empty, never null), as the
+// unit's own list has it, and the access it gives the person. One request at a time per device and level: who
 // asks while one is under way waits for its answer, and an answer (or a failure) of the
 // last 2 s is used again, so that pages and terminals polling a slow unit cannot fill its
 // link's request slots.
 func (s *Server) unitPorts(deviceID, name string, level mpolicy.Level) ([]portops.Port, error) {
+	return s.unitPortsWith(deviceID, name, level, mpolicy.None)
+}
+
+// unitPortsWith is unitPorts with the person's offer on the defined systems: the unit is
+// asked at the higher of level (the serial ports') and systems, the serial ports are listed
+// at most at level (none: not listed), the systems after them at most at systems (none: not
+// listed).
+func (s *Server) unitPortsWith(deviceID, name string, level, systems mpolicy.Level) ([]portops.Port, error) {
 	if s.Units == nil {
 		return nil, errors.New("mothership reaches no unit")
 	}
-	key := deviceID + " " + level.String()
+	key := portsKey(deviceID, level, systems)
 	now := s.now()
 	s.portsMu.Lock()
 	if s.portsCache == nil {
@@ -159,16 +217,42 @@ func (s *Server) unitPorts(deviceID, name string, level mpolicy.Level) ([]portop
 		s.portsMu.Unlock()
 		close(e.done)
 	}()
-	ports, err = s.askPorts(deviceID, name, level)
+	ports, err = s.askPorts(deviceID, name, level, systems)
 	return ports, err
 }
 
-// maxUnitPorts bounds the port numbers taken from a unit: it has at most a few dozen.
-const maxUnitPorts = 256
+// portsKey is a ports request's key in the cache: the device and the offer on the serial
+// ports ("ID LEVEL"), and the offer on the defined systems when there is one ("ID LEVEL
+// systems LEVEL").
+func portsKey(deviceID string, level, systems mpolicy.Level) string {
+	key := deviceID + " " + level.String()
+	if systems != mpolicy.None {
+		key += " systems " + systems.String()
+	}
+	return key
+}
 
-// askPorts is one ports request: the unit's answer, by number, within the level asked.
-func (s *Server) askPorts(deviceID, name string, level mpolicy.Level) ([]portops.Port, error) {
-	rep, err := s.Units.Control(deviceID, link.Msg{Op: "ports", User: name, Level: level.String()})
+// maxUnitPorts bounds the serial port numbers taken from a unit: three I/O boards of 16.
+const maxUnitPorts = 48
+
+// portByNumber is port n of a list unitPorts gave; false when the unit listed none.
+func portByNumber(ports []portops.Port, n int) (portops.Port, bool) {
+	for _, p := range ports {
+		if p.N == n {
+			return p, true
+		}
+	}
+	return portops.Port{}, false
+}
+
+// askPorts is one ports request: the unit's answer, by number, within the level asked: the
+// serial ports 1 to the highest it listed, then the defined systems it listed (101-116, at
+// most systems, the offer on them, and none without it; the host only at manage). The serial
+// ports are at most at level, and none are listed at none.
+func (s *Server) askPorts(deviceID, name string, level, systems mpolicy.Level) ([]portops.Port, error) {
+	ask := max(level, systems)
+	live := s.Reg.Live(deviceID)
+	rep, err := s.Units.Control(deviceID, link.Msg{Op: "ports", User: name, Level: ask.String()})
 	if err != nil {
 		return nil, err
 	}
@@ -179,22 +263,53 @@ func (s *Server) askPorts(deviceID, name string, level mpolicy.Level) ([]portops
 	if err := json.Unmarshal(rep.Ports, &got); err != nil {
 		return nil, fmt.Errorf("the unit's list of ports: %w", err)
 	}
-	// By number, from 1.
+	// By number, from 1; the USB consoles after, then the systems.
 	ports := []portops.Port{}
+	var sys []portops.Port
 	for _, p := range got {
-		if p.N < 1 || p.N > maxUnitPorts {
+		switch {
+		case portset.IsSystem(p.N):
+			if _, dup := portByNumber(sys, p.N); dup || p.Kind != portops.System || systems == mpolicy.None {
+				continue
+			}
+			p.Access = min(levelOf(p.Access), systems, mpolicy.Use).String()
+			if ask < mpolicy.Manage {
+				p.Host = "" // for the branch's administrators only
+			}
+			p.ID = unitid.Valid(p.ID)
+			if p.Protocol != portops.Telnet {
+				p.Protocol = "" // SSH
+			}
+			p.Name, p.Label, p.State, p.Host = unitText(p.Name), unitText(p.Label), unitText(p.State), unitText(p.Host)
+			p.Line, p.Settings, p.CTS, p.DSR = "", port.Settings{}, false, false // it has no line
+			sys = append(sys, p)
+			continue
+		case p.Kind == portops.USBKind || p.N < 1 || p.N > maxUnitPorts || level == mpolicy.None:
 			continue
 		}
+		p.Kind, p.Host, p.USB, p.ID = portops.Serial, "", nil, ""
 		for len(ports) < p.N {
 			n := len(ports) + 1
-			ports = append(ports, portops.Port{N: n, Label: "port " + strconv.Itoa(n)})
+			ports = append(ports, portops.Port{N: n, Kind: portops.Serial, Label: "port " + strconv.Itoa(n)})
 		}
 		ports[p.N-1] = p
 	}
+	if level != mpolicy.None && usbOffered(live) {
+		usb := usbOf(got, level)
+		s.sawUSB(deviceID, live.Conn, usb, rep.USBKnown)
+		ports = append(ports, usb...)
+	}
+	slices.SortFunc(sys, func(a, b portops.Port) int { return a.N - b.N })
+	ports = append(ports, sys...)
 	for i := range ports {
 		// The access each port gives the person: the lower of the level asked and what the
-		// unit answered (it knows its policy now); none for an answer no version gives.
-		ports[i].Access = min(level, levelOf(ports[i].Access)).String()
+		// unit answered (it knows its policy now); none for an answer no version gives. A
+		// serial port's is at most level, whatever the systems are asked at.
+		most := level
+		if portset.IsSystem(ports[i].N) {
+			most = systems // capped above already
+		}
+		ports[i].Access = min(most, levelOf(ports[i].Access)).String()
 		if ports[i].Attached == nil {
 			ports[i].Attached = []portops.Attached{}
 		}
@@ -218,11 +333,11 @@ func (s *Server) portsAPI(w http.ResponseWriter, r *http.Request, me string) {
 		return
 	}
 	o := offerOf(dd.level, s.Reg.Live(dd.device.ID))
-	if o.Level == mpolicy.None {
+	if o.ask() == mpolicy.None {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": o.Why})
 		return
 	}
-	ports, err := s.unitPorts(dd.device.ID, s.nameOf(me), o.Level)
+	ports, err := s.unitPortsWith(dd.device.ID, s.nameOf(me), o.Level, o.Systems)
 	switch {
 	case err != nil:
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
@@ -234,6 +349,17 @@ func (s *Server) portsAPI(w http.ResponseWriter, r *http.Request, me string) {
 	// What caps the offer (the policy's watch), for the page to show beside the list.
 	w.Header().Set("X-Ports-Note", o.Why)
 	writeJSON(w, http.StatusOK, ports)
+}
+
+// openWord is what the button to a port's terminal says at an access; "": there is none.
+func openWord(l mpolicy.Level) string {
+	switch l {
+	case mpolicy.Watch:
+		return "watch"
+	case mpolicy.Use, mpolicy.Manage:
+		return "open"
+	}
+	return ""
 }
 
 // levelOf reads an access in words; one no version gives is none.

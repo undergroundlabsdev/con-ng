@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# The installer's RAM system: mount what the kernel offers, then run the installer once on
+# the console (ttyS1, 9600, as the stock boot loader and con-ng use).
+::sysinit:/bin/mount -t proc proc /proc
+::sysinit:/bin/mount -t sysfs sysfs /sys
+::sysinit:/bin/mkdir -p /run /tmp /mnt
+::sysinit:/bin/mount -t tmpfs -o size=96m tmpfs /tmp
+ttyS1::once:/usr/lib/slc-installer/install
+::shutdown:/bin/sync

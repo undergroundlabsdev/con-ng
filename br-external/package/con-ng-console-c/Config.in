@@ -1,0 +1,17 @@
+config BR2_PACKAGE_CON_NG_CONSOLE_C
+	bool "con-ng-console-c"
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	select BR2_PACKAGE_OPENSSL
+	select BR2_PACKAGE_ZLIB
+	select BR2_PACKAGE_OPENSSL
+	help
+	  The con-ng's console service in C (this tree's console-c/),
+	  for boards too small for the Go service (con-ng-console):
+	  /usr/sbin/con-consoled and /usr/bin/con-attach, which an
+	  SSH login to a device port runs, its helpers for RADIUS and
+	  TACACS+ logins (con-aaa, con-aaa-tls), and /usr/bin/con-uplink,
+	  the link to mothership (OpenSSL 3.5 or later: ML-KEM, ML-DSA).
+	  Same files, sockets and messages as the Go programs.
+
+comment "con-ng-console-c needs a toolchain with threads"
+	depends on !BR2_TOOLCHAIN_HAS_THREADS

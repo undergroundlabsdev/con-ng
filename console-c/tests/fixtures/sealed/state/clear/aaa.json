@@ -1,0 +1,9 @@
+{
+  "mode": "radius",
+  "servers": [
+    "192.0.2.1:1812",
+    "192.0.2.2:1812"
+  ],
+  "secret": "fixture secret \u0026 \u003c3\u003e",
+  "timeout_s": 3
+}

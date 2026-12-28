@@ -8,8 +8,13 @@
  * byte: the keys held now (X15_PANEL_UP, LEFT, RIGHT, DOWN, SELECT; see
  * x15-panel-core.h). It does not wait: a program polls it, and debounces.
  *
- * The display is started once, at probe, as the stock driver starts it. The
- * bus sequences are in x15-panel-core.c. The window is the static bus at
+ * The display is started once, at probe, as the stock driver starts it.
+ *
+ * The keys' byte also holds the state of the two power supplies on the models that have
+ * two: x15-info.c offers it in /sys/firmware/x15 through x15_panel_supplies_failed(). The
+ * keys' read never gives those bits.
+ *
+ * The bus sequences are in x15-panel-core.c. The window is the static bus at
  * physical 0x0C000000; only its first 8 bytes are used.
  */
 #include <linux/delay.h>
@@ -23,6 +28,7 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 
+#include "x15.h"
 #include "x15-panel-core.h"
 
 struct x15_panel {
@@ -31,6 +37,9 @@ struct x15_panel {
 	struct mutex lock;		/* one display write at a time */
 	struct x15_panel_io io;
 };
+
+/* The unit's one panel, set once it is ready: for x15_panel_supplies_failed(). */
+static struct x15_panel *x15_the_panel;
 
 static void x15_panel_write8(void *ctx, unsigned int off, unsigned char v)
 {
@@ -74,6 +83,19 @@ static ssize_t x15_panel_read(struct file *file, char __user *buf, size_t count,
 	if (put_user(keys, buf))
 		return -EFAULT;
 	return 1;
+}
+
+int x15_panel_supplies_failed(void)
+{
+	struct x15_panel *p = smp_load_acquire(&x15_the_panel);
+	int failed;
+
+	if (!p)
+		return -ENODEV;
+	mutex_lock(&p->lock);		/* as the keys: never in the middle of a strobe */
+	failed = x15_panel_supplies(&p->io);
+	mutex_unlock(&p->lock);
+	return failed;
 }
 
 static ssize_t x15_panel_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
@@ -135,6 +157,7 @@ static int x15_panel_probe(struct platform_device *pdev)
 	err = misc_register(&p->misc);
 	if (err)
 		return dev_err_probe(dev, err, "cannot register /dev/x15-panel\n");
+	smp_store_release(&x15_the_panel, p);	/* never unbound, so it stays */
 	return 0;
 }
 

@@ -1,0 +1,13 @@
+# Advisories against the screens' viewers that somebody has looked at: ID, crate, version, then why it does
+# not matter here. Another version asks again. tools/check-screen-advisories.py reads it.
+RUSTSEC-2023-0089 atomic-polyfill 1.0.3 only for other processors, not in the viewer
+RUSTSEC-2026-0441 pin-utils 0.1.1 only for other systems, not in the viewer
+RUSTSEC-2026-0574 heapless 0.7.17 only smart cards' part of the login's crate (winscard, by iso7816) uses it, and only its Vec: the unit logs in, the viewer never calls it
+RUSTSEC-2026-0575 heapless 0.7.17 only smart cards' part of the login's crate (winscard, by iso7816) uses it, and only its Vec: the unit logs in, the viewer never calls it
+RUSTSEC-2026-0576 heapless 0.7.17 only smart cards' part of the login's crate (winscard, by iso7816) uses it, and only its Vec: the unit logs in, the viewer never calls it
+RUSTSEC-2026-0577 heapless 0.7.17 only smart cards' part of the login's crate (winscard, by iso7816) uses it, and only its Vec: the unit logs in, the viewer never calls it
+RUSTSEC-2026-0578 heapless 0.7.17 only smart cards' part of the login's crate (winscard, by iso7816) uses it, and only its Vec: the unit logs in, the viewer never calls it
+RUSTSEC-2026-0579 heapless 0.7.17 only smart cards' part of the login's crate (winscard, by iso7816) uses it, and only its Vec: the unit logs in, the viewer never calls it
+RUSTSEC-2026-0580 heapless 0.7.17 only smart cards' part of the login's crate (winscard, by iso7816) uses it, and only its Vec: the unit logs in, the viewer never calls it
+RUSTSEC-2026-0581 heapless 0.7.17 only smart cards' part of the login's crate (winscard, by iso7816) uses it, and only its Vec: the unit logs in, the viewer never calls it
+RUSTSEC-2026-0582 heapless 0.7.17 only smart cards' part of the login's crate (winscard, by iso7816) uses it, and only its Vec: the unit logs in, the viewer never calls it

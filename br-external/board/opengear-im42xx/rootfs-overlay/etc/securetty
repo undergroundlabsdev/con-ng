@@ -1,0 +1,5 @@
+# The terminals root may log in on: the serial console, with root's own password (owner,
+# 2026-12-24; the SLC's root never does). The factory password does not work there: until it
+# is changed, root's line in /etc/shadow holds no hash (con-consoled accounts). BusyBox login
+# takes a missing or empty file as "every terminal".
+ttyAM0

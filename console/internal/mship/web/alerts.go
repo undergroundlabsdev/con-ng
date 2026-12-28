@@ -4,6 +4,7 @@ package web
 
 import (
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,8 @@ import (
 	"con-ng/console/internal/mship/registry"
 	"con-ng/console/internal/mship/rights"
 	"con-ng/console/internal/mship/store"
+	"con-ng/console/internal/portlabel"
+	"con-ng/console/internal/portset"
 )
 
 // The alerts nobody has acknowledged (events design 4.2, 4.3): the Alerts page (/alerts),
@@ -169,19 +172,38 @@ func (s *Server) alertsFor(me string) []shownAlert {
 	return out
 }
 
+// openCount is how many alerts are open on a device's ports, by number, and on its USB consoles,
+// by id.
+type openCount struct {
+	ports map[int]int
+	usb   map[string]int
+}
+
+func (c openCount) of(n int, usb string) int {
+	if usb != "" {
+		return c.usb[usb]
+	}
+	return c.ports[n]
+}
+
 // openPorts is how many alerts are open on each port (1 and up) of each device, for the
 // marks, held ones left out: the person's rights are the caller's to apply.
-func (s *Server) openPorts() map[string]map[int]int {
-	out := map[string]map[int]int{}
+func (s *Server) openPorts() map[string]openCount {
+	out := map[string]openCount{}
 	open, held := s.openAlerts()
 	for _, a := range open {
 		if a.Device == "" || a.Port < 1 || held[a.ID] {
 			continue
 		}
-		if out[a.Device] == nil {
-			out[a.Device] = map[int]int{}
+		if _, ok := out[a.Device]; !ok {
+			out[a.Device] = openCount{map[int]int{}, map[string]int{}}
 		}
-		out[a.Device][a.Port]++
+		switch {
+		case a.USB != "":
+			out[a.Device].usb[a.USB]++
+		case !portset.IsUSB(a.Port): // of an adapter nobody knows: in the list of alerts alone
+			out[a.Device].ports[a.Port]++
+		}
 	}
 	return out
 }
@@ -201,9 +223,19 @@ func (s *Server) openByDevice() map[string]int {
 
 // alertLabel names where an alert is: "Device – Port name (N)" as the tree names ports
 // (the name from a fresh answer in the ports cache, never a new request), "Device – the
-// unit (0)" for the unit itself, "mothership" for mothership's own.
-func (s *Server) alertLabel(device, name string, port int) string {
+// unit (0)" for the unit itself, "mothership" for mothership's own. A USB console's name is the
+// one its unit last gave; one that is known to be away says so.
+func (s *Server) alertLabel(device, name string, port int, usb string) string {
 	switch {
+	case portset.IsUSB(port):
+		l := portLabel(name, port, "")
+		if usb != "" {
+			l = portLabel(name, port, s.usbName(device, usb))
+		}
+		if there, known := s.usbState(device, usb); usb != "" && known && !there {
+			l += ", " + usbAway
+		}
+		return l
 	case device == "":
 		return "mothership"
 	case port == 0:
@@ -236,8 +268,8 @@ func eventText(t string) string {
 // needs manage on it, as the port's settings page does: an administrator of the device's
 // branch, and the unit's policy letting mothership manage (as the unit last told it; a
 // unit not heard from since mothership started is acknowledged on mothership only, which
-// asks nothing of it). Port 0, the unit itself, is acknowledged on mothership only, by
-// the branch's administrators.
+// asks nothing of it). Port 0, the unit itself, and a defined system, for which the unit
+// keeps no mark, are acknowledged on mothership only, by the branch's administrators.
 func mayAck(device string, port int, level rights.Level, live registry.Live) (bool, string) {
 	switch {
 	case device == "" && level < rights.Admin:
@@ -246,7 +278,7 @@ func mayAck(device string, port int, level rights.Level, live registry.Live) (bo
 		return true, ""
 	case level < rights.Admin:
 		return false, "Only administrators of the device's branch acknowledge its alerts."
-	case port == 0 || live.Hello == nil:
+	case port == 0 || portset.IsSystem(port) || live.Hello == nil:
 		return true, ""
 	case !has(live.Hello.Can, "manage"):
 		return false, "This unit's version does not let mothership acknowledge its alerts."
@@ -261,12 +293,28 @@ func mayAck(device string, port int, level rights.Level, live registry.Live) (bo
 	return false, "This unit's policy allows " + p.PortLevel().String() + " only: its alerts are acknowledged on the unit."
 }
 
+// ackHere says whether the alerts of a USB console are closed on mothership alone: it is not
+// there now (or which one it was is not known), so its unit can take no acknowledgement for it.
+// The branch's administrators do that, whatever the unit's policy.
+func (s *Server) ackHere(device string, port int, usb string) bool {
+	return portset.IsUSB(port) && !s.usbThere(device, usb)
+}
+
+// mayAckNow is mayAck, for a USB console too.
+func (s *Server) mayAckNow(device string, port int, usb string, level rights.Level) (bool, string) {
+	if s.ackHere(device, port, usb) {
+		port = 0
+	}
+	return mayAck(device, port, level, s.Reg.Live(device))
+}
+
 // --- The Alerts page ---
 
 // alertGroup is a port's open alerts on the Alerts page.
 type alertGroup struct {
 	Device  string // "" for mothership's own
 	Port    int
+	USB     string // a USB console's id
 	Label   string
 	Alerts  []alertLine
 	Dropped int    // the oldest, dropped past 50
@@ -275,6 +323,7 @@ type alertGroup struct {
 	CanAck  bool
 	Why     string // why not
 	History string // the device's events, "" for mothership's own
+	Open    string // "open", "watch" or "": the terminal the person may open
 }
 
 type alertLine struct {
@@ -286,20 +335,50 @@ type alertLine struct {
 // Count is the group's alerts in words.
 func (g alertGroup) Count() string { return count(len(g.Alerts)+g.Dropped, "alert") }
 
-// alertGroups are the person's open alerts per port, the port of the newest first.
-func (s *Server) alertGroups(me string) []alertGroup {
+// Ref is the group's port in the form.
+func (g alertGroup) Ref() string { return portRef(g.Port, g.USB) }
+
+// alertOpen is the word for a terminal on an alert's port, by the person's rights and what the
+// unit last told, without asking it: "" for mothership's own alerts and the unit's.
+func (s *Server) alertOpen(a shownAlert) string {
+	if a.Device == "" || a.Port == 0 {
+		return ""
+	}
+	live := s.Reg.Live(a.Device)
+	o := offerOf(a.level, live)
+	switch {
+	case portset.IsSystem(a.Port):
+		return openWord(o.Systems)
+	case portset.IsUSB(a.Port) && (!usbOffered(live) || !s.usbThere(a.Device, a.USB)):
+		return ""
+	}
+	return openWord(o.Level)
+}
+
+// alertGroups are the person's open alerts per port, the port of the newest first; only: of
+// that device alone ("": of all).
+func (s *Server) alertGroups(me, only string) []alertGroup {
 	var out []alertGroup
 	at := map[string]int{}
+	told := map[string]bool{}
 	for _, a := range s.alertsFor(me) {
-		k := a.Device + " " + strconv.Itoa(a.Port)
+		if only != "" && a.Device != only {
+			continue
+		}
+		k := a.Device + " " + strconv.Itoa(a.Port) + " " + a.USB
 		i, ok := at[k]
 		if !ok {
-			g := alertGroup{Device: a.Device, Port: a.Port, Label: s.alertLabel(a.Device, a.name, a.Port),
-				Dropped: s.Events.Dropped(a.Device, a.Port)}
+			g := alertGroup{Device: a.Device, Port: a.Port, USB: a.USB, Label: s.alertLabel(a.Device, a.name, a.Port, a.USB)}
+			// The count of those dropped is the number's, whatever adapters it had: told once.
+			if n := a.Device + " " + strconv.Itoa(a.Port); !told[n] {
+				told[n] = true
+				g.Dropped = s.Events.Dropped(a.Device, a.Port)
+			}
 			if a.Device != "" {
 				g.History = "/d/" + a.Device + "/events"
 			}
-			g.CanAck, g.Why = mayAck(a.Device, a.Port, a.level, s.Reg.Live(a.Device))
+			g.Open = s.alertOpen(a)
+			g.CanAck, g.Why = s.mayAckNow(a.Device, a.Port, a.USB, a.level)
 			i = len(out)
 			at[k] = i
 			out = append(out, g)
@@ -320,10 +399,20 @@ func (s *Server) alertGroups(me string) []alertGroup {
 
 const alertsNote = "alerts" // the Alerts page's key among the flashes
 
+// alertsPage is GET /alerts: all that the person may see, or with device=ID that unit's.
 func (s *Server) alertsPage(w http.ResponseWriter, r *http.Request, me string) {
+	only, of := r.URL.Query().Get("device"), ""
+	if only != "" {
+		d, _, ok := s.deviceLevel(me, only)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		of = d.Name
+	}
 	note := s.takeNote(me, alertsNote)
 	render(w, http.StatusOK, "alerts.html", map[string]any{
-		"Me": s.viewerOf(me), "Title": "Alerts", "Groups": s.alertGroups(me), "None": s.Events == nil,
+		"Me": s.viewerOf(me), "Title": "Alerts", "Groups": s.alertGroups(me, only), "Only": only, "Of": of, "None": s.Events == nil,
 		"Notice": note.notice, "Error": note.err})
 }
 
@@ -357,10 +446,14 @@ func ackIDs(r *http.Request) ([]uint64, bool) {
 func (s *Server) ackAlerts(w http.ResponseWriter, r *http.Request, me string) {
 	e := form(w, r)
 	device := r.PostFormValue("device")
-	port, err := strconv.Atoi(r.PostFormValue("port"))
+	port, usb, isPort := parsePort(r.PostFormValue("port"))
+	if n, err := strconv.Atoi(r.PostFormValue("port")); err == nil && portset.IsUSB(n) {
+		port, isPort = n, true // alerts without an id
+	}
 	ids, ok := ackIDs(r)
 	switch {
-	case e != nil || err != nil || port < 0 || port > maxUnitPorts || (device == "" && port != 0):
+	case e != nil || !isPort || port < 0 || port > maxUnitPorts && !portset.IsSystem(port) && !portset.IsUSB(port) ||
+		(device == "" && (port != 0 || usb != "")):
 		http.Error(w, "That is not a port's alerts.", http.StatusBadRequest)
 		return
 	case !ok:
@@ -387,28 +480,41 @@ func (s *Server) ackAlerts(w http.ResponseWriter, r *http.Request, me string) {
 		return
 	}
 	live := s.Reg.Live(device)
-	if ok, why := mayAck(device, port, level, live); !ok {
+	name := s.nameOf(me)
+	if usb != "" {
+		// The number is the alerts' own; whether the adapter is there now, the unit's list says.
+		if port = s.usbAlertPort(device, usb); port == 0 {
+			http.Error(w, "Those alerts are no longer there.", http.StatusNotFound)
+			return
+		}
+		s.findUSB(device, name, offerOf(level, live), usb)
+	}
+	if ok, why := s.mayAckNow(device, port, usb, level); !ok {
 		http.Error(w, why, http.StatusForbidden)
 		return
 	}
-	name := s.nameOf(me)
 	what := "mothership's own"
 	if device != "" {
-		what = dev.Name + " port " + strconv.Itoa(port)
+		what = dev.Name + " " + portlabel.Called(port)
 	}
-	all, current := s.ackSplit(device, port, ids)
+	if !s.still(r, s.ackNeed(device, port, usb)) {
+		return
+	}
+	all, current := s.ackSplit(device, port, usb, ids)
 	closeIDs := all
 	note := pageNote{notice: "The alerts were acknowledged."}
 	switch {
 	case len(all) == 0:
 		note.notice = "Those alerts were already acknowledged."
-	case device == "" || port == 0:
+	case device == "" || port == 0 || portset.IsSystem(port) || s.ackHere(device, port, usb):
 	case live.Hello == nil:
 		note.notice = "This unit has not linked since mothership started: its alerts were closed here only; the unit's own mark stays."
 	case !live.Online:
 		note.notice += " The unit's own mark stays until its alerts are acknowledged there."
 	case len(current) > 0:
-		if why := s.tellUnit(r, device, name, port, len(current)); why != "" {
+		if why := s.tellUnit(r, device, name, port, usb, len(current)); why == "it refused: "+noUSB {
+			// Unplugged in the meantime: closed here alone.
+		} else if why != "" {
 			s.logf("web: %s's acknowledgement of %s's alerts could not be sent to the unit: %s", name, what, why)
 			note = pageNote{err: "The alerts were acknowledged on mothership, but the unit could not be told (" + why +
 				"): its own mark stays until its alerts are acknowledged there."}
@@ -426,13 +532,17 @@ func (s *Server) ackAlerts(w http.ResponseWriter, r *http.Request, me string) {
 		s.logf("web: %s acknowledged %s of %s (from %s)", name, count(len(all), "alert"), what, addrOf(r))
 	}
 	s.setNote(me, alertsNote, note)
-	http.Redirect(w, r, "/alerts", http.StatusSeeOther)
+	back := "/alerts"
+	if device != "" && r.PostFormValue("only") == device { // from that unit's list
+		back += "?device=" + url.QueryEscape(device)
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
 // ackSplit is which of the ids are open alerts of the device's port, but those held (their
 // unit was already asked), and of those which came from the unit's present run (the run of
 // its stream as the store last began it).
-func (s *Server) ackSplit(device string, port int, ids []uint64) (all, current []uint64) {
+func (s *Server) ackSplit(device string, port int, usb string, ids []uint64) (all, current []uint64) {
 	want := map[uint64]bool{}
 	for _, id := range ids {
 		want[id] = true
@@ -443,7 +553,7 @@ func (s *Server) ackSplit(device string, port int, ids []uint64) (all, current [
 	}
 	open, held := s.openAlerts()
 	for _, a := range open {
-		if a.Device != device || a.Port != port || !want[a.ID] || held[a.ID] {
+		if a.Device != device || a.Port != port || a.USB != usb || !want[a.ID] || held[a.ID] {
 			continue
 		}
 		all = append(all, a.ID)
@@ -457,11 +567,11 @@ func (s *Server) ackSplit(device string, port int, ids []uint64) (all, current [
 
 // tellUnit acknowledges seen alerts of the port on the unit, in the person's name: "" when
 // it did, else why not.
-func (s *Server) tellUnit(r *http.Request, device, name string, port, seen int) string {
+func (s *Server) tellUnit(r *http.Request, device, name string, port int, usb string, seen int) string {
 	if s.Units == nil {
 		return "mothership reaches no unit"
 	}
-	rep, err := s.control(r.Context(), device, link.Msg{Op: "ack", User: name, Level: mpolicy.Manage.String(), Port: port, Seen: seen})
+	rep, err := s.control(r.Context(), device, link.Msg{Op: "ack", User: name, Level: mpolicy.Manage.String(), Port: port, USB: usb, Seen: seen})
 	switch {
 	case err != nil:
 		return unitText(err.Error())
@@ -469,6 +579,16 @@ func (s *Server) tellUnit(r *http.Request, device, name string, port, seen int) 
 		return "it refused: " + unitText(rep.Error)
 	}
 	return ""
+}
+
+// usbAlertPort is the number under which alerts of the USB console wait; 0: none do.
+func (s *Server) usbAlertPort(device, usb string) int {
+	for _, a := range s.Events.OpenAlerts() {
+		if a.Device == device && a.USB == usb {
+			return a.Port
+		}
+	}
+	return 0
 }
 
 func without(all, drop []uint64) []uint64 {
@@ -500,6 +620,7 @@ type summaryAlert struct {
 	ID     uint64 `json:"id"`
 	Device string `json:"device"`
 	Port   int    `json:"port"`
+	USB    string `json:"usb,omitempty"`
 	Label  string `json:"label"`
 	Text   string `json:"text"`
 }
@@ -517,7 +638,7 @@ func (s *Server) alertsSummary(w http.ResponseWriter, r *http.Request, me string
 	out := alertSummary{Count: len(shown)}
 	if len(shown) > 0 {
 		n := shown[0]
-		out.Newest = &summaryAlert{ID: n.ID, Device: n.Device, Port: n.Port, Label: s.alertLabel(n.Device, n.name, n.Port),
+		out.Newest = &summaryAlert{ID: n.ID, Device: n.Device, Port: n.Port, USB: n.USB, Label: s.alertLabel(n.Device, n.name, n.Port, n.USB),
 			Text: eventText(n.Text)}
 		for _, a := range shown[1:] {
 			if a.ID > after {

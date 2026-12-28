@@ -201,3 +201,62 @@ func TestOlderUserRecordDecodes(t *testing.T) {
 		t.Fatal("an empty list is written")
 	}
 }
+
+const usb1, usb2 = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
+
+func TestUSBBookmarks(t *testing.T) {
+	w := newWorld(t)
+	if err := SetUSB(w.db, w.nobody, w.inRoom, usb1, true); !errors.Is(err, ErrNoRights) {
+		t.Errorf("%v", err)
+	}
+	if err := SetUSB(w.db, w.viewer, w.inRoom, "x", true); !errors.Is(err, ErrNoUSB) {
+		t.Errorf("%v", err)
+	}
+	for _, b := range []store.USBBookmark{{Device: w.inRoom, USB: usb1}, {Device: w.inRoom, USB: usb2}, {Device: w.inRoom2, USB: usb1}, {Device: w.inRoom, USB: usb1}} {
+		if err := SetUSB(w.db, w.viewer, b.Device, b.USB, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep := func(dev string, known ...string) {
+		t.Helper()
+		if err := w.db.Update("t", func(tx *store.Tx) error { return KeepUSBTx(tx, dev, known) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep(w.inRoom, usb2)
+	want := []store.USBBookmark{{Device: w.inRoom, USB: usb2}, {Device: w.inRoom2, USB: usb1}}
+	w.db.View(func(v *store.View) {
+		if got := VisibleUSB(v, w.viewer); !slices.Equal(got, want) {
+			t.Errorf("%v", got)
+		}
+	})
+	if err := w.db.Update("t", func(tx *store.Tx) error { return DropDeviceTx(tx, w.inRoom2) }); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.stored(w.viewer).USBBookmarks; !slices.Equal(got, want[:1]) {
+		t.Errorf("after the device went: %v", got)
+	}
+	// With the others, 256 at most.
+	for p := 1; p < Most; p++ {
+		dev := w.inRoom
+		if p > MaxPort {
+			break
+		}
+		if err := Set(w.db, w.viewer, dev, p, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.db.Update("t", func(tx *store.Tx) error {
+		u, _ := tx.User(w.viewer)
+		for len(u.Bookmarks)+len(u.USBBookmarks) < Most {
+			u.Bookmarks = append(u.Bookmarks, store.Bookmark{Device: "d", Port: len(u.Bookmarks)})
+		}
+		return tx.Put(u)
+	})
+	if err := SetUSB(w.db, w.viewer, w.inRoom, usb1, true); !errors.Is(err, ErrTooMany) {
+		t.Errorf("%v", err)
+	}
+	if err := SetUSB(w.db, w.viewer, w.inRoom, usb2, false); err != nil || w.stored(w.viewer).USBBookmarks != nil {
+		t.Errorf("%v %v", err, w.stored(w.viewer).USBBookmarks)
+	}
+}

@@ -25,6 +25,8 @@ import (
 	"con-ng/console/internal/mship/link"
 	"con-ng/console/internal/port"
 	"con-ng/console/internal/portcfg"
+	"con-ng/console/internal/portset"
+	"con-ng/console/internal/systems"
 )
 
 type fixture struct {
@@ -76,7 +78,7 @@ func setupPorts(t *testing.T, change func(*Server), first ...port.Port) *fixture
 	f.ports = m
 	f.policy = filepath.Join(dir, mpolicy.File)
 	f.auditPath = filepath.Join(dir, "audit.log")
-	f.srv = &Server{Hubs: f.hubs, Ports: m, Policy: f.policy, Audit: audit.New(f.auditPath, 1<<20),
+	f.srv = &Server{Hubs: portset.New(f.hubs), Ports: m, Policy: f.policy, Audit: audit.New(f.auditPath, 1<<20),
 		Recheck: 50 * time.Millisecond, SpeedWait: 30 * time.Millisecond, RefusalEvery: -1}
 	if change != nil {
 		change(f.srv)
@@ -91,6 +93,15 @@ func setupPorts(t *testing.T, change func(*Server), first ...port.Port) *fixture
 	t.Cleanup(func() {
 		l.Close()
 		<-done
+		// The connections (closed by now: ask's clean-ups ran before this one) still have their
+		// ends to record, in the folder removed after this.
+		ended := make(chan struct{})
+		go func() { f.srv.handling.Wait(); close(ended) }()
+		select {
+		case <-ended:
+		case <-time.After(30 * time.Second):
+			t.Error("a connection still answered 30 s after it was closed")
+		}
 		cancel()
 	})
 	return f
@@ -539,6 +550,43 @@ func TestSetUsesUnitValidation(t *testing.T) {
 	}
 	if c, _ := f.ports.Get(1); !c.Equal(good) {
 		t.Fatalf("kept %+v", c)
+	}
+}
+
+// A serial port's SSH TCP port that a system's listener uses is refused from mothership as
+// on the unit's own page, nothing changed (M1); the check is the service's (SSHClash), and
+// does not wait for the socket to offer systems. Neither the answer nor the activity
+// mothership is sent names the system; the unit's own record does.
+func TestSetRefusesASystemsSSHPort(t *testing.T) {
+	var told events.Event
+	f := setupWith(t, func(s *Server) {
+		s.Audit.TapMarked = func(who, from, what string, m audit.Mark) {
+			told = events.Event{Text: what, System: m.System, Safe: m.Safe, Plain: m.Plain, UnitOnly: m.UnitOnly}
+		}
+		s.SSHClash = func(n, sshAt int) error {
+			return systems.SSHClash([]systems.Def{{N: 101, SSHPort: 4101}}, n, sshAt)
+		}
+	})
+	f.setPolicy(t, "manage")
+	clash := portcfg.Default()
+	clash.SSHPort = 4101
+	r := f.do(t, map[string]any{"op": "set", "user": "alice", "level": "manage", "port": 1, "settings": clash})
+	if r.OK || r.Error != "TCP port 4101 is in use on the unit" {
+		t.Fatalf("a system's SSH port: %+v", r)
+	}
+	if l := f.audit(t); !strings.Contains(l, "alice via mothership: refused: settings of port 1: SSH to port 1 and NET-A would both be on TCP port 4101\n") {
+		t.Errorf("the unit's own record: %s", l)
+	}
+	if e, ok := forMothership(told, mpolicy.None, false); !ok || e.Text != "alice via mothership: refused: settings of port 1: TCP port 4101 is in use on the unit" {
+		t.Errorf("mothership's event: %v %+v", ok, e)
+	}
+	if c, _ := f.ports.Get(1); !c.Equal(portcfg.Default()) {
+		t.Fatalf("a refused change was kept: %+v", c)
+	}
+	ok := portcfg.Default()
+	ok.SSHPort = 4102
+	if r := f.do(t, map[string]any{"op": "set", "user": "alice", "level": "manage", "port": 1, "settings": ok}); !r.OK {
+		t.Fatalf("another port: %+v", r)
 	}
 }
 
@@ -1075,5 +1123,143 @@ func TestMsockEventSameTextOncePerMinute(t *testing.T) {
 	mu.Unlock()
 	if !post("a") {
 		t.Fatal("a minute later it must be taken again")
+	}
+}
+
+// After a restore every request is refused until the service has started again: the policy
+// read here is the restored one, and a port's settings would go over the restored ones.
+func TestRefusedAfterARestore(t *testing.T) {
+	f := setupWith(t, func(s *Server) { s.Frozen = func() bool { return true } })
+	f.setPolicy(t, "manage")
+	cfg, _ := json.Marshal(portcfg.Config{Name: "new", Line: port.Default})
+	for _, r := range []Request{{Op: "ports", User: "ann", Level: "manage"}, {Op: "attach", User: "ann", Level: "manage", Port: 1},
+		{Op: "set", User: "ann", Level: "manage", Port: 1, Settings: cfg}, {Op: "offers"}, {Op: "events"}} {
+		if got := f.do(t, r); got.OK || !strings.Contains(got.Error, "starting again") {
+			t.Errorf("%s: %+v", r.Op, got)
+		}
+	}
+}
+
+// At most two of mothership's sets are in hand at once: the next is told the unit is busy,
+// nothing of it kept, and is taken when sent again once those are done.
+func TestSetsInHandBounded(t *testing.T) {
+	f := setup(t)
+	f.setPolicy(t, "manage")
+	disk := make(chan struct{})
+	f.ports.Write = func(path string, cs []portcfg.Config) error {
+		<-disk
+		return portcfg.Save(path, cs)
+	}
+	var once sync.Once
+	release := func() { once.Do(func() { close(disk) }) }
+	defer release()
+
+	set := func(n int, name string) Request {
+		c := portcfg.Default()
+		c.Name = name
+		b, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Request{Op: "set", User: "mo", Level: "manage", Port: n, Settings: b}
+	}
+	var conns []net.Conn
+	var held []*bufio.Reader
+	for n := 1; n <= 2; n++ {
+		c, err := net.Dial("unix", f.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		b, _ := json.Marshal(set(n, "kept"+string(rune('0'+n))))
+		if _, err := c.Write(append(b, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		conns, held = append(conns, c), append(held, bufio.NewReader(c))
+	}
+	waitFor(t, "two sets in hand", func() bool { return f.srv.sets.Load() == 2 })
+
+	if r := f.do(t, set(3, "third")); r.OK || r.Error != "The unit is busy. Try again in a moment." {
+		t.Errorf("a third set: %+v", r)
+	}
+	// What asks for no write is answered meanwhile.
+	if r := f.do(t, Request{Op: "settings", User: "mo", Level: "manage", Port: 3}); !r.OK {
+		t.Errorf("settings meanwhile: %+v", r)
+	}
+	release()
+	for i, br := range held {
+		var r Reply
+		readLineOf(t, conns[i], br, &r)
+		if !r.OK {
+			t.Errorf("set %d: %+v", i+1, r)
+		}
+	}
+	if c, _ := f.ports.Get(3); c.Name != "" {
+		t.Errorf("the refused set was kept: %q", c.Name)
+	}
+	if r := f.do(t, set(3, "third")); !r.OK {
+		t.Errorf("the third set sent again: %+v", r)
+	}
+}
+
+// con-uplink cannot read the service's files: it asks for the policy, as it is set, and tells
+// mothership. A file that cannot be read is the closed policy, and said.
+func TestPolicyTold(t *testing.T) {
+	f := setup(t)
+	os.Remove(f.srv.Policy)
+	ask := func() Reply { t.Helper(); return f.do(t, map[string]any{"op": "policy"}) }
+	if r := ask(); !r.OK || r.Error != "" || r.Policy == nil || *r.Policy != (mpolicy.Policy{}) {
+		t.Fatalf("nothing set: %+v", r)
+	}
+	f.setPolicy(t, "watch")
+	if r := ask(); !r.OK || r.Policy == nil || r.Policy.Ports != "watch" || r.SystemsSet != "" {
+		t.Fatalf("watch: %+v", r)
+	}
+	os.WriteFile(f.srv.Policy, []byte("{"), 0o600)
+	if r := ask(); !r.OK || r.Error == "" || r.Policy == nil || *r.Policy != mpolicy.Closed() {
+		t.Fatalf("damaged: %+v", r)
+	}
+	f.srv.SystemsPolicy = filepath.Join(t.TempDir(), mpolicy.SystemsFile)
+	if err := mpolicy.SaveSystems(f.srv.SystemsPolicy, "use"); err != nil {
+		t.Fatal(err)
+	}
+	if r := ask(); r.SystemsSet != "use" || r.SystemsError != "" {
+		t.Fatalf("systems: %+v", r)
+	}
+	os.WriteFile(f.srv.SystemsPolicy, []byte("{"), 0o600)
+	if r := ask(); r.SystemsSet != "none" || r.SystemsError == "" {
+		t.Fatalf("systems damaged: %+v", r)
+	}
+}
+
+// While the unit is not enrolled, or leaves, con-uplink's account is given nothing at all.
+func TestNothingUnlessEnrolled(t *testing.T) {
+	f := setupWith(t, func(s *Server) { s.Enrolled = func() bool { return false } })
+	f.setPolicy(t, "manage")
+	for _, op := range []string{"ports", "attach", "settings", "set", "disconnect", "findspeed", "ack", "events", "event", "offers", "policy", "no such"} {
+		if r := f.do(t, Request{Op: op, User: "ann", Level: "manage", Port: 1, Kind: "link", Text: "x"}); r.OK || r.Error != NotEnrolled {
+			t.Errorf("%s: %+v", op, r)
+		}
+	}
+}
+
+// The certificate in the service's copy is told with the policy, if there is a copy.
+func TestKeptTold(t *testing.T) {
+	f := setup(t)
+	ask := func() (bool, string) {
+		t.Helper()
+		r := f.do(t, map[string]any{"op": "policy"})
+		return r.HasCopy, string(r.Kept)
+	}
+	if on, k := ask(); on || k != "" {
+		t.Fatalf("no copy: %v %q", on, k)
+	}
+	f.srv.Kept = func() []byte { return nil }
+	if on, k := ask(); !on || k != "" {
+		t.Fatalf("nothing in it: %v %q", on, k)
+	}
+	f.srv.Kept = func() []byte { return []byte("abc") }
+	if on, k := ask(); !on || k != "abc" {
+		t.Fatalf("%v %q", on, k)
 	}
 }

@@ -35,7 +35,7 @@ function page(dataset, ports) {
     alert() {},
     Terminal: function () { return { loadAddon() {}, open() {}, focus() {}, write() {}, onData() {}, onBinary() {}, attachCustomKeyEventHandler() {} }; },
     FitAddon: { FitAddon: function () { return { fit() {} }; } },
-    SLCKeys: { onPaste() {}, attach() {}, slowSend() {} },
+    SLCKeys: { onPaste() {}, attach(btn, t) { p.keys = t; }, slowSend() {} },
     SLCTerm: { attach() { return { find() {} }; } },
     WebSocket: Object.assign(function (url) { p.ws = this; this.url = url; this.readyState = 1; this.close = function () {}; this.send = function () {}; },
       { OPEN: 1 }),
@@ -76,4 +76,29 @@ test("terminal: the port's label comes from the who-list", async () => {
   assert.equal(p.els.portname.textContent, "router");
   assert.equal(p.els.terminal.dataset.name, "router");
   assert.equal(p.ctx.document.title, "mothership · unit-1 · port 1 · router");
+});
+
+// A user given ports 2 and 5 gets a list of two: port 5 is not at index 4.
+test("who-list-by-port: the list's element whose n is the port, not index N-1", async () => {
+  const given = [
+    { n: 2, label: "core", attached: [{ user: "ann", via: "web" }, { user: "bob", via: "ssh" }] },
+    { n: 5, label: "edge", attached: [{ user: "cy", via: "web" }, { user: "di", via: "ssh" }] }];
+  const p = page(Object.assign({}, mshipPage, { port: "5", name: "port 5" }), given);
+  await p.tick();
+  assert.equal(p.els.others.textContent, "attached: cy (web), di (ssh)");
+  assert.equal(p.els.terminal.dataset.name, "edge");
+  const q = page(Object.assign({}, mshipPage, { port: "3", name: "port 3" }), given);
+  await q.tick();
+  assert.equal(q.els.others.textContent, "", "a port not in the list shows nobody");
+});
+
+// The unit's page for a defined system lists no break among its buttons: the Keys menu then
+// sends none either. Without data-buttons (mothership's page) a break is there as before.
+test("terminal: no break among the buttons, no break in the Keys menu", () => {
+  const sys = page(Object.assign({}, mshipPage, { buttons: "watch view keys" }), twoPorts);
+  assert.equal(sys.keys.brk, null);
+  const serial = page(Object.assign({}, mshipPage), twoPorts);
+  assert.equal(typeof serial.keys.brk, "function");
+  const unit = page(Object.assign({}, mshipPage, { buttons: "break watch view keys" }), twoPorts);
+  assert.equal(typeof unit.keys.brk, "function");
 });

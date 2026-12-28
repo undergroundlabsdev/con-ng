@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ARM: ks8695: IM42xx: the PCI reset is GPIO4, GPIO0 is the PCI
+ interrupt (as the stock 3.10 kernel's og_init does; handoff 009)
+
+---
+ arch/arm/mach-ks8695/board-og.c | 16 +++++++++++++++-
+ 1 file changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-ks8695/board-og.c b/arch/arm/mach-ks8695/board-og.c
+index 12ffe9227..980a72cbd 100644
+--- a/arch/arm/mach-ks8695/board-og.c
++++ b/arch/arm/mach-ks8695/board-og.c
+@@ -57,11 +57,25 @@ static void __init og_pci_bus_reset(void)
+ 	if (machine_is_im4004())
+ 		rstline = 2;
+ 	else if (machine_is_im42xx())
+-		rstline = 0;
++		rstline = 4;
+ 
+ 	gpio_request(rstline, "PCI reset");
+ 	gpio_direction_output(rstline, 0);
+ 
++	if (machine_is_im42xx()) {
++		/*
++		 * IM42xx: GPIO4 holds the PCI bus in reset, and GPIO0 is the
++		 * PCI interrupt (level low, set in og_register_pci), not the
++		 * reset. The boot loader leaves GPIO4 alone. As the stock
++		 * kernel does: low for 100 ms, then high and left high, then
++		 * 100 ms before the scan.
++		 */
++		mdelay(100);
++		gpio_set_value(rstline, 1);
++		mdelay(100);
++		return;
++	}
++
+ 	/* Drive a reset on the PCI reset line */
+ 	gpio_set_value(rstline, 1);
+ 	gpio_set_value(rstline, 0);

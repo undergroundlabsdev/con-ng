@@ -1,0 +1,405 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Start the web server (lighttpd, /etc/lighttpd/lighttpd.conf) for the Opengear: HTTPS on
+# 443, HTTP on 80 redirecting to it, the web UI's static files, everything else passed to
+# the console service's socket. In place of the package's S50lighttpd, which post-build.sh
+# removes: lighttpd must not start before its TLS pair is there.
+#
+# The TLS pair is the console service's, as on the SLC: tls-key.pem and tls-cert.pem in its
+# state (and so in its settings backups). When both are missing it is made here (P-384, ten
+# years, CN=con-ng), where only root can write, then given to the service's account
+# (consoled:console; the key 0600, the certificate 0644) and moved into the state. lighttpd
+# loads a copy only root can read, RUN/tls/pem (the key, then the certificate), as root
+# before it becomes its own account. The copy is made only from regular files with one name
+# each, never through a link: the state's folder is the service's account's, and a name there
+# could lead anywhere (see S70console). A pair that is not there or is none:
+# the pair from before the last con-cert install (.prev) is tried; with none, lighttpd is not
+# started, and why goes to the console and the log (tag web).
+#
+# "reload" (console-sync, when the pair in the state changed: con-cert install, a settings
+# restore) puts the new pair in RUN/tls/pem. The running lighttpd looks at that file's time
+# every 64 s (ssl.refresh-certs), checks the pair and takes it for the next connections: no
+# connection, no web terminal is dropped, and a pair it cannot use it logs and leaves, going
+# on with the one it has. It reads the file as its own account, so its group may read it for
+# RELOAD_S seconds (two looks); before and after only root may. (The key is in that process's
+# memory all along.) lighttpd compares the file's time with the time it loaded the pair it
+# has: when the clock was set back since, or when it does not run, it is started again.
+#
+# The crypto settings (crypto.json, the web UI's Crypto panel) hold from the first start: when
+# there are some and lighttpd.conf's include of them (RUN/tls/crypto.conf) is not there yet, it
+# is made here. Else a cipher or group turned off would be offered from a boot until the
+# console service is up. Every later change is console-sync's (tls_crypto, checked first).
+# When they cannot be made, or lighttpd does not start because of them, it starts with the
+# strictest TLS it takes (strict_tls: nobody turned AES-128 off to get it back at a boot), and
+# console-sync goes on trying the choice.
+#
+# lighttpd is looked at every AGAIN seconds by a loop of this script (LOOP names it) and started
+# again when it has ended, as S70console does with the service: after AGAIN seconds, then twice
+# as long each time, at most AGAIN_MAX, until it has run for a minute. One that cannot start (a
+# configuration it refuses, no pair) is tried again in the same way, with the pairs as they are
+# then, and the same reason logged once.
+# stop ends the loop first, then lighttpd. One start, stop, restart or reload at a time (LOCK), so that
+# two at once leave one loop; a restart that waited for a stop leaves lighttpd stopped.
+#
+# The surroundings come from variables so that tests can replace them.
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+RUN=${CON_NG_RUN:-/run/con-ng}
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+LIGHTTPD=${CON_NG_LIGHTTPD:-/usr/sbin/lighttpd}
+CONF=${CON_NG_LIGHTTPD_CONF:-/etc/lighttpd/lighttpd.conf}
+OPENSSL=${CON_NG_OPENSSL:-openssl}
+PIDFILE=${CON_NG_LIGHTTPD_PID:-/run/lighttpd.pid}
+PROC=${CON_NG_PROC:-/proc}
+LOOP=$RUN/lighttpd-loop.pid
+LOCK=$RUN/lighttpd.lock
+STOPPED=$RUN/lighttpd.stopped # stopped by "stop", not started since
+AGAIN=${CON_NG_WEB_AGAIN:-5}
+AGAIN_MAX=${CON_NG_WEB_AGAIN_MAX:-60}
+# As S70console's: after the sessions' programs, before the console service.
+OOM=${CON_NG_OOM_SCORE:--800}
+KEY=$STATE/tls-key.pem
+CERT=$STATE/tls-cert.pem
+PEM=$RUN/tls/pem
+TLSCONF=$RUN/tls/crypto.conf # lighttpd.conf's include
+LOADED=$RUN/tls/loaded # when lighttpd was last given a pair (seconds, the wall clock)
+RELOAD_S=${CON_NG_RELOAD_S:-150}
+# A new pair's arguments to openssl (tests/opengear/test_lighttpd.sh runs them with the
+# image's openssl).
+MAKE_PAIR='req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -days 3650 -subj /CN=con-ng'
+
+say() {
+    echo "web: $*"
+    logger -t web "$*"
+}
+
+# absent FILE: no such name at all, not even a link that leads nowhere.
+absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
+# plain FILE: a regular file, not a link, with one name.
+plain() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %h "$1" 2> /dev/null)" = 1 ]; }
+
+# new_pair: a new pair made in RUN/tls/new (root's), given to the service, moved into the
+# state, the key last. Sets why when it fails. While the clock is not set (S01rtc: 1970) the pair is
+# valid from 2026 to 2040: ten years from 1970 would be over once the clock is set.
+new_pair() {
+    t=$RUN/tls/new
+    rm -rf "$t"
+    (umask 077 && mkdir "$t") || { why="cannot make $t"; return 1; }
+    dates=""
+    [ "$(date +%s)" -ge 1767225600 ] || dates="-not_before 20260101000000Z -not_after 20401231235959Z"
+    # shellcheck disable=SC2086 # MAKE_PAIR and dates are lists of arguments
+    if "$OPENSSL" $MAKE_PAIR $dates -keyout "$t/key" -out "$t/cert" > "$t/out" 2>&1 < /dev/null &&
+        chmod 0600 "$t/key" && chmod 0644 "$t/cert" && chown consoled:console "$t/key" "$t/cert" &&
+        mv -f "$t/cert" "$CERT" && mv -f "$t/key" "$KEY"; then
+        rm -rf "$t"
+        return 0
+    fi
+    why=$(tail -n 1 "$t/out" 2> /dev/null)
+    rm -rf "$t"
+    return 1
+}
+
+start() {
+    [ -x "$LIGHTTPD" ] || return 0
+    rm -f "$STOPPED"
+    if loop_pid > /dev/null; then
+        echo "lighttpd: started already"
+        return 0
+    fi
+    install -d -o consoled -g console -m 0700 "$STATE"
+    mkdir -p "$RUN/tls" && chmod 0700 "$RUN/tls" || { say "cannot make $RUN/tls: the web server is not started"; return 1; }
+    # The running lighttpd looks at the copy's time (reload, above); it cannot read it.
+    chgrp lighttpd "$RUN/tls" 2> /dev/null && chmod 0710 "$RUN/tls"
+    running || rm -f "$PEM"
+    if absent "$KEY" && absent "$CERT"; then
+        why=""
+        if new_pair; then
+            say "the unit's TLS certificate made (P-384, CN=con-ng): $("$OPENSSL" x509 -in "$CERT" -noout -fingerprint -sha256 2> /dev/null)"
+        else
+            say "no TLS certificate could be made (${why:-no message}): the web server is not started"
+            return 1
+        fi
+    fi
+    why=""
+    said=""
+    if ! running && ! try; then
+        said=$why
+        say "$why: no web UI; tried again, at least every $AGAIN_MAX s"
+    fi
+    rm -f "$LOOP.stop" "$LOOP.nap"
+    # (exec: "keep 9>&-" would keep a copy of 9, and with it the lock)
+    (exec 9>&-; keep) > /dev/null 2>&1 < /dev/null &
+    echo $! > "$LOOP"
+    [ -z "$why" ]
+}
+
+# strict_tls GROUPS: the include for TLS 1.3 with AES-256 and these groups alone.
+STRICT=SecP384r1MLKEM1024:secp384r1
+STRICT_SAID="TLS 1.3, AES-256 and P-384 or stronger alone"
+strict_tls() {
+    rm -f "${TLSCONF:?}.new"
+    printf 'ssl.openssl.ssl-conf-cmd := (\n    "MinProtocol" => "TLSv1.3",\n    "Ciphersuites" => "TLS_AES_256_GCM_SHA384",\n    "Groups" => "%s",\n)\n' "$1" 2> /dev/null > "$TLSCONF.new"
+    # whole (RUN may be full): an empty include would be lighttpd.conf's own TLS, AES-128 on
+    [ "$(tail -n 1 "$TLSCONF.new" 2> /dev/null)" = ")" ] && mv -f "$TLSCONF.new" "$TLSCONF"
+}
+
+# tls_lines: the include is there if there are crypto settings: theirs, else the strictest.
+# False (why): neither could be written, and lighttpd is not started.
+tls_lines() {
+    absent "$TLSCONF" && plain "$STATE/crypto.json" || return 0
+    "$BIN" -state "$STATE" crypto-lighttpd "$TLSCONF" > /dev/null 2>&1 < /dev/null 9>&- && return 0
+    if strict_tls "$STRICT"; then
+        say "the crypto settings' TLS lines could not be made: lighttpd starts with $STRICT_SAID"
+        return 0
+    fi
+    why="the crypto settings' TLS lines could not be written to $TLSCONF"
+    return 1
+}
+
+# stricter: lighttpd did not start, with the pair in PEM, because of the crypto settings' lines
+# (lighttpd -tt refuses them): the strictest it takes in their place. False: it is not that,
+# and the lines are as they were.
+stricter() {
+    [ -f "$TLSCONF" ] && ! checked || return 1
+    mv -f "$TLSCONF" "$TLSCONF.refused"
+    for g in "$STRICT" secp384r1; do
+        strict_tls "$g" && checked || continue
+        rm -f "${TLSCONF:?}.refused" "${RUN:?}/tls-crypto.stamp" # (console-sync: not done)
+        say "$why: the crypto settings are refused, it starts with $STRICT_SAID"
+        return 0
+    done
+    mv -f "$TLSCONF.refused" "$TLSCONF"
+    return 1
+}
+checked() { "$LIGHTTPD" -tt -f "$CONF" > /dev/null 2>&1 < /dev/null 9>&-; }
+
+# try: lighttpd started with the pair in force, else, if that is none, with the one before it.
+# why: empty, or the reason it did not start. The turn to the pair before is said once (noted).
+noted=""
+try() {
+    rm -f "$PEM"
+    tls_lines || return 1
+    if copy_pair "$KEY" "$CERT" && run_lighttpd; then
+        noted=""
+        return 0
+    fi
+    if good_pair; then
+        stricter && run_lighttpd
+        return
+    fi
+    if plain "$KEY.prev" && plain "$CERT.prev"; then
+        [ "$why" = "$noted" ] || say "$why: the pair from before the last con-cert install is tried"
+        noted=$why
+        copy_pair "$KEY.prev" "$CERT.prev" && { run_lighttpd || { stricter && run_lighttpd; }; } && return 0
+    fi
+    return 1
+}
+
+# good_pair: the pair in force is one (the key is the certificate's): when lighttpd does not
+# start with it, the reason is another (its port, its configuration).
+good_pair() {
+    plain "$KEY" && plain "$CERT" || return 1
+    a=$("$OPENSSL" x509 -in "$CERT" -noout -pubkey 2> /dev/null < /dev/null)
+    b=$("$OPENSSL" pkey -in "$KEY" -pubout 2> /dev/null < /dev/null)
+    [ -n "$a" ] && [ "$a" = "$b" ]
+}
+
+# copy_pair KEY CERT [share]: the pair copied to PEM, root's alone; share: lighttpd's group
+# may read it, and its time is a little ahead, so that a pair loaded within this same second
+# is told from it too. Sets why when it fails.
+copy_pair() {
+    for f in "$1" "$2"; do
+        if absent "$f"; then
+            why="$f is missing"
+            return 1
+        fi
+        if ! plain "$f"; then
+            why="$f is not a plain file (a link, or a file with more than one name)"
+            return 1
+        fi
+    done
+    rm -f "$PEM.new"
+    if ! (umask 077 && cat "$1" "$2" > "$PEM.new") 2> /dev/null ||
+        { [ "${3:-}" = share ] && ! { touch -d "@$((now + 2))" "$PEM.new" && chgrp lighttpd "$PEM.new" && chmod 0640 "$PEM.new"; }; } ||
+        ! mv -f "$PEM.new" "$PEM"; then
+        rm -f "$PEM.new"
+        why="the TLS pair could not be copied to $PEM"
+        return 1
+    fi
+}
+
+# run_lighttpd: lighttpd started. Sets why when it fails.
+run_lighttpd() {
+    printf 'Starting lighttpd: '
+    date +%s > "$LOADED"
+    # It starts no program of its own that would inherit its score.
+    if why=$({ echo "$OOM" > /proc/self/oom_score_adj; } 2> /dev/null; exec "$LIGHTTPD" -f "$CONF" 2>&1 < /dev/null 9>&-); then
+        echo OK
+        why=""
+        return 0
+    fi
+    echo FAIL
+    why="lighttpd did not start (${why:-see its own messages in the log})"
+    return 1
+}
+
+# running: the pid file names a running lighttpd (no program is started to find out).
+running() {
+    p=""
+    c=""
+    { read -r p < "$PIDFILE"; } 2> /dev/null
+    case "$p" in '' | *[!0-9]*) return 1 ;; esac
+    { read -r c < "$PROC/$p/comm"; } 2> /dev/null
+    [ "$c" = "${LIGHTTPD##*/}" ]
+}
+
+# loop_pid: the running loop's pid, else nothing, false.
+loop_pid() {
+    l=$(head -c 16 "$LOOP" 2> /dev/null)
+    case "$l" in '' | *[!0-9]*) return 1 ;; esac
+    case "$({ tr '\0' ' ' < "$PROC/$l/cmdline"; } 2> /dev/null)" in *S60lighttpd*) echo "$l" ;; *) return 1 ;; esac
+}
+
+seconds() { up=0; read -r up _ < /proc/uptime; up=${up%%.*}; }
+
+# nap SECONDS: stop ends it at once (end_loop).
+nap() {
+    sleep "$1" &
+    echo $! > "$LOOP.nap"
+    if stopping; then kill $! 2> /dev/null; fi
+    wait $! 2> /dev/null
+    rm -f "$LOOP.nap"
+}
+
+# No trap: after a signal that a trap has caught, BusyBox 1.38's ash never comes back from
+# "read" (nor do its subshells; tests/test_trap_read.sh). So the
+# loop is told by a file, and its sleep ended.
+stopping() { [ -e "$LOOP.stop" ]; }
+end_loop() {
+    : > "$LOOP.stop"
+    kill "$(cat "$LOOP.nap" 2> /dev/null)" 2> /dev/null
+    ended "$1" 20
+}
+
+# keep: the loop, after start's own try (why: the reason it failed; said: the one logged
+# last). A stop lets a try end first, so that stop finds the lighttpd it made.
+keep() {
+    { echo "$OOM" > /proc/self/oom_score_adj; } 2> /dev/null
+    pause=$AGAIN
+    seconds
+    since=$up
+    until stopping; do
+        if running; then
+            nap "$AGAIN"
+            continue
+        fi
+        if [ -z "$why" ]; then # it ran, and has ended
+            seconds
+            [ $((up - since)) -lt 60 ] || pause=$AGAIN
+            say "lighttpd has ended: started again in $pause s"
+        fi
+        nap "$pause"
+        ! stopping || break
+        pause=$((pause * 2))
+        [ "$pause" -le "$AGAIN_MAX" ] || pause=$AGAIN_MAX
+        if try; then
+            why=""
+            said=""
+            seconds
+            since=$up
+        elif [ "$why" != "$said" ]; then
+            said=$why
+            say "$why: no web UI; tried again, at least every $AGAIN_MAX s"
+        fi
+    done
+}
+
+reload() {
+    now=$(date +%s)
+    last=$(cat "$LOADED" 2> /dev/null)
+    if ! running || [ "$now" -le "${last:-$now}" ]; then
+        stop
+        start
+        return
+    fi
+    copy_pair "$KEY" "$CERT" share || { say "$why: lighttpd keeps the pair it has"; return 1; }
+    echo "$now" > "$LOADED"
+    say "a new TLS pair: lighttpd takes it within about a minute"
+    # Root's alone again, unless a newer pair is there by then; and no longer news to lighttpd,
+    # which would log a pair it cannot use at every look.
+    id=$(stat -c %i:%Y "$PEM")
+    (exec 9>&-; sleep "$RELOAD_S"; [ "$(stat -c %i:%Y "$PEM" 2> /dev/null)" = "$id" ] && chmod 0600 "$PEM" && touch -d @0 "$PEM") > /dev/null 2>&1 < /dev/null &
+}
+
+# start_of PID: AT, when that process began, in the kernel's ticks ("": it is not there): this tells it from a later
+# one that has got its number.
+start_of() {
+    AT=""
+    { read -r l_ < "/proc/$1/stat"; } 2> /dev/null || return 0
+    # shellcheck disable=SC2086 # the fields after the name
+    set -- ${l_##*) }
+    AT=${20:-}
+}
+# ended PID SECONDS: PID has ended, waited for at most SECONDS; then it is killed.
+ended() {
+    i=0
+    start_of "$1"
+    began=$AT
+    while start_of "$1"; [ -n "$AT" ] && [ "$AT" = "$began" ] && kill -0 "$1" 2> /dev/null; do
+        [ $i -lt $(($2 * 5)) ] || { kill -9 "$1" 2> /dev/null; return 0; }
+        sleep 0.2
+        i=$((i + 1))
+    done
+}
+
+stop() {
+    printf 'Stopping lighttpd: '
+    was="not running"
+    if l=$(loop_pid); then
+        end_loop "$l"
+        was=OK
+    fi
+    rm -f "$LOOP" "$LOOP.stop" "$LOOP.nap"
+    if running; then
+        kill "$p" 2> /dev/null
+        ended "$p" 5
+        was=OK
+    fi
+    echo "$was"
+}
+
+# locked: one at a time from here on, waited for at most 60 s (one that hangs must not keep a
+# reset or a restart of the unit from going on). What goes on running closes descriptor 9.
+locked() {
+    mkdir -p "$RUN"
+    exec 9> "$LOCK" || return 0
+    i=0
+    while command -v flock > /dev/null 2>&1 && ! flock -n 9 && [ $i -lt 60 ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+}
+
+case "$1" in
+start) locked; start ;;
+stop)
+    locked
+    : > "$STOPPED"
+    stop
+    ;;
+restart | reload)
+    before=""
+    [ ! -e "$STOPPED" ] || before=yes
+    locked
+    if [ -z "$before" ] && [ -e "$STOPPED" ]; then
+        echo "lighttpd: stopped meanwhile: not started"
+        exit 0
+    fi
+    if [ "$1" = reload ]; then
+        reload
+    else
+        stop
+        start
+    fi
+    ;;
+*) echo "Usage: $0 {start|stop|restart|reload}"; exit 1 ;;
+esac

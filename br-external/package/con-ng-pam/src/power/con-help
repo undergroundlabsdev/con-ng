@@ -1,0 +1,36 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The commands of this unit (both makes), by task; for everybody, without rights:
+#
+#   con-help
+#:
+# Only the commands that are in the image are listed. tests/test_con_help.sh compares the list with
+# what the images install.
+R=${CON_NG_ROOT:-}
+there() { [ -x "$R/usr/sbin/$1" ] || [ -x "$R/usr/bin/$1" ]; }
+c() { ! there "$1" || printf '  %-15s %s\n' "$1" "$2"; }
+echo "The unit's commands. COMMAND help says more about each."
+[ ! -x "$R/usr/bin/doas" ] || echo "An administrator puts doas before them: doas con-net show"
+echo "Ports and people"
+c con-attach     "open a port; alone: the ports you may open"
+c con-users      "users, their ports, SSH keys and passwords; login servers"
+c con-ldap       "after an LDAP change: who is missing there is really gone"
+echo "Network"
+c con-net        "addresses, routes, DNS, time and syslog servers, host name"
+c con-mothership "join a mothership or leave it, and what it may do here"
+c con-cert       "the web page's certificate"
+c con-crypto     "the ciphers of the web page and SSH"
+echo "Settings and storage"
+c con-settings   "copies of the settings: list, make, restore"
+c con-usb        "the internal drive, USB drives, and settings copied to them"
+c con-logcard    "the log card"
+c con-tftp       "recovery files for other devices, by TFTP and SFTP"
+c con-key        "the key that encrypts stored passwords"
+echo "The unit itself"
+c con-update     "a new system: which bank runs, write and choose one"
+c con-flash      "a new system: what is in the flash, write one"
+c con-power      "restart, or shut down safely"
+c con-supply     "the power supplies"
+c con-ups        "the UPS"
+c con-panel      "what the front panel may do"
+c con-reset      "factory reset (alone it is the whole reset; it asks first)"

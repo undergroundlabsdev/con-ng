@@ -70,3 +70,39 @@ func TestReadWrite(t *testing.T) {
 		t.Error("read through a link")
 	}
 }
+
+// The bound is on the text without the newline that is put at its end: what is kept passes
+// again, at every length.
+func TestLength(t *testing.T) {
+	d := t.TempDir()
+	for _, n := range []int{MaxLen - 1, MaxLen, MaxLen + 1} {
+		for _, end := range []string{"", "\n", "\r\n"} {
+			text := strings.Repeat("a", n)
+			kept, err := Check(text + end)
+			if n > MaxLen {
+				if err == nil || err.Error() != "the notice is 2049 bytes, at most 2048" {
+					t.Errorf("%d bytes and %q: %v", n, end, err)
+				}
+				continue
+			}
+			if err != nil || kept != text+"\n" {
+				t.Errorf("%d bytes and %q: %d kept, %v", n, end, len(kept), err)
+			}
+			if again, err := Check(kept); err != nil || again != kept {
+				t.Errorf("%d bytes and %q: the kept text does not pass: %v", n, end, err)
+			}
+			if err := Write(d, kept); err != nil || Read(d) != kept {
+				t.Errorf("%d bytes and %q: %d bytes read, %v", n, end, len(Read(d)), err)
+			}
+		}
+		// Counted in bytes, and refused at any length.
+		text := strings.Repeat("a", n%2) + strings.Repeat("é", n/2)
+		want := "plain letters"
+		if n > MaxLen {
+			want = "the notice is 2049 bytes"
+		}
+		if _, err := Check(text); len(text) != n || err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%d bytes with é: %v", len(text), err)
+		}
+	}
+}

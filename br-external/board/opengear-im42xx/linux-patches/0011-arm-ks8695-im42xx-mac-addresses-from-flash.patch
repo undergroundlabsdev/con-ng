@@ -1,0 +1,180 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Tue, 22 Dec 2026 00:00:05 +0000
+Subject: [PATCH] ARM: ks8695: IM42xx: MAC addresses from the boot loader's
+ flash sector
+
+ks8695net takes each port's MAC address from the port's station address
+registers, which the boot loader is expected to have set. On the IM4248
+the boot loader (U-Boot 1.1.1) sets only the LAN port's, from the six
+bytes at NOR offset 0x3c000, and only when it uses the network itself
+(network recovery). In a normal boot both ports come up with
+00:00:00:00:00:00 ("Invalid ethernet MAC address") and the network
+cannot start.
+
+The unit's two addresses are in the flash's sector 1: 0x3c000 (the
+first, the one U-Boot gives the LAN port at 0x03ff8000) and 0x3c006 (the
+second). At machine init, read the 12 bytes and write the first to the
+LAN port (eth0 in this kernel: it is registered first) and the second to
+the WAN port (eth1). An address that is not a valid unicast one (all
+0x00, all 0xff, multicast) is left out with a warning, and the port keeps
+what it had.
+
+Where the flash is: U-Boot leaves ROMCON0 = 0xcfc00040, that is ROM
+bank 0 from base 0 (RBBPTR, bits 21:12, 64 KiB units: the reset value)
+to its last 64 KiB block 0x033f (RBNPTR, bits 31:22). SDRAM bank 0
+(SDCON0 0xbfc0010e: 0x00000000-0x02ffffff) overlaps it and wins, so the
+flash shows above the SDRAM, at 0x03000000-0x033fffff; each bank drives
+A[21:0], so that is the flash's first 4 MiB (ROMCON1 0xdff40040 has the
+next 4 MiB at 0x03400000). U-Boot runs from there itself (it jumps to
+0x030000a8). The window is taken as the bank's end - 4 MiB, checked to
+lie in the bank, outside RAM and below the SoC registers, and the first
+word there must be an ARM branch (U-Boot's reset vector, 0xea000012 on
+this unit) before the addresses are used.
+
+Read only: no flash command is written. The flash is in read-array mode,
+as the boot loader leaves it. (Applies on 0009: the restart patch that
+was 0010 is no longer in the series.)
+---
+ arch/arm/mach-ks8695/board-og.c | 102 +++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 102 insertions(+)
+
+diff --git a/arch/arm/mach-ks8695/board-og.c b/arch/arm/mach-ks8695/board-og.c
+--- a/arch/arm/mach-ks8695/board-og.c
++++ b/arch/arm/mach-ks8695/board-og.c
+@@ -12,10 +12,17 @@
+ #include <linux/serial_8250.h>
+ #include <linux/gpio.h>
+ #include <linux/irq.h>
++#include <linux/io.h>
++#include <linux/mm.h>
++#include <linux/sizes.h>
++#include <linux/etherdevice.h>
+ #include <asm/mach-types.h>
+ #include <asm/mach/arch.h>
+ #include <asm/mach/map.h>
+ #include "devices.h"
++#include "regs-mem.h"
++#include "regs-lan.h"
++#include "regs-wan.h"
+ #include <mach/regs-gpio.h>
+ #include <mach/gpio-ks8695.h>
+ #include "generic.h"
+@@ -133,6 +140,105 @@
+ 	&og_uart
+ };
+ 
++#ifdef CONFIG_MACH_IM42xx
++/*
++ * IM42xx MAC addresses.
++ *
++ * The boot loader keeps the unit's two MAC addresses in the NOR flash, six
++ * bytes each at offsets 0x3c000 and 0x3c006 (sector 1).  It gives the first
++ * to the LAN port, the one it uses itself, and only when it uses the
++ * network (network recovery); it never sets the WAN port's.  ks8695net
++ * takes each port's address from its station address registers ("the
++ * bootloader should have left it in there"), so after a normal boot it
++ * finds none.  Put the first address in the LAN port (eth0) and the second
++ * in the WAN port (eth1) before the driver probes, as the boot loader would.
++ *
++ * Read only: the flash is in read-array mode, as the boot loader leaves it.
++ * An address of all 0x00 or 0xff bytes (an erased or blank sector), or a
++ * multicast one, is left out and the port keeps what it has.
++ */
++#define OG_IM42XX_MAC_OFFSET	0x3c000
++
++static void __init og_im42xx_mac(void __iomem *port, const char *name,
++				 const u8 *mac)
++{
++	if (!is_valid_ether_addr(mac)) {
++		pr_warn("og: no valid MAC address for %s in the flash (%pM)\n",
++			name, mac);
++		return;
++	}
++	/* KS8695_LMAL/LMAH and KS8695_WMAL/WMAH are the same offsets */
++	writel_relaxed((mac[2] << 24) | (mac[3] << 16) | (mac[4] << 8) | mac[5],
++		       port + KS8695_LMAL);
++	writel_relaxed((mac[0] << 8) | mac[1], port + KS8695_LMAH);
++	pr_info("og: %s MAC address %pM, from the flash\n", name, mac);
++}
++
++/*
++ * Where flash offset 0 shows while Linux runs.  ROMCON0 holds ROM bank 0's
++ * base (RBBPTR, bits 21:12) and its last 64 KiB block (RBNPTR, bits
++ * 31:22), in 64 KiB units.  U-Boot 1.1.1 leaves 0xcfc00040: base 0 (the
++ * reset value, which it keeps while it moves itself out of the flash),
++ * last block 0x033f.  The bank therefore overlaps SDRAM bank 0 (SDCON0
++ * 0xbfc0010e: 0x00000000-0x02ffffff), which takes precedence, and the
++ * flash shows only above it, at 0x03000000-0x033fffff.  Each ROM bank
++ * drives the flash with A[21:0], so a bank shows 4 MiB of it, bank 0 the
++ * first 4 MiB (ROMCON1 0xdff40040 is the next 4 MiB, at 0x03400000): flash
++ * offset X is at the end of the bank - 4 MiB + X.  U-Boot itself runs from
++ * there (it jumps to 0x030000a8 after setting the bank up).  Returns 0 if
++ * the registers say otherwise.
++ */
++static u32 __init og_im42xx_flash_window(u32 romcon0)
++{
++	u32 base = ((romcon0 & ROMCON_RBBPTR) >> 12) << 16;
++	u32 end = (((romcon0 & ROMCON_RBNPTR) >> 22) + 1) << 16;
++	u32 window = end - SZ_4M;
++
++	if (end <= SZ_4M || (end & (SZ_4M - 1)) || window < base ||
++	    pfn_valid(PHYS_PFN(window)) || pfn_valid(PHYS_PFN(end - 1)) ||
++	    end > KS8695_IO_PA)
++		return 0;
++	return window;
++}
++
++static void __init og_im42xx_macs_init(void)
++{
++	u32 romcon0 = readl_relaxed(KS8695_MEM_VA + KS8695_ROMCON0);
++	u32 window = og_im42xx_flash_window(romcon0);
++	void __iomem *p;
++	u32 word0;
++	u8 mac[12] __aligned(2);	/* is_valid_ether_addr reads u16s */
++	unsigned int i;
++
++	if (!window) {
++		pr_warn("og: ROM bank 0 (ROMCON0 %08x) shows no 4 MiB of flash above the SDRAM; no MAC addresses\n",
++			romcon0);
++		return;
++	}
++	p = ioremap(window, OG_IM42XX_MAC_OFFSET + sizeof(mac));
++	if (!p) {
++		pr_warn("og: cannot map the flash at %08x for the MAC addresses\n",
++			window);
++		return;
++	}
++	/* Flash offset 0 is U-Boot's reset vector, an ARM branch. */
++	word0 = readl(p);
++	for (i = 0; i < sizeof(mac); i++)
++		mac[i] = readb(p + OG_IM42XX_MAC_OFFSET + i);
++	iounmap(p);
++	if ((word0 >> 24) != 0xea) {
++		pr_warn("og: no boot loader at %08x (word %08x, ROMCON0 %08x); no MAC addresses\n",
++			window, word0, romcon0);
++		return;
++	}
++	pr_info("og: flash at %08x (ROMCON0 %08x), MAC addresses at offset %x\n",
++		window, romcon0, OG_IM42XX_MAC_OFFSET);
++
++	og_im42xx_mac(KS8695_LAN_VA, "eth0 (LAN)", mac);
++	og_im42xx_mac(KS8695_WAN_VA, "eth1 (WAN)", mac + 6);
++}
++#endif
++
+ static void __init og_init(void)
+ {
+ 	ks8695_register_gpios();
+@@ -148,6 +254,11 @@
+ 
+ 	ks8695_add_device_lan();
+ 	ks8695_add_device_wan();
++
++#ifdef CONFIG_MACH_IM42xx
++	if (machine_is_im42xx())
++		og_im42xx_macs_init();
++#endif
+ }
+ 
+ #ifdef CONFIG_MACH_CM4002

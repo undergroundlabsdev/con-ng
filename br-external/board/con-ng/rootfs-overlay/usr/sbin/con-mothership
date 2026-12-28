@@ -3,18 +3,34 @@
 # Join this unit to a mothership, or leave it, as root on the unit (an administrator:
 # doas con-mothership ...):
 #
-#   con-mothership join ADDRESS NAME - FINGERPRINT [--internet]
+#   con-mothership join ADDRESS NAME - FINGERPRINT [--internet] [--usb yes|no]
 #                                                       enrol (the values mothership gives for a new unit, or a new join code for a device joining again);
-#                                                       "-" asks for the code (it is read from standard input)
+#                                                       "-" asks for the code (it is read from standard input);
+#                                                       --usb: whether mothership shows this unit's USB consoles (left out: no)
 #   con-mothership internet on|off                      this unit reaches mothership over the Internet, or not
 #   con-mothership address HOST[:PORT]                  mothership is at a new address (an IPv6 one in brackets, [fd00::1]:7022; the
 #                                                       port defaults to 7022): the link is made again there, without joining again;
 #                                                       needs the unit to have linked once, so that it knows mothership's ID
 #   con-mothership leave                                forget mothership: its address, CA, this unit's key and certificate
-#   con-mothership status                               the state of the enrolment and of the links, as JSON
+#   con-mothership status                               joined or not, and each link: up or down, since when and why
+#   con-mothership status --json                        the same as JSON, for a program
 #   con-mothership policy                               what mothership may do on this unit: each value, set or the default
-#   con-mothership policy KEY VALUE                     set one: ports none|watch|use|manage, shell|updates|restore|admin off|on;
+#   con-mothership policy KEY VALUE                     set one: ports none|watch|use|manage, shell|updates|restore|admin off|on,
+#                                                       systems none|watch|use|manage (the defined systems; none by default);
 #                                                       "default" unsets it
+#   con-mothership policy restart on|off                mothership may restart this unit (needs "policy admin on" too): off by
+#                                                       default, and off again after a leave or a join
+#   con-mothership policy usb on|off                    mothership shows this unit's USB consoles, and who may use its ports
+#                                                       there may open them (units with USB; off by default, asked at a join)
+#   con-mothership policy users off|ordinary|administrators [FINGERPRINT]
+#                                                       people from mothership may log in on this unit, with their name and password
+#                                                       (or SSH key) there, also while mothership is not reached: as ordinary users
+#                                                       only, or mothership's administrators as administrators here too. Off by
+#                                                       default, and off again after a leave or a join. Turning it on shows the
+#                                                       fingerprint of mothership's CA and asks whether it is right, or takes it here
+#   con-mothership policy take-updates off|once|on      mothership may update con-ng on this unit (needs "policy updates on" too): off
+#                                                       by default and after a leave or a join; "once" is one update, then off. While
+#                                                       it is on, whoever controls mothership can replace all software on this unit
 #
 # The code may be given in place of "-", but it is then on the command line, which every
 # account on the unit can read while the join runs: "-" keeps it off (the web UI joins so).
@@ -24,24 +40,37 @@
 #
 # The policy is the unit's own too (mothership cannot change it), kept with the console
 # service's settings (and in their backup) whether the unit is enrolled or not; con-uplink
-# reads it at its next look and sends it in its hello. An unset value follows the default:
+# asks the service for it at its next look and sends it in its hello. An unset value follows the default:
 # ports use, shell on (off while the unit reaches mothership over the Internet), the others off.
-#
+#:
 # The unit's link to mothership (con-uplink) runs only while the unit is enrolled and the
 # console service runs: after a join or a leave it is started or stopped to match
-# (console-sync would within seconds too). con-uplink gives up root for the console service's account before it writes
-# anything, so the files are that account's.
+# (console-sync would within seconds too). con-uplink has an account of its own (uplink, with
+# limits: uplink-files ask), so the enrolment's files are that account's, in its own directory
+# (/var/lib/con-ng/uplink). The console service keeps a copy, which says that the unit has
+# joined and which an older system in the other bank uses; the policy is the service's too.
 #
-# Every command needs root: the files are the service's account's alone, and con-uplink
-# becomes that account. Without root it says so and does nothing.
+# Every command needs root: the files are those accounts' alone. Without root it says so and
+# does nothing.
+case "${1:-}" in
+help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;;
+"") sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0" >&2; exit 2 ;;
+esac
 STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
 CONSOLED=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
 UPLINK=${CON_NG_UPLINK:-/usr/bin/con-uplink}
 S70=${CON_NG_S70:-/etc/init.d/S70console}
 PROC=${CON_NG_PROC:-/proc}
+UPSTATE=${CON_NG_UPLINK_DIR:-/var/lib/con-ng/uplink}
+RUN=${CON_NG_RUN:-/run/con-ng}
+FILES=${CON_NG_UPLINK_FILES:-/usr/lib/con-ng/uplink-files}
+UPLINK_DATA=${CON_NG_UPLINK_DATA:-64} # these three as in S70console
+UPLINK_PROCS=64
+FILE_MOST=2048
+JOINED=$STATE/mothership.json # the service's own record: what is in UPSTATE is con-uplink's account's word
 case "${1:-}" in
 join | internet | address | leave | status | policy) ;;
-*) echo "usage: con-mothership join ADDRESS NAME - FINGERPRINT [--internet] (the code on standard input) | internet on|off | address HOST[:PORT] | leave | status | policy [KEY VALUE]" >&2; exit 2 ;;
+*) echo "usage: con-mothership join ADDRESS NAME - FINGERPRINT [--internet] [--usb yes|no] (the code on standard input) | internet on|off | address HOST[:PORT] | leave | status [--json] | policy [KEY VALUE]" >&2; exit 2 ;;
 esac
 # root: the effective user id, as the kernel has it (no other program needed)
 euid=
@@ -49,5 +78,68 @@ while read -r key _ effective _; do [ "$key" = Uid: ] && euid=$effective; done <
 [ "$euid" = 0 ] || { echo "con-mothership: this needs root: run it with doas (doas con-mothership $1 ...)" >&2; exit 1; }
 [ -d "$STATE" ] || { echo "con-mothership: the console service's state is not mounted (see the log, tag console)" >&2; exit 1; }
 case "$1" in policy) shift; exec "$CONSOLED" -state "$STATE" policy "$@" ;; esac
-"$UPLINK" -state "$STATE" -user consoled "$@" || exit $?
-case "$1" in join | leave) exec "$S70" uplink ;; esac
+# --usb is the console service's, not con-uplink's.
+usb=
+if [ "$1" = join ]; then
+    n=$#
+    while [ "$n" -gt 0 ]; do
+        n=$((n - 1))
+        if [ "$1" = --usb ]; then
+            case "${2:-}" in yes | no) [ -z "$usb" ] && [ "$n" -gt 0 ] ;; *) false ;; esac || { echo "con-mothership: --usb yes or --usb no, once" >&2; exit 2; }
+            usb=$2 n=$((n - 1))
+            shift 2
+        else
+            set -- "$@" "$1"
+            shift
+        fi
+    done
+fi
+install -d -o uplink -g console -m 0710 "$UPSTATE" || exit 1 # as S70console makes it
+# A leave is root's work alone: con-uplink's account may have been taken over. From the mark on
+# the service gives it nothing; S70console ends its processes, removes its files and the
+# service's copy, then the mark. (The mark is in root's own folder.)
+if [ "$1" = leave ]; then
+    [ $# = 1 ] || { echo "usage: con-mothership leave" >&2; exit 2; }
+    [ -e "$JOINED" ] || [ "$("$FILES" look "$UPSTATE" 2> /dev/null)" != "0 0" ] || { echo "con-mothership: this unit has not joined a mothership" >&2; exit 1; }
+    install -d -m 0755 "$RUN"
+    : > "$RUN/uplink.leaving" || exit 1
+    "$S70" uplink
+    [ ! -e "$JOINED" ] || { echo "con-mothership: mothership has no access for now, but the record that this unit has joined cannot be removed ($(cat "$RUN/uplink.failed" 2> /dev/null)): after a restart of the unit the link comes back. Run con-mothership leave again once the settings can be written, or remove the unit at the mothership" >&2; exit 1; }
+    [ ! -e "$RUN/uplink.failed" ] || { echo "con-mothership: left mothership: it has no access any more, but not all was removed here ($(cat "$RUN/uplink.failed")): the next start of the unit tries that again" >&2; exit 1; }
+    [ ! -e "$RUN/uplink.leaving" ] || { echo "con-mothership: mothership has no access any more, but this unit's key and certificate are not all removed (see the log, tag console)" >&2; exit 1; }
+    echo "left mothership: its address, CA, this unit's key and certificate removed"
+    exit 0
+fi
+case "$1" in internet | address) [ -e "$JOINED" ] || { echo "con-mothership: this unit has not joined a mothership" >&2; exit 1; } ;; esac
+# con-uplink's account must not get hold of this terminal (a false prompt for doas's password): it
+# has pipes and a session of its own; root (uplink-files ask) shows what it says, and asks for the code.
+prompt=
+[ "$1" != join ] || [ "${4:-}" != - ] || prompt="join code: "
+"$FILES" -most "$FILE_MOST" ${prompt:+-prompt "$prompt"} ask "$UPLINK_DATA" "$UPLINK_PROCS" \
+    "$UPLINK" -state "$UPSTATE" -status "$RUN/uplink/uplink.json" -user uplink "$@" || exit $?
+case "$1" in
+join | internet | address)
+    # Only a join begins with the unit's switches for its mothership off.
+    same=
+    [ "$1" = join ] || same=same
+    kept=$({ "$FILES" -most "$FILE_MOST" give "$UPSTATE" || echo failed; } 2>&1 | "$CONSOLED" -state "$STATE" joined $same 2>&1) || {
+        if [ "$1" = join ]; then
+            echo "con-mothership: mothership has taken the unit, but that could not be kept here ($kept): leave the mothership and join again" >&2
+        else
+            echo "con-mothership: this holds, but the console service's copy of the enrolment, for an older system in the other bank, is not up to date ($kept)" >&2
+        fi
+        exit 1
+    }
+    ;;
+esac
+if [ "$1" = join ]; then
+    # The unit's switch for its USB consoles, off by the join itself.
+    case "$usb" in
+    yes) "$CONSOLED" -state "$STATE" policy usb on || echo "con-mothership: the unit has joined, but its USB consoles are not shown on mothership" >&2 ;;
+    no) "$CONSOLED" -state "$STATE" policy usb off > /dev/null 2>&1 ;;
+    *) "$CONSOLED" -state "$STATE" policy usb off > /dev/null 2>&1 && # a unit without USB says no, and has nothing to show
+        echo "This unit's USB consoles are not shown on mothership (no --usb yes): con-mothership policy usb on shows them." ;;
+    esac
+    rm -f "${RUN:?}/uplink.held" "${RUN:?}/uplink.stays" # a new enrolment: S70console may have kept the old one's link down
+    exec "$S70" uplink
+fi

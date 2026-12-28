@@ -97,3 +97,60 @@ func TestStorageGone(t *testing.T) {
 	l.Event("attached: x (web)")
 	l.Close()
 }
+
+// Log storage still being checked (at a start): what comes is kept with its time and written
+// once the storage is ready, in order.
+func TestWaitingStorage(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{t: at(9, 0, 0)}
+	l := newWaiting(4, c.now, 1<<20)
+	l.Data([]byte("boot line 1\nboot"))
+	c.set(at(9, 4, 0))
+	l.Data([]byte(" line 2\n"))
+	l.Event("attached: bob (ssh)")
+	for i := 0; i < 5000; i++ { // more items than the channel holds: none is dropped
+		l.Data([]byte("x"))
+		for len(l.ch) > cap(l.ch)/2 { // the writer takes them as it is given time to
+			time.Sleep(time.Millisecond)
+		}
+	}
+	if d, _ := os.ReadDir(dir); len(d) != 0 {
+		t.Fatal("written before the storage was ready")
+	}
+	l.Ready(dir)
+	c.set(at(9, 5, 0))
+	l.Data([]byte("\nafter\n"))
+	l.Close()
+	want := "09:00:00 boot line 1\n09:00:00 boot line 2\n09:04:00 [attached: bob (ssh)]\n09:04:00 " + strings.Repeat("x", 5000) + "\n09:05:00 after\n"
+	if got := read(t, dir, 4, "2026-12-03"); got != want {
+		t.Errorf("the log: %.300q (%d bytes, want %d)", got, len(got), len(want))
+	}
+}
+
+// A long check holds a bounded amount: the oldest goes first, and the log says how much.
+func TestWaitingStorageIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{t: at(9, 0, 0)}
+	l := newWaiting(4, c.now, 4096)
+	for i := 0; i < 100; i++ {
+		c.set(at(9, 0, 0).Add(time.Duration(i) * time.Second))
+		l.Data([]byte(fmt.Sprintf("line %03d %s\n", i, strings.Repeat("y", 90))))
+		time.Sleep(100 * time.Microsecond)
+	}
+	l.Ready(dir)
+	l.Close()
+	got := read(t, dir, 4, "2026-12-03")
+	if strings.Contains(got, "line 000") || !strings.Contains(got, "line 099") || len(got) > 6000 {
+		t.Errorf("%d bytes: %.200q", len(got), got)
+	}
+	if !strings.Contains(got, "bytes of before are not kept: the log storage was not ready]\n") {
+		t.Errorf("what is missing is not said: %.200q", got)
+	}
+}
+
+// Closed while it still waits (the service stops, or there is no card after all): it ends.
+func TestWaitingStorageNeverReady(t *testing.T) {
+	l := newWaiting(4, time.Now, 4096)
+	l.Data([]byte("x\n"))
+	l.Close()
+}

@@ -1,0 +1,442 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The con-ng installer, run once at start by init on the console (ttyS1). It runs from RAM;
+# nothing on the card is mounted, ever: every read and write goes to the whole card at a
+# partition's offset (dd, debugfs and mke2fs with an offset), which is also how the tests run
+# it on a card image file.
+#
+#   1. Checks, changing nothing: this hardware and its memory; the card is a stock 256 or
+#      512 MB dual-bank card, readable end to end; the stock firmware's FPGA design file (by its
+#      SHA-256) and network settings; a network and the download host; the release's signed
+#      manifest (format 2), and every image's size and SHA-256.
+#   2. Only if all pass: con-ng's partition table; bank 1 (the kernel, and the system: a
+#      SquashFS image, written as it is), then the state (made with a journal; the design
+#      file, the network settings), then bank 2; each part read back and checked. Nothing is
+#      ever written into a system image: the design file is kept on the state only.
+#   3. A restart, into con-ng.
+#
+# A failed check: the reason on the front panel and the console, then a restart. The boot
+# loader starts the installer again (a new try), and after its limit of tries the other
+# bank, which still holds the stock firmware. Nothing was changed.
+#
+# The front panel shows each step (/dev/x15-panel: two lines of 24).
+set -u
+
+# --- The surroundings (the tests replace them) -------------------------------------------
+DISK=${SLCI_DISK:-}                       # the card; found if not given
+PANEL=${SLCI_PANEL:-/dev/x15-panel}
+WORK=${SLCI_WORK:-/tmp/slci}
+BASE=${SLCI_BASE:-https://downloads.undergroundlabs.dev/con-ng}
+SOURCE_DIR=${SLCI_SOURCE_DIR:-}           # a release directory instead of the network (tests)
+PUBKEY=${SLCI_PUBKEY:-/etc/slc-installer/release.pub}
+CMDLINE=${SLCI_CMDLINE:-/proc/cmdline}
+CPUINFO=${SLCI_CPUINFO:-/proc/cpuinfo}
+MEMINFO=${SLCI_MEMINFO:-/proc/meminfo}
+SKIP_NET=${SLCI_SKIP_NET:-no}             # tests: no network to bring up
+RESTART=${SLCI_RESTART:-reboot}
+SETTLE=${SLCI_SETTLE:-60}                 # seconds a failure stays on the panel
+
+JAM_SHA=03dc85e35830ea710ad6d3bb68f50626be62dcb2338ae53cf349303a084c23fd
+JAM_ROOT=/bin/multi1_rev1.jam                     # in the stock root filesystem
+# The older revision of the same design (handoff 008): 5.x ships it, and a unit whose I/O
+# boards ask for it (their EEPROM's byte 9) needs it; con-ng picks the one the boards ask for.
+JAM0_SHA=597264c4bb7d68fbc23cff15fa34ea655d40400a667975554a9afc70d0b89a80
+JAM0_ROOT=/bin/multi1_rev0.jam
+
+# The stock dual-bank cards and con-ng's layout on each: start, size and type of each
+# partition, in 512-byte sectors. 256 MB: as 5.4 to 6.2 lay it out (all 501760 sectors).
+# 512 MB: as Lantronix's 512 MB image (6.1) lays it out, ending at sector 1000944 (cards of
+# that size may be a little larger). con-ng keeps the same banks on both (a 64 MiB system,
+# a 16 MiB kernel); the 512 MB card gives the rest to the settings area.
+STOCK_256="1 32 143328 83
+2 143360 184320 83
+3 327680 14336 83
+4 342016 159744 5
+5 342048 143328 83
+6 485408 16352 83"
+NG_256="1 32 131040 83
+2 131072 163840 83
+3 294912 32768 83
+4 327680 174080 5
+5 327712 131040 83
+6 458784 32768 83"
+STOCK_512="1 63 282177 83
+2 282240 383040 83
+3 665280 26208 83
+4 691488 309456 5
+5 691551 282177 83
+6 973791 27153 83"
+NG_512="1 32 131040 83
+2 131072 661504 83
+3 792576 32768 83
+4 825344 175600 5
+5 825376 131040 83
+6 956448 32768 83"
+STOCK_TABLE= NG_TABLE= CARD=
+
+say() { # LINE1 LINE2: the panel and the console
+    printf '%s\n%s' "$1" "${2:-}" > "$PANEL" 2> /dev/null
+    echo "slc-installer: $1${2:+ - $2}"
+}
+stop() { # LINE1 LINE2: a check failed, nothing changed: say why, then a new try (restart)
+    say "$1" "$2"
+    echo "slc-installer: nothing on the card was changed; restarting in $SETTLE s"
+    sleep "$SETTLE"
+    eval "$RESTART"
+    exit 1
+}
+broken() { # LINE1 LINE2: a write failed, the card is half written: say so and stay
+    say "$1" "$2"
+    echo "slc-installer: the card is half written: do not restart; take the card out and write it whole (see the guide)"
+    [ -n "${SLCI_NO_WAIT:-}" ] && exit 2   # tests: no unit to stay with
+    while :; do sleep 3600; done
+}
+
+# part N: "START SIZE" of partition N in TABLE
+part() { echo "$2" | awk -v n="$1" '$1 == n { print $2, $3 }'; }
+
+# The settings filesystem's options, for the real one and for the trial before any write.
+# -j: ext2's features and a journal, nothing else (no -t ext4, no extents): a system of
+# before on the other bank still mounts it.
+MKFS_OPTS="-q -F -j -b 1024 -L con-ng-state -m 0"
+
+# --- 1. Checks -------------------------------------------------------------------------
+# mkfs_check: what this installer's mke2fs makes with those options, found out before
+# anything is written: a small filesystem in the work directory, whose features must be
+# ext2's and has_journal, no more (a system of before could not mount it) and no less (a
+# mke2fs that takes -j and makes no journal, as BusyBox's does).
+mkfs_check() {
+    say "Checking the installer" "its tools"
+    rm -f "$WORK/trial.fs"
+    dd if=/dev/zero of="$WORK/trial.fs" bs=1024 count=0 seek=4096 2> /dev/null
+    # shellcheck disable=SC2086 # the options are words
+    mke2fs $MKFS_OPTS "$WORK/trial.fs" 4096 > /dev/null 2>&1 ||
+        { rm -f "$WORK/trial.fs"; stop "STOP: mke2fs fails" "(installer fault)"; }
+    feats=$(debugfs -R stats "$WORK/trial.fs" 2> /dev/null | sed -n 's/^Filesystem features: *//p')
+    rm -f "$WORK/trial.fs"
+    case " $feats " in
+    *" has_journal "*) ;;
+    *) echo "slc-installer: mke2fs makes no journal (features: $feats)"; stop "STOP: mke2fs makes" "no journal" ;;
+    esac
+    for f in $feats; do
+        case "$f" in
+        has_journal | ext_attr | resize_inode | dir_index | filetype | sparse_super | large_file) ;;
+        *)
+            echo "slc-installer: mke2fs makes the settings with the feature $f, which a system of before could not mount (features: $feats)"
+            stop "STOP: mke2fs feature" "$(echo "$f" | cut -c1-24)"
+            ;;
+        esac
+    done
+}
+
+find_disk() { # the card: the one disk (the installer has no USB or PC card support)
+    [ -n "$DISK" ] && return 0
+    for d in /sys/block/sd? /sys/block/hd?; do
+        [ -e "$d/size" ] || continue
+        [ "$(cat "$d/size")" -ge 501760 ] && { DISK=/dev/${d##*/}; return 0; }
+    done
+    return 1
+}
+
+table_of() { # the card's partition table as "N START SIZE TYPE" lines
+    sfdisk -d "$DISK" 2> /dev/null | sed -n 's/^[^ ]*\([0-9]\) : start= *\([0-9]*\), size= *\([0-9]*\), type=\([0-9a-f]*\).*/\1 \2 \3 \4/p'
+}
+
+checks() {
+    say "con-ng installer" "checking, nothing changed"
+    mkfs_check
+    grep -q "Lantronix X15\|X15" "$CPUINFO" 2> /dev/null || stop "STOP: not an SLC" "(not the X15 board)"
+    mem=$(awk '/^MemTotal:/ { print $2 }' "$MEMINFO" 2> /dev/null)
+    [ "${mem:-0}" -ge 100000 ] || stop "STOP: too little memory" "${mem:-?} kB, 128 MB needed"
+    find_disk || stop "STOP: no card found" "(256 or 512 MB)"
+    if [ -b "$DISK" ]; then size=$(cat "/sys/block/${DISK##*/}/size"); else size=$(($(wc -c < "$DISK") / 512)); fi
+    t=$(table_of)
+    if [ "$t" = "$STOCK_256" ] && [ "$size" -ge 501760 ]; then
+        STOCK_TABLE=$STOCK_256 NG_TABLE=$NG_256 CARD="256 MB"
+    elif [ "$t" = "$STOCK_512" ] && [ "$size" -ge 1000944 ]; then
+        STOCK_TABLE=$STOCK_512 NG_TABLE=$NG_512 CARD="512 MB"
+    else
+        stop "STOP: card not stock" "dual bank 256/512 MB"
+    fi
+    say "con-ng installer" "stock $CARD dual bank"
+
+    say "Checking the card" "reading all of it"
+    dd if="$DISK" of=/dev/null bs=65536 2> "$WORK/dd.err" || stop "STOP: card read error" "$(tail -1 "$WORK/dd.err" | cut -c1-24)"
+
+    # The stock firmware's FPGA design file: from the bank that runs, else the other.
+    say "Checking the card" "the FPGA design file"
+    bank=1
+    # The installer's own bank: the X15 kernel turns the loader's root= into x15.bank=N.
+    grep -q 'root=/dev/[hs]da5\|x15\.bank=2' "$CMDLINE" 2> /dev/null && bank=2
+    rm -f "$WORK/fpga.jam"
+    for b in $bank $((3 - bank)); do
+        p=$([ "$b" = 1 ] && echo 1 || echo 5)
+        set -- $(part "$p" "$STOCK_TABLE")
+        debugfs -R "dump $JAM_ROOT $WORK/fpga.jam" "$DISK?offset=$(($1 * 512))" > /dev/null 2>&1
+        [ "$(sha256sum < "$WORK/fpga.jam" 2> /dev/null | cut -d' ' -f1)" = "$JAM_SHA" ] && break
+        rm -f "$WORK/fpga.jam"
+    done
+    [ -s "$WORK/fpga.jam" ] || stop "STOP: no FPGA design" "(not the known file)"
+    # rev0 where the stock firmware has it (5.x), from either bank; none on 6.x, and none needed.
+    rm -f "$WORK/fpga0.jam"
+    for b in $bank $((3 - bank)); do
+        p=$([ "$b" = 1 ] && echo 1 || echo 5)
+        set -- $(part "$p" "$STOCK_TABLE")
+        debugfs -R "dump $JAM0_ROOT $WORK/fpga0.jam" "$DISK?offset=$(($1 * 512))" > /dev/null 2>&1
+        [ "$(sha256sum < "$WORK/fpga0.jam" 2> /dev/null | cut -d' ' -f1)" = "$JAM0_SHA" ] && break
+        rm -f "$WORK/fpga0.jam"
+    done
+
+    # The stock network settings (the running bank's): what con-ng will start with.
+    say "Checking the card" "the network settings"
+    set -- $(part 2 "$STOCK_TABLE")
+    www="$DISK?offset=$(($1 * 512))"
+    # The bank the stock firmware ran on (not the installer's) first; one-bank cards: /xml.
+    # (debugfs says nothing in its exit status: what it wrote is what counts.)
+    for d in "/$((3 - bank))/xml" "/$bank/xml" /xml; do
+        rm -f "$WORK/network.xml" "$WORK/time.xml" "$WORK/services.xml"
+        debugfs -R "dump $d/network.xml $WORK/network.xml" "$www" > /dev/null 2>&1
+        [ -s "$WORK/network.xml" ] || continue
+        debugfs -R "dump $d/time.xml $WORK/time.xml" "$www" > /dev/null 2>&1
+        debugfs -R "dump $d/services.xml $WORK/services.xml" "$www" > /dev/null 2>&1
+        break
+    done
+    netjson > "$WORK/network.json" 2> /dev/null || rm -f "$WORK/network.json"
+
+    net_up
+    fetch
+}
+
+# xml FILE TAG [N]: the text of the Nth (default 1st) <TAG>...</TAG> in FILE, on one line
+xml() { tr -d '\r\n' < "$1" 2> /dev/null | sed 's/<\/'"$2"'>/\n/g' | sed -n "${3:-1}"'s/.*<'"$2"'>//p' | head -1; }
+
+# netjson: the stock settings (network.xml, time.xml, services.xml) as con-ng's network.json
+netjson() {
+    [ -s "$WORK/network.xml" ] || return 1
+    tr -d '\r\n' < "$WORK/network.xml" | sed 's/<\/IFAC>/<\/IFAC>\n/g' > "$WORK/ifacs"
+    out='{'
+    h=$(xml "$WORK/network.xml" HOSTNAME | tr -cd 'A-Za-z0-9.-')
+    [ -n "$h" ] && out="$out\"hostname\": \"$h\", "
+    gw=$(xml "$WORK/network.xml" GATEWAY | tr -cd '0-9.')
+    gw_used=
+    n=1
+    for i in eth0 eth1; do
+        line=$(sed -n "${n}p" "$WORK/ifacs")
+        src=$(echo "$line" | sed -n 's/.*<SOURCE>\([a-z]*\)<\/SOURCE>.*/\1/p')
+        ip=$(echo "$line" | sed -n 's/.*<IPADDR>\([0-9.]*\)<\/IPADDR>.*/\1/p')
+        mask=$(echo "$line" | sed -n 's/.*<NETMASK>\([0-9.]*\)<\/NETMASK>.*/\1/p')
+        # A socket set static with no usable address or mask is left off (as the stock
+        # firmware would have it: it could not bring that address up either).
+        pre=
+        [ "$src" = static ] && ! pre=$(prefix "$mask") && src=off
+        case "$ip" in [0-9]*.[0-9]*.[0-9]*.[0-9]*) ;; *) [ "$src" = static ] && src=off ;; esac
+        case "$src" in
+        static)
+            # The stock firmware has one gateway: it goes with the first static socket.
+            g=
+            [ -n "$gw" ] && [ -z "${gw_used:-}" ] && g=", \"gateway\": \"$gw\"" && gw_used=1
+            out="$out\"$i\": {\"mode\": \"static\", \"address\": \"$ip/$pre\"$g}, " ;;
+        dhcp|bootp) out="$out\"$i\": {\"mode\": \"dhcp\"}, " ;;
+        *) out="$out\"$i\": {\"mode\": \"off\"}, " ;;
+        esac
+        n=2
+    done
+    # Both off (con-ng refuses it: nobody could reach the unit): eth0 by DHCP, its default.
+    case "$out" in
+    *'"eth0": {"mode": "off"}, "eth1": {"mode": "off"}, ') out=$(echo "$out" | sed 's/"eth0": {"mode": "off"}/"eth0": {"mode": "dhcp"}/') ;;
+    esac
+    dns=
+    for k in DNS1 DNS2 DNS3; do
+        v=$(xml "$WORK/network.xml" $k | tr -cd '0-9.:a-fA-F')
+        [ -n "$v" ] && dns="$dns${dns:+, }\"$v\""
+    done
+    out="$out\"dns\": [$dns], "
+    ntp=
+    for k in LOCALSERVER LOCALSERVER2 LOCALSERVER3 PUBLICSERVER; do
+        v=$(xml "$WORK/time.xml" $k | tr -cd 'A-Za-z0-9.:-')
+        [ -n "$v" ] && ntp="$ntp${ntp:+, }\"$v\""
+    done
+    out="$out\"ntp\": [$ntp], "
+    sl=$(xml "$WORK/services.xml" SYSSERVER | tr -cd 'A-Za-z0-9.:-')
+    out="$out\"syslog\": \"$sl\", \"trial\": \"stock\"}"
+    echo "$out"
+}
+
+prefix() { # dotted netmask -> prefix length; fails on anything but four octets, contiguous
+    p=0 n=0 end=
+    for o in $(echo "$1" | tr . ' '); do
+        n=$((n + 1))
+        if [ -n "$end" ]; then [ "$o" = 0 ] || return 1; continue; fi
+        case $o in
+        255) p=$((p + 8)) ;;
+        254) p=$((p + 7)) end=1 ;; 252) p=$((p + 6)) end=1 ;; 248) p=$((p + 5)) end=1 ;;
+        240) p=$((p + 4)) end=1 ;; 224) p=$((p + 3)) end=1 ;; 192) p=$((p + 2)) end=1 ;;
+        128) p=$((p + 1)) end=1 ;; 0) end=1 ;; *) return 1 ;;
+        esac
+    done
+    [ "$n" = 4 ] && [ "$p" -ge 1 ] && echo "$p"
+}
+
+# net_up: eth0 (the stock Eth1) or eth1 as the stock settings say, else by DHCP; DNS.
+net_up() {
+    [ "$SKIP_NET" = yes ] && return 0
+    say "Network" "bringing up"
+    ip link set lo up
+    for i in eth0 eth1; do
+        ip link set "$i" up 2> /dev/null || continue
+        t=0
+        while [ "$(cat "/sys/class/net/$i/carrier" 2> /dev/null)" != 1 ] && [ $t -lt 10 ]; do sleep 1; t=$((t + 1)); done
+        [ "$(cat "/sys/class/net/$i/carrier" 2> /dev/null)" = 1 ] || { ip link set "$i" down; continue; }
+        a=$(sed -n 's/.*"'"$i"'": {"mode": "static", "address": "\([0-9./]*\)".*/\1/p' "$WORK/network.json" 2> /dev/null)
+        if [ -n "$a" ]; then
+            ip addr add "$a" dev "$i"
+            g=$(sed -n 's/.*"'"$i"'": {[^}]*"gateway": "\([0-9.]*\)".*/\1/p' "$WORK/network.json")
+            [ -n "$g" ] && ip route add default via "$g"
+            sed -n 's/.*"dns": \[\([^]]*\)\].*/\1/p' "$WORK/network.json" | tr -d '" ' | tr ',' '\n' |
+                sed '/^$/d; s/^/nameserver /' > /etc/resolv.conf
+        else
+            udhcpc -i "$i" -n -q -t 5 -T 3 > /dev/null 2>&1 || { ip link set "$i" down; continue; }
+        fi
+        [ -s /etc/resolv.conf ] || echo "nameserver 1.1.1.1" > /etc/resolv.conf
+        return 0
+    done
+    stop "STOP: no network" "(no link or no address)"
+}
+
+get() { # NAME: from the release (the network, or SOURCE_DIR in tests) into WORK
+    if [ -n "$SOURCE_DIR" ]; then cp "$SOURCE_DIR/$1" "$WORK/${1##*/}" 2> /dev/null; return; fi
+    wget -q -T 60 -O "$WORK/${1##*/}" "$BASE/$1"
+}
+
+# fetch: the signed manifest, then each image, all checked: nothing on the card yet.
+fetch() {
+    say "Downloading" "the release manifest"
+    get latest/manifest && get latest/manifest.sig ||
+        stop "STOP: unable to download" "full version: manifest"
+    slc-verify "$(cat "$PUBKEY")" "$WORK/manifest" "$WORK/manifest.sig" > /dev/null 2>&1 ||
+        stop "STOP: bad signature" "on the release manifest"
+    # Format 2, and no other: the system is a SquashFS image as it is (format 1 had an ext2
+    # image in xz). The `update` line (con-update, for units that run con-ng) is not for here.
+    # Another format may be older or newer than this installer: both numbers are said, and
+    # which side is behind is not guessed.
+    first=$(head -1 "$WORK/manifest")
+    if [ "$first" != "con-ng-release 2" ]; then
+        fmt=${first#con-ng-release }
+        case "$first" in con-ng-release\ *) ;; *) fmt= ;; esac
+        case "$fmt" in '' | *[!0-9]* | ??????*) stop "STOP: unknown release" "installer takes format 2" ;; esac
+        echo "slc-installer: this installer installs release format 2; the release is format $fmt: use the installer published with that release"
+        stop "STOP: release format $fmt" "installer takes format 2"
+    fi
+    VERSION=$(sed -n 's/^version //p' "$WORK/manifest")
+    set -- $(sed -n 's/^kernel //p' "$WORK/manifest")
+    [ $# = 3 ] || stop "STOP: bad release" "manifest: kernel line"
+    K_NAME=$1 K_SIZE=$2 K_SHA=$3
+    set -- $(sed -n 's/^system //p' "$WORK/manifest")
+    [ $# = 3 ] || stop "STOP: bad release" "manifest: system line"
+    S_NAME=$1 S_SIZE=$2 S_SHA=$3
+    case "$VERSION$K_SIZE$S_SIZE" in *[!A-Za-z0-9.-]*|'') stop "STOP: bad release" "manifest: version, sizes" ;; esac
+    case "$K_SIZE$S_SIZE" in *[!0-9]*) stop "STOP: bad release" "manifest: sizes" ;; esac
+    set -- $(part 3 "$NG_TABLE")
+    [ "$K_SIZE" -le $(($2 * 512)) ] || stop "STOP: kernel too big" "for its partition"
+    # The system's room: its partition less the last 4096 bytes, con-ng's one-shot mark.
+    # (Partitions 1 and 5 are one size on every layout here.)
+    set -- $(part 1 "$NG_TABLE")
+    [ "$S_SIZE" -le $(($2 * 512 - 4096)) ] || stop "STOP: system too big" "for its partition"
+    [ "$S_SIZE" -gt 0 ] && [ $((S_SIZE % 512)) = 0 ] || stop "STOP: bad system image" "(not whole sectors)"
+    say "Downloading" "con-ng $VERSION kernel"
+    get "releases/$VERSION/$K_NAME" || stop "STOP: unable to download" "full version: kernel"
+    [ "$(wc -c < "$WORK/$K_NAME" | tr -d ' ')" = "$K_SIZE" ] || stop "STOP: download damaged" "(kernel size)"
+    [ "$(sha256sum < "$WORK/$K_NAME" | cut -d' ' -f1)" = "$K_SHA" ] || stop "STOP: download damaged" "(kernel checksum)"
+    # con-ng's kernel must be an uncompressed uImage: the SLC's U-Boot 1.1.5 cannot unpack a
+    # gzip kernel of its size (it panics at start, and on both banks: no way back).
+    kmagic=$(head -c 4 "$WORK/$K_NAME" | od -An -tx1 | tr -d ' \n')
+    kcomp=$(od -An -tu1 -j31 -N1 "$WORK/$K_NAME" | tr -d ' ')
+    [ "$kmagic" = 27051956 ] && [ "$kcomp" = 0 ] || stop "STOP: kernel not bootable" "(not an uncompressed uImage)"
+    say "Downloading" "con-ng $VERSION system"
+    get "releases/$VERSION/$S_NAME" || stop "STOP: unable to download" "full version: system"
+    [ "$(wc -c < "$WORK/$S_NAME" | tr -d ' ')" = "$S_SIZE" ] || stop "STOP: download damaged" "(system size)"
+    [ "$(sha256sum < "$WORK/$S_NAME" | cut -d' ' -f1)" = "$S_SHA" ] || stop "STOP: download damaged" "(system checksum)"
+    # A SquashFS image by its start (the installer mounts nothing: con-ng's kernel will).
+    [ "$(head -c 4 "$WORK/$S_NAME")" = hsqs ] || stop "STOP: bad system image" "(not SquashFS)"
+}
+
+# --- 2. The install ----------------------------------------------------------------------
+w() { # PART FILE: write FILE at partition PART's start
+    set -- $(part "$1" "$NG_TABLE") "$2"
+    dd if="$3" of="$DISK" bs=512 seek="$1" conv=notrunc,fsync 2> /dev/null
+}
+readsum() { # PART BYTES: SHA-256 of the first BYTES of partition PART
+    set -- $(part "$1" "$NG_TABLE") "$2"
+    dd if="$DISK" bs=512 skip="$1" count=$((($3 + 511) / 512)) 2> /dev/null | head -c "$3" | sha256sum | cut -d' ' -f1
+}
+dbg() { # IMG?offset CMD: debugfs, its errors are failures
+    err=$(debugfs -w -R "$2" "$1" 2>&1 > /dev/null | grep -v '^debugfs [0-9]')
+    [ -z "$err" ]
+}
+put() { # FS LOCAL PATH: a file, root's, mode 644
+    debugfs -w -R "rm $3" "$1" > /dev/null 2>&1
+    dbg "$1" "write $2 $3" && dbg "$1" "sif $3 mode 0100644" && dbg "$1" "sif $3 uid 0" && dbg "$1" "sif $3 gid 0"
+}
+fs() { set -- $(part "$1" "$NG_TABLE"); echo "$DISK?offset=$(($1 * 512))"; }
+
+bank() { # N: kernel and system of bank N (partitions 3+1 or 6+5), each read back
+    b=$1
+    if [ "$b" = 1 ]; then kp=3 rp=1; else kp=6 rp=5; fi
+    say "Installing bank $b" "kernel"
+    w $kp "$WORK/$K_NAME" && [ "$(readsum $kp "$K_SIZE")" = "$K_SHA" ] || broken "FAILED: bank $b kernel" "card half written"
+    # The system image as it is, and nothing into it afterwards.
+    say "Installing bank $b" "system"
+    w $rp "$WORK/$S_NAME" && [ "$(readsum $rp "$S_SIZE")" = "$S_SHA" ] || broken "FAILED: bank $b system" "card half written"
+}
+
+state() { # the state filesystem, with a journal: the FPGA design file, the stock network settings
+    say "Installing" "the settings"
+    set -- $(part 2 "$NG_TABLE")
+    # With a journal (MKFS_OPTS, tried in the checks). debugfs writes to it as to ext2: its
+    # journal is empty, it was never mounted.
+    # shellcheck disable=SC2086 # the options are words
+    mke2fs $MKFS_OPTS -E offset=$(($1 * 512)) "$DISK" $(($2 / 2)) > /dev/null 2>&1 ||
+        broken "FAILED: settings area" "card half written"
+    st=$(fs 2)
+    # (Checked before the first write too, mkfs_check; here it is the real one.)
+    case " $(debugfs -R stats "$st" 2> /dev/null | sed -n 's/^Filesystem features: *//p') " in
+    *" has_journal "*) ;;
+    *) broken "FAILED: settings area" "has no journal" ;;
+    esac
+    dbg "$st" "mkdir /fpga" && put "$st" "$WORK/fpga.jam" /fpga/multi1_rev1.jam || broken "FAILED: settings FPGA" "card half written"
+    if [ -s "$WORK/fpga0.jam" ]; then
+        put "$st" "$WORK/fpga0.jam" /fpga/multi1_rev0.jam || broken "FAILED: settings FPGA rev0" "card half written"
+    fi
+    if [ -s "$WORK/network.json" ]; then
+        dbg "$st" "mkdir /import" && put "$st" "$WORK/network.json" /import/network.json ||
+            broken "FAILED: network settings" "card half written"
+    fi
+    e2fsck -fn "$st" > /dev/null 2>&1 || broken "FAILED: settings area" "does not check clean"
+}
+
+install_ng() {
+    say "Installing con-ng $VERSION" "DO NOT POWER OFF"
+    sleep 3
+    printf 'label: dos\nunit: sectors\n' > "$WORK/table"
+    echo "$NG_TABLE" | while read -r n s z t; do echo "$n : start=$s, size=$z, type=$t"; done >> "$WORK/table"
+    sfdisk --quiet --no-reread --no-tell-kernel "$DISK" < "$WORK/table" > /dev/null 2>&1 ||
+        broken "FAILED: partition table" "card half written"
+    [ "$(table_of)" = "$NG_TABLE" ] || broken "FAILED: partition table" "does not read back"
+    bank 1
+    state
+    bank 2
+    sync
+    # At the end, all of it once more: both system images by their hash (the settings were
+    # checked as they were made, between the two).
+    say "Installing con-ng $VERSION" "the last check"
+    for p in 1 5; do
+        [ "$(readsum $p "$S_SIZE")" = "$S_SHA" ] || broken "FAILED: system check" "partition $p differs"
+    done
+    say "con-ng $VERSION installed" "starting it"
+    sleep 5
+    eval "$RESTART"
+}
+
+mkdir -p "$WORK"
+checks
+install_ng

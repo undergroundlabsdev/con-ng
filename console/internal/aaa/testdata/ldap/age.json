@@ -1,0 +1,18 @@
+[
+ {"what": "just confirmed", "confirmed": 1798200000, "ran": 0, "now": 1798200000, "hours": 24, "age": 0, "good": true},
+ {"what": "an hour, both counts", "confirmed": 1798200000, "ran": 3600, "now": 1798203600, "hours": 24, "age": 3600, "good": true},
+ {"what": "a second before the end", "confirmed": 1798200000, "ran": 86399, "now": 1798286399, "hours": 24, "age": 86399, "good": true},
+ {"what": "at the end", "confirmed": 1798200000, "ran": 86400, "now": 1798286400, "hours": 24, "age": 86400, "good": false},
+ {"what": "off for two days: the clock's count is the larger", "confirmed": 1798200000, "ran": 600, "now": 1798372800, "hours": 24, "age": 172800, "good": false},
+ {"what": "off for an hour", "confirmed": 1798200000, "ran": 600, "now": 1798204200, "hours": 24, "age": 4200, "good": true},
+ {"what": "the clock fell back to 1970: the running time alone", "confirmed": 1798200000, "ran": 7200, "now": 100, "hours": 24, "age": 7200, "good": true},
+ {"what": "at 1970, a day of running", "confirmed": 1798200000, "ran": 86400, "now": 86500, "hours": 24, "age": 86400, "good": false},
+ {"what": "the clock is behind the confirmation", "confirmed": 1798200000, "ran": 60, "now": 1798100000, "hours": 24, "age": 60, "good": true},
+ {"what": "the clock is years ahead: over", "confirmed": 1798200000, "ran": 60, "now": 1956000000, "hours": 168, "age": 157800000, "good": false},
+ {"what": "confirmed while the clock was not set, now it is", "confirmed": 0, "ran": 5000, "now": 1798200000, "hours": 24, "age": 5000, "good": true},
+ {"what": "a confirmation from 1970 in the file counts as none", "confirmed": 3000, "ran": 5000, "now": 1798200000, "hours": 24, "age": 5000, "good": true},
+ {"what": "the clock was set back a little: the running time is the larger", "confirmed": 1798200000, "ran": 4000, "now": 1798203000, "hours": 1, "age": 4000, "good": false},
+ {"what": "a running time below nothing is none", "confirmed": 1798200000, "ran": -5, "now": 1798200000, "hours": 1, "age": 0, "good": true},
+ {"what": "0 hours", "confirmed": 1798200000, "ran": 0, "now": 1798200000, "hours": 0, "age": 0, "good": false},
+ {"what": "a week", "confirmed": 1798200000, "ran": 604799, "now": 1798804799, "hours": 168, "age": 604799, "good": true}
+]

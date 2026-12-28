@@ -43,9 +43,9 @@ func certCommand(cfg config, args []string, in io.Reader, msg io.Writer) error {
 	case len(args) == 1 && args[0] == "install":
 		return certInstall(cfg.state, in, time.Now(), msg)
 	case len(args) == 1 && args[0] == "show":
-		return certShow(cfg.state, time.Now(), msg)
+		return certShow(cfg.state, time.Now(), cfg.answers(msg))
 	}
-	return errors.New("cert install (the private key and the full chain, PEM, on standard input) | cert show")
+	return errors.New("usage: con-cert show | install (the private key and the full chain, PEM, on standard input)")
 }
 
 // certInstall reads a private key and a certificate chain (PEM blocks, in any order, the

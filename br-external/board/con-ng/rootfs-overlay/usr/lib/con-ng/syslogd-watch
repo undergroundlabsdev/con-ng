@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# shellcheck shell=sh
+# A syslogd that hangs: another one started in its place. Read in by console-sync (both makes, the
+# same file) and net-apply; tests/test_syslogd_watch.sh.
+#
+# Whoever writes to the log waits a second at most for a syslogd that takes nothing (the C library:
+# patches/musl), but its lines are lost. log_watch asks every 5th round (about 10 s) whether it takes
+# any (log-ask). When three questions in a row found no room, over 20 s or more (30 to 35 s after it
+# hung), syslogd_again (the caller's) ends it and starts another, which gets the socket's name, and one
+# ALERT says for how long nothing was logged at most: since the last question that was answered. One that is slow, or
+# flooded, or waits for the name of its server to be looked up, takes some within that time and is
+# let be. If the new one hangs too, the next comes after 5 minutes, then an hour: one that cannot be killed
+# stays (state D), and they must not pile up. One that was stopped has no pid file and is let be.
+LOGASK=${CON_NG_LOG_ASK:-/usr/libexec/con-ng/log-ask}
+
+# syslogd_end PIDFILE: syslogd told to end (start-stop-daemon --stop has); one that does not within a
+# second is killed. True once its pid file is gone and another one can start, whatever became of it.
+# Call syslogd_pid PIDFILE before the first word to it.
+syslogd_pid() {
+    ld_pid=""
+    { read -r ld_pid < "$1"; } 2> /dev/null
+    case "$ld_pid" in *[!0-9]*) ld_pid="" ;; esac
+}
+syslogd_runs() {
+    ld_c=""
+    [ -n "$ld_pid" ] && { read -r ld_c < "${CON_NG_PROC:-/proc}/$ld_pid/comm"; } 2> /dev/null
+    [ "$ld_c" = syslogd ]
+}
+syslogd_end() {
+    ld_n=0
+    while syslogd_runs && [ $ld_n -lt 20 ]; do
+        [ $ld_n != 10 ] || "${CON_NG_KILL:-kill}" -KILL "$ld_pid" 2> /dev/null
+        sleep 0.1 2> /dev/null
+        ld_n=$((ld_n + 1))
+    done
+    rm -f "$1" # one that is still there would keep start-stop-daemon from starting another
+}
+
+lw_turn=0  # rounds
+lw_ok=""   # when the log last took something, or was first asked
+lw_from="" # when it first did not since,
+lw_n=0     # and how often in a row
+lw_miss="" # it took nothing since: "slow", or "again": and another syslogd was started
+lw_last="" # when that was
+lw_hold=30 # seconds until the next one may be
+log_watch() {
+    lw_turn=$((lw_turn + 1))
+    [ $((lw_turn % 5)) = 1 ] || return 0
+    [ -s "$SYSLOGD_PID" ] && [ -x "$LOGASK" ] || { lw_ok=""; lw_n=0; return 0; }
+    if "$LOGASK"; then log_takes; return 0; fi
+    lw_t=$(now)
+    lw_miss=${lw_miss:-slow}
+    [ -n "$lw_ok" ] || lw_ok=$lw_t
+    [ $lw_n != 0 ] || lw_from=$lw_t
+    lw_n=$((lw_n + 1))
+    [ -z "$lw_last" ] || [ $((lw_t - lw_last)) -lt 7200 ] || lw_last=""
+    [ -n "$lw_last" ] || lw_hold=30
+    [ $lw_n -ge 3 ] && [ $((lw_t - lw_from)) -ge 20 ] && [ $((lw_t - ${lw_last:-0})) -ge $lw_hold ] || return 0
+    syslogd_pid "$SYSLOGD_PID"
+    syslogd_runs || return 0 # it has ended: others_alive sees to that
+    syslogd_again
+    lw_miss=again
+    lw_last=$lw_t
+    case $lw_hold in 30) lw_hold=300 ;; *) lw_hold=3600 ;; esac
+    for lw_i in 1 2 3 4 5 6 7 8 9 10; do # until it has its socket
+        "$LOGASK"
+        case $? in 0) log_takes; return 0 ;; 1) return 0 ;; esac
+        sleep 0.1 2> /dev/null
+    done
+}
+log_takes() {
+    lw_t=$(now)
+    case $lw_miss in
+    again) logger -t console -p user.warning "ALERT syslogd hung: for at most $((lw_t - lw_ok)) s nothing was logged, then another one was started" ;;
+    slow) logger -t console "syslogd took nothing for a while in the last $((lw_t - ${lw_ok:-$lw_t})) s: lines may be missing" ;;
+    esac
+    lw_miss=""
+    lw_n=0
+    lw_ok=$lw_t
+}

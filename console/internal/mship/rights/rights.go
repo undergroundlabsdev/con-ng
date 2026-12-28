@@ -93,14 +93,32 @@ func LevelOn(v *store.View, userID, branchID string) Level {
 	if !ok {
 		return None
 	}
-	return levelFor(v, u.Groups, branchID)
+	return levelFor(v.Branch, u.Groups, branchID)
 }
 
-func levelFor(v *store.View, groups []string, branchID string) Level {
+// Tree is the branches of one look at the database, to ask for many levels without reading them
+// from it each time.
+type Tree map[string]store.Branch
+
+// NewTree is the tree as v has it.
+func NewTree(v *store.View) Tree {
+	t := Tree{}
+	for _, b := range v.Branches() {
+		t[b.ID] = b
+	}
+	return t
+}
+
+// Level is LevelOn for somebody in these groups.
+func (t Tree) Level(groups []string, branchID string) Level {
+	return levelFor(func(id string) (store.Branch, bool) { b, ok := t[id]; return b, ok }, groups, branchID)
+}
+
+func levelFor(branch func(id string) (store.Branch, bool), groups []string, branchID string) Level {
 	best := None
 	id := branchID
 	for i := 0; id != "" && i < maxDepth; i++ {
-		b, ok := v.Branch(id)
+		b, ok := branch(id)
 		if !ok {
 			break
 		}
@@ -141,7 +159,7 @@ func VisibleChildren(v *store.View, userID, branchID string) (branches []store.B
 		if depth > maxDepth {
 			return false
 		}
-		if levelFor(v, u.Groups, id) > None {
+		if levelFor(v.Branch, u.Groups, id) > None {
 			return true
 		}
 		for _, c := range children[id] {
@@ -156,7 +174,7 @@ func VisibleChildren(v *store.View, userID, branchID string) (branches []store.B
 			branches = append(branches, byID[c])
 		}
 	}
-	if levelFor(v, u.Groups, branchID) > None {
+	if levelFor(v.Branch, u.Groups, branchID) > None {
 		for _, d := range v.Devices() {
 			if d.Branch == branchID {
 				devices = append(devices, d)

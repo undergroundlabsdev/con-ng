@@ -1,0 +1,111 @@
+syslog: a syslogd that takes nothing does not hold up the program
+
+/dev/log is a datagram socket with room for some ten lines. syslog() waited
+without limit for room, so with a syslogd that hangs every login hung (sshd,
+PAM, BusyBox's login), and with BusyBox's logger the restart, the factory reset
+and the start of whatever pipes its words there.
+
+Now it waits for a second, once: after that a line that is not taken at once is
+lost, until one is taken again; before that one comes how many are missing. A
+refused line is tried on a new connection, as another syslogd may have the
+socket's name by then, the old one still there.
+
+--- a/src/misc/syslog.c
++++ b/src/misc/syslog.c
+@@ -1,5 +1,6 @@
+ #include <stdarg.h>
+ #include <sys/socket.h>
++#include <sys/time.h>
+ #include <stdio.h>
+ #include <unistd.h>
+ #include <syslog.h>
+@@ -19,6 +20,8 @@
+ static int log_facility = LOG_USER;
+ static int log_mask = 0xff;
+ static int log_fd = -1;
++static unsigned log_lost; /* lines since the last that was taken in time, */
++static pid_t log_loser;   /* by this process */
+ volatile int *const __syslog_lockptr = lock;
+ 
+ int setlogmask(int maskpri)
+@@ -52,7 +55,10 @@
+ static void __openlog()
+ {
+ 	log_fd = socket(AF_UNIX, SOCK_DGRAM|SOCK_CLOEXEC, 0);
+-	if (log_fd >= 0) connect(log_fd, (void *)&log_addr, sizeof log_addr);
++	if (log_fd >= 0) {
++		setsockopt(log_fd, SOL_SOCKET, SO_SNDTIMEO, &(struct timeval){ .tv_sec = 1 }, sizeof(struct timeval));
++		connect(log_fd, (void *)&log_addr, sizeof log_addr);
++	}
+ }
+ 
+ void openlog(const char *ident, int opt, int facility)
+@@ -82,6 +88,40 @@
+ 	return e==ECONNREFUSED || e==ECONNRESET || e==ENOTCONN || e==EPIPE;
+ }
+ 
++static int log_try(const char *buf, int l, int flags)
++{
++	int r = send(log_fd, buf, l, flags);
++	if (r < 0 && is_lost_conn(errno) && !connect(log_fd, (void *)&log_addr, sizeof log_addr))
++		r = send(log_fd, buf, l, flags);
++	return r;
++}
++
++/* A syslogd that hangs takes nothing: that is waited for once, for a second, then not again
++ * until it takes a line, which says how many are missing. By then another one may have the
++ * name. hlen is the length of the line's head. */
++static int log_send(const char *buf, int hlen, int l)
++{
++	char miss[256];
++	int r, flags = log_lost ? MSG_DONTWAIT : 0, again = 1;
++	if (log_lost && log_loser != getpid()) log_lost = 0; /* a child: its parent says that */
++retry:
++	r = 0;
++	if (log_lost) {
++		r = snprintf(miss, sizeof miss, "%.*s%u line%s missing here: the system's log took none\n",
++			hlen < 150 ? hlen : 150, buf, log_lost, log_lost == 1 ? " is" : "s are");
++		r = log_try(miss, r, flags);
++		if (r >= 0) log_lost = 0;
++	}
++	if (r >= 0) r = log_try(buf, l, flags);
++	if (r < 0 && (errno == EAGAIN || errno == EINTR)) { /* a signal ends the wait too */
++		flags = MSG_DONTWAIT;
++		if (again-- && !connect(log_fd, (void *)&log_addr, sizeof log_addr)) goto retry;
++		log_lost++;
++		log_loser = getpid();
++	}
++	return r;
++}
++
+ static void _vsyslog(int priority, const char *message, va_list ap)
+ {
+ 	char timebuf[16];
+@@ -91,7 +131,7 @@
+ 	int errno_save = errno;
+ 	int pid;
+ 	int l, l2;
+-	int hlen;
++	int hlen, text;
+ 	int fd;
+ 
+ 	if (log_fd < 0) __openlog();
+@@ -105,16 +145,14 @@
+ 	pid = (log_opt & LOG_PID) ? getpid() : 0;
+ 	l = snprintf(buf, sizeof buf, "<%d>%s %n%s%s%.0d%s: ",
+ 		priority, timebuf, &hlen, log_ident, "["+!pid, pid, "]"+!pid);
++	text = l;
+ 	errno = errno_save;
+ 	l2 = vsnprintf(buf+l, sizeof buf - l, message, ap);
+ 	if (l2 >= 0) {
+ 		if (l2 >= sizeof buf - l) l = sizeof buf - 1;
+ 		else l += l2;
+ 		if (buf[l-1] != '\n') buf[l++] = '\n';
+-		if (send(log_fd, buf, l, 0) < 0 && (!is_lost_conn(errno)
+-		    || connect(log_fd, (void *)&log_addr, sizeof log_addr) < 0
+-		    || send(log_fd, buf, l, 0) < 0)
+-		    && (log_opt & LOG_CONS)) {
++		if (log_send(buf, text, l) < 0 && (log_opt & LOG_CONS)) {
+ 			fd = open("/dev/console", O_WRONLY|O_NOCTTY|O_CLOEXEC);
+ 			if (fd >= 0) {
+ 				dprintf(fd, "%.*s", l-hlen, buf+hlen);

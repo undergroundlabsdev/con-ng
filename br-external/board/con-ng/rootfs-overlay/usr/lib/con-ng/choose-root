@@ -4,8 +4,9 @@
 # when the command line says x15.bank=1, the bank U-Boot started; else partition 5), or the
 # copy in RAM that came with the kernel. Prints one line and exits 0:
 #
-#   card            partition 5 holds this project's root filesystem; it is left mounted
-#                   read-only on the mount point, for the caller to switch to
+#   card            the partition holds this project's system (a SquashFS image, or an
+#                   ext2 one of before 2026-12-09); it is left mounted read-only on the
+#                   mount point, for the caller to switch to
 #   ram:no-card     the partition never appeared
 #   ram:unreadable  it could not be mounted
 #   ram:not-ours    it holds something else (the vendor's bank 2 system):
@@ -21,8 +22,9 @@
 # The probe is a second net, for damage of any other kind.
 #
 # In every ram: case the partition is unmounted again. In the ram:requested case the SSH
-# host key on the card, if there is one, is copied first, so the unit answers with the same
-# key from RAM.
+# host key in the card's image, if it has one (an ext2 image), is copied first, so the unit
+# answers with the same key from RAM. A SquashFS image carries none and nothing is copied:
+# the unit's key is on the settings, and sshd's start takes it from there as at every start.
 #
 # The surroundings come from variables so that tests/test_choose_root.sh can replace them.
 cmdline=${CON_NG_CMDLINE:-/proc/cmdline}
@@ -30,7 +32,10 @@ part1=${CON_NG_PART1:-/dev/sda1}
 part5=${CON_NG_PART5:-/dev/sda5}
 mnt=${CON_NG_MNT:-/mnt/card}
 wait=${CON_NG_WAIT:-10}
-mount=${CON_NG_MOUNT:-mount -t ext2 -o ro}
+# The system is a SquashFS image; one of before 2026-12-09 (or the vendor's system, which
+# is then found not to be ours) is ext2.
+mount_card() { mount -t squashfs -o ro "$1" "$2" 2> /dev/null || mount -t ext2 -o ro "$1" "$2"; }
+mount=${CON_NG_MOUNT:-mount_card}
 umount=${CON_NG_UMOUNT:-umount}
 etc=${CON_NG_ETC:-/etc}
 probe=${CON_NG_PROBE:-}

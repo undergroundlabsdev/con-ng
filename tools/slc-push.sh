@@ -3,7 +3,7 @@
 # Take an image from the build VM and put it on the SLC16, from the workstation.
 #
 # Usage: slc-push.sh kernel UNIT            uImage-uncompressed -> partition 6 (con-update)
-#        slc-push.sh rootfs UNIT            rootfs.ext2 -> partition 5 (con-update); the
+#        slc-push.sh rootfs UNIT            rootfs.squashfs -> partition 5 (con-update); the
 #                                           unit must not be running from it (RAM, or bank 1)
 #        slc-push.sh kernel1|rootfs1 UNIT   the same to bank 1 (partitions 3 and 1), on a card
 #                                           with this system on both banks: the deliberate
@@ -13,9 +13,14 @@
 #        slc-push.sh kexec [--rescue] UNIT  vmlinux -> RAM, and start it with kexec;
 #                                           --rescue adds x15.rescue (stay in RAM)
 #
-# To install a build: ram, then kernel, then rootfs, then restart the unit. kexec tries a
+# To install a build: kernel1 and rootfs1 on a unit running bank 2 (or kernel and rootfs on one
+# running bank 1), then "con-update boot 1" (or 2) and "con-power restart" on the unit. con-update
+# refuses while the unit's start is not confirmed, and refuses the bank it runs from: with one
+# bank only, ram, then rootfs, then "con-update no-way-back" on the unit, then kernel. kexec tries a
 # kernel without writing the card, but on 2026-12-02 two kexec starts in nine failed and one
-# left the unit hung until it was switched off and on: do not use it with nobody at the unit.
+# left the unit hung until it was switched off and on: do not use it with nobody at the unit. A kernel tried
+# that way is not the bank's own: boot-confirm takes the start for the boot loader's mixed one and restarts the unit
+# after about a minute, unless someone is on its serial console or an administrator's SSH shell is open.
 #
 # kexec-tools wants a device tree for the next kernel and this kernel has none to copy, so
 # it is given the empty one that is in the image (/usr/lib/con-ng/kexec-empty.dtb).
@@ -45,7 +50,7 @@ if [ "$kind" = kexec ] && [ "${1:-}" = --rescue ]; then extra=" x15.rescue"; shi
 UNIT=$1
 case "$kind" in
 kernel | kernel1) file=uImage-uncompressed ;;
-rootfs | rootfs1) file=rootfs.ext2 ;;
+rootfs | rootfs1) file=rootfs.squashfs ;;
 kexec) file=vmlinux ;;
 ram) file= ;;
 *) usage ;;

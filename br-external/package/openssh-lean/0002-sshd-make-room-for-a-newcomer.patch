@@ -1,0 +1,274 @@
+sshd: a newcomer gets the place of one that does not log in
+
+MaxStartups bounds the connections that have not logged in, and with them the
+memory they take. All its places taken, everybody new was refused: a handful
+of addresses that connect and never log in kept administrators out of port 22
+for as long as they liked. sshd's own settings cannot help: a shorter
+LoginGraceTime is too short for silent login servers, and penalties that would
+matter to such an address would also bar an administrator who mistyped.
+
+With this, all places taken, one of those who have not logged in goes for the
+newcomer (make_room, which has the rule; MaxStartups should then have no "begin"
+of its own). The number of places, PerSourceMaxStartups, the penalties, the
+time to log in and the checks of a login are as they were, and so is privilege
+separation: only the listener has changed.
+
+A new OpenSSH: nothing here is upstream. If the patch no longer applies the
+build stops; "make ssh-flood" builds this source with the patches and floods
+it. What it relies on: children[] and child_close() in sshd.c, the "auth done"
+byte 001 from sshd-session, setsid() in the forked child, and the children[]
+of srclimit.c.
+
+--- a/srclimit.c
++++ b/srclimit.c
+@@ -195,6 +195,110 @@
+ 	}
+ }
+ 
++/* con-ng: the block of addresses that addr is counted with. */
++static int
++srclimit_block(const struct xaddr *addr, struct xaddr *block)
++{
++	return srclimit_mask_addr(addr,
++	    addr->af == AF_INET ? ipv4_masklen : ipv6_masklen, block);
++}
++
++/*
++ * con-ng: how many connections that have not logged in addr has now,
++ * max_persource when it may have no more or that is not known.
++ */
++int
++srclimit_held(const struct xaddr *addr)
++{
++	struct xaddr block;
++	int i, count = 0;
++
++	if (children == NULL || srclimit_block(addr, &block) != 0)
++		return max_persource;
++	for (i = 0; i < max_children; i++) {
++		if (children[i].id != -1 &&
++		    addr_cmp(&children[i].addr, &block) == 0)
++			count++;
++	}
++	return count < max_persource ? count : max_persource;
++}
++
++/* con-ng: the last addresses somebody has logged in from, newest first. */
++static struct xaddr known[8];
++static int nknown;
++
++int
++srclimit_known(const struct xaddr *addr)
++{
++	struct xaddr block;
++	int i;
++
++	if (srclimit_block(addr, &block) != 0)
++		return 0;
++	for (i = 0; i < nknown; i++) {
++		if (addr_cmp(&known[i], &block) == 0)
++			return 1;
++	}
++	return 0;
++}
++
++void
++srclimit_logged_in(const struct xaddr *addr)
++{
++	struct xaddr block;
++	int i;
++
++	if (srclimit_block(addr, &block) != 0)
++		return;
++	for (i = 0; i < nknown && addr_cmp(&known[i], &block) != 0; i++)
++		;
++	if (i == nknown) {
++		if (nknown < (int)(sizeof(known) / sizeof(known[0])))
++			nknown++;
++		else
++			i--;
++	}
++	memmove(known + 1, known, i * sizeof(known[0]));
++	known[0] = block;
++}
++
++/*
++ * con-ng: the last addresses that had to give a place up, and when. One of
++ * them gets nobody else's for a while (make_room): so many addresses that all
++ * want the next place, over and over, leave it to one that comes once.
++ */
++static struct {
++	struct xaddr addr;
++	double when;	/* 0: none */
++} out[256];
++static u_int nextout;
++
++int
++srclimit_had_turn(const struct xaddr *addr, double secs)
++{
++	struct xaddr block;
++	double since = monotime_double() - secs;
++	u_int i;
++
++	if (srclimit_block(addr, &block) != 0)
++		return 1;
++	for (i = 0; i < sizeof(out) / sizeof(out[0]); i++) {
++		if (out[i].when != 0 && out[i].when > since &&
++		    addr_cmp(&out[i].addr, &block) == 0)
++			return 1;
++	}
++	return 0;
++}
++
++void
++srclimit_turned_out(const struct xaddr *addr)
++{
++	if (srclimit_block(addr, &out[nextout].addr) != 0)
++		return;
++	out[nextout].when = monotime_double();
++	nextout = (nextout + 1) % (sizeof(out) / sizeof(out[0]));
++}
++
+ static int
+ penalty_addr_cmp(struct penalty *a, struct penalty *b)
+ {
+--- a/srclimit.h
++++ b/srclimit.h
+@@ -21,6 +21,11 @@
+     struct per_source_penalty *, const char *);
+ int	srclimit_check_allow(int, int);
+ void	srclimit_done(int);
++int	srclimit_held(const struct xaddr *);
++int	srclimit_known(const struct xaddr *);
++void	srclimit_logged_in(const struct xaddr *);
++int	srclimit_had_turn(const struct xaddr *, double);
++void	srclimit_turned_out(const struct xaddr *);
+ 
+ #define SRCLIMIT_PENALTY_NONE			0
+ #define SRCLIMIT_PENALTY_CRASH			1
+--- a/sshd.c
++++ b/sshd.c
+@@ -172,6 +172,7 @@
+ 	pid_t pid;
+ 	struct xaddr addr;
+ 	int have_addr;
++	double since;		/* con-ng: when it was accepted */
+ 	int status, have_status;
+ 	struct sshbuf *config;
+ 	struct sshbuf *keys;
+@@ -246,6 +247,7 @@
+ 	}
+ 	child->pipefd = pipefd;
+ 	child->early = 1;
++	child->since = monotime_double();
+ 	if ((child->config = sshbuf_fromb(config)) == NULL)
+ 		fatal_f("sshbuf_fromb failed");
+ 	/* record peer address, if available */
+@@ -579,6 +581,87 @@
+ }
+ 
+ /*
++ * con-ng: every place of MaxStartups is taken: one of those who have not
++ * logged in goes, if there is one, for the newcomer on sock. That is
++ *  - one of an address that has at least two more places than the newcomer's,
++ *    the oldest of the address that has the most;
++ *  - else, for an address that has none, the oldest one that has had
++ *    STARTUP_KEEP_SECS, but not if the newcomer's address had to go itself in
++ *    the last STARTUP_TURN_SECS. Neither time counts when somebody has
++ *    logged in from the newcomer's address before.
++ * One from an address somebody has logged in from before goes by the first
++ * rule only, and after all the others: its password may have to wait for
++ * silent login servers for longer than STARTUP_KEEP_SECS.
++ * It leaves with the penalty of a failed login, which it can have earned.
++ * Returns 1 if there is room now.
++ */
++#define STARTUP_KEEP_SECS 20
++#define STARTUP_TURN_SECS 180
++
++static int
++make_room(int sock)
++{
++	static struct log_ratelimit_ctx rl;
++	static int init_done;
++	struct early_child *child, *victim = NULL;
++	struct sockaddr_storage from;
++	socklen_t fromlen = sizeof(from);
++	struct xaddr addr;
++	struct pollfd pfd;
++	double now = monotime_double();
++	int i, mine, held, friend, known, turn, most = 0, spare = 0;
++	u_int nothers;
++
++	if (getpeername(sock, (struct sockaddr *)&from, &fromlen) != 0 ||
++	    addr_sa_to_xaddr((struct sockaddr *)&from, fromlen, &addr) != 0 ||
++	    (mine = srclimit_held(&addr)) >= options.per_source_max_startups)
++		return 0;
++	friend = srclimit_known(&addr);
++	turn = srclimit_had_turn(&addr, STARTUP_TURN_SECS);
++	for (i = 0; i < options.max_startups; i++) {
++		child = &(children[i]);
++		/* (early: it has our listening sockets still) */
++		if (child->pipefd == -1 || child->pid <= 0 || child->early ||
++		    child->have_status || !child->have_addr)
++			continue;
++		/* (it has something to say: perhaps that it has logged in) */
++		pfd.fd = child->pipefd;
++		pfd.events = POLLIN;
++		if (poll(&pfd, 1, 0) != 0)
++			continue;
++		held = srclimit_held(&child->addr);
++		known = srclimit_known(&child->addr);
++		if (held < mine + 2 && (mine != 0 || known ||
++		    ((turn || now - child->since < STARTUP_KEEP_SECS) &&
++		    !friend)))
++			continue;
++		if (victim != NULL && (known != spare ? known :
++		    held != most ? held < most : child->since >= victim->since))
++			continue;
++		victim = child;
++		most = held;
++		spare = known;
++	}
++	if (victim == NULL)
++		return 0;
++
++	if (!init_done) {
++		init_done = 1;
++		log_ratelimit_init(&rl, 4, 60, 20, 5*60);
++	}
++	if (!log_ratelimit(&rl, time(NULL), NULL, &nothers))
++		logit("no place left: %s, not logged in for %.0f s, has to go",
++		    victim->id, now - victim->since);
++	/* It leads a process group of its own: its helpers go with it. */
++	if (kill(-victim->pid, SIGTERM) == -1)
++		kill(victim->pid, SIGTERM);
++	srclimit_turned_out(&victim->addr);
++	srclimit_penalise(&victim->addr, SRCLIMIT_PENALTY_AUTHFAIL);
++	child_close(victim, 1, 0);
++	return 1;
++}
++
++/*
+  * Check whether connection should be accepted by MaxStartups or for penalty.
+  * Returns 0 if the connection is accepted. If the connection is refused,
+  * returns 1 and attempts to send notification to client.
+@@ -610,7 +693,8 @@
+ 		rl = &ratelimit_penalty;
+ 	} else {
+ 		/* MaxStartups */
+-		if (!should_drop_connection(startups) &&
++		if ((!should_drop_connection(startups) ||
++		    (startups >= options.max_startups && make_room(sock))) &&
+ 		    srclimit_check_allow(sock, notify_pipe) == 1)
+ 			return 0;
+ 		reason = "MaxStartups";
+@@ -1107,6 +1191,9 @@
+ 					debug2_f("child %lu for %s auth done",
+ 					    (long)children[i].pid,
+ 					    children[i].id);
++					if (children[i].have_addr)
++						srclimit_logged_in(
++						    &children[i].addr);
+ 					child_close(&(children[i]), 1, 0);
+ 				} else {
+ 					error_f("unexpected message 0x%02x "

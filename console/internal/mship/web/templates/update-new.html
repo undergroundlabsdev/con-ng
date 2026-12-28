@@ -1,0 +1,46 @@
+{{template "head" .Title}}
+<body class="admin">
+{{template "top" .}}
+<main>
+<nav class="path" aria-label="Path"><a href="/updates">Updates</a> <span class="sep">›</span> {{.Image.Label}}</nav>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<h2>Update units to {{.Image.Label}}</h2>
+<p>For the {{family .Image.Family}}.{{range .Image.Parts}} SHA-256 of the {{.Kind}}: <code>{{.SHA256}}</code>.{{end}}</p>
+{{if not .Image.Knows}}<p class="warn">This version does not know updates from mothership: it cannot report that it runs. The update of the first unit ends as "has not reported back" after an hour, also when it went well. Such a version has no limit of its own either: if it starts without a working login, it stays so until hands restart it.</p>{{end}}
+<form method="post" action="/updates">
+<input type="hidden" name="image" value="{{.Image.ID}}">
+<table class="ports">
+<thead><tr><th>Update</th><th>First</th><th>Unit</th><th>Version now</th><th>Branch</th><th></th></tr></thead>
+<tbody>
+{{range .Units}}<tr><td>{{if not .Why}}<input type="checkbox" name="unit" value="{{.ID}}" aria-label="Update {{.Name}}"{{if .Chosen}} checked{{end}}>{{end}}</td><td>{{if not .Why}}<input type="radio" name="first" value="{{.ID}}" aria-label="{{.Name}} goes first"{{if .First}} checked{{end}}>{{end}}</td><td><a href="/d/{{.ID}}">{{.Name}}</a></td><td>{{.Version}}</td><td>{{.Branch}}</td><td class="dim">{{if .Why}}not offered: {{.Why}}{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+<div class="newform">
+<label>Restarts from (UTC) <input type="datetime-local" name="from" value="{{.From}}" required></label>
+<label>until (UTC) <input type="datetime-local" name="until" value="{{.Until}}" required></label>
+<p class="dim">It is {{.Now}} now. The image may be sent before. After the end nothing more is restarted.</p>
+<label class="check"><input type="checkbox" name="idle" value="yes"{{if .Idle}} checked{{end}}> Wait for people: not while somebody is on a port, a system or a USB console</label>
+<label>The first unit has to run well for (minutes) <input type="number" name="settle" min="10" max="1440" value="{{.Settle}}" required></label>
+<label>Then restart at a time <input type="number" name="at_once" min="1" max="{{.MaxAtOnce}}" value="{{.AtOnce}}" required></label>
+</div>
+<h3>What can happen</h3>
+<ul>
+<li>Each unit restarts: its consoles are away for some minutes, and every session on its ports ends.</li>
+<li>From the moment the image is sent, before any restart: if the image cannot read encrypted logins, the unit's saved passwords are kept <strong>in clear</strong> on it.{{if .IM4248}} If the update is dropped, they are encrypted again.{{else}} They stay so until that bank gets an image that can read them.{{end}}</li>
+{{if .IM4248}}<li><strong>A power cut while the flash is written can leave a unit that does not start</strong> and needs hands. If the writing fails, the unit must not be restarted nor switched off until an image is written.</li>
+<li>The version that runs now is kept on the unit's internal drive and is started if the new one does not start well, until the new one is confirmed. If the new image does not get as far as its first script, nothing helps but hands.</li>
+<li>The first unit starts the new version from its drive once, before its flash is written. That does not prove the start from the flash.</li>
+{{else}}<li>The version that runs now stays in the other bank. If the new one does not start well, the unit goes back to it by itself after four starts.</li>
+{{end}}<li>A unit that runs well after the update but does not reach mothership keeps the new version, and is reported as failed.</li>
+<li>At the first failure the update stops: no further unit is sent anything or restarted.</li>
+</ul>
+<div class="newform">
+<label class="check"><input type="checkbox" name="confirm" value="yes" required> I have read this</label>
+<label>Your password <input type="password" name="password" autocomplete="current-password" required></label>
+{{if .Code}}<label>TOTP code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+{{end}}<button class="danger" type="submit">Start the update</button>
+</div>
+</form>
+</main>
+</body>
+</html>

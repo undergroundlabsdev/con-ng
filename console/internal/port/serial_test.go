@@ -272,3 +272,82 @@ func TestSimReopen(t *testing.T) {
 		t.Errorf("after Reopen: %q, %v", buf[:n], err)
 	}
 }
+
+// A pseudo-terminal keeps to 8 data bits without parity whatever it is told, as a USB
+// adapter's driver may: an adapter's port says so and keeps what it had, a serial port's
+// (whose driver is ours) does not look.
+func TestAdapterSaysWhatTheDriverRefused(t *testing.T) {
+	m, slave := ptyPair(t)
+	p, err := OpenAdapter(slave, Default)()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	odd := Settings{Baud: 19200, DataBits: 7, Parity: "E", StopBits: 1}
+	if err := p.SetSettings(odd); err == nil || err.Error() != "the adapter does not take 19200 7E1" {
+		t.Errorf("%v", err)
+	}
+	if p.Settings() != Default || termiosOf(t, slave).Cflag&unix.CBAUD != unix.B9600 {
+		t.Errorf("the old settings did not stay: %v", p.Settings())
+	}
+	fast := Settings{Baud: 115200, DataBits: 8, Parity: "N", StopBits: 2, RTSCTS: true}
+	if err := p.SetSettings(fast); err != nil || p.Settings() != fast {
+		t.Error(err, p.Settings())
+	}
+	m.Write([]byte("hi"))
+	readWithin(t, p, "hi")
+	if _, err := OpenAdapter(slave, odd)(); err == nil {
+		t.Error("opened with settings the driver refused")
+	}
+	if s, err := OpenSerial(slave, odd)(); err != nil {
+		t.Error(err)
+	} else {
+		s.Close()
+	}
+}
+
+// A USB device's own console has no DTR line; a pseudo-terminal has no modem lines at all,
+// and says so at once.
+func TestDropDTR(t *testing.T) {
+	for path, want := range map[string]bool{"/dev/ttyM0": true, "/dev/ttyS4": true, "/dev/ttyUSB0": true, "/dev/ttyACM0": false} {
+		if HasDTR(path) != want {
+			t.Errorf("HasDTR(%s) = %v", path, !want)
+		}
+	}
+	_, slave := ptyPair(t)
+	p, err := OpenSerial(slave, Default)()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	start := time.Now()
+	if err := p.(DTRDropper).DropDTR(func() { t.Error("dropped") }); err == nil || time.Since(start) > DTRLength/2 {
+		t.Errorf("a pseudo-terminal: %v after %v", err, time.Since(start))
+	}
+	s := p.(*serial)
+	s.f = os.NewFile(s.f.Fd(), "/dev/ttyACM0")
+	if err := s.DropDTR(nil); err != ErrNoDTR {
+		t.Errorf("ttyACM0: %v", err)
+	}
+}
+
+// A pseudo-terminal has no UART to ask: its queue alone counts.
+func TestEmpty(t *testing.T) {
+	master, slave := ptyPair(t)
+	p, err := OpenSerial(slave, Default)()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if empty, err := p.(Emptier).Empty(); err != nil || !empty {
+		t.Errorf("nothing written: %v, %v", empty, err)
+	}
+	if _, err := p.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	b := make([]byte, 1)
+	master.Read(b)
+	if empty, err := p.(Emptier).Empty(); err != nil || !empty {
+		t.Errorf("all taken: %v, %v", empty, err)
+	}
+}

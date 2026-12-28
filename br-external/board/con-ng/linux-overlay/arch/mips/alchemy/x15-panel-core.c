@@ -8,7 +8,7 @@
  * sequence here is the stock driver's, as read instruction by instruction
  * (con-ng project, docs/handoffs/005-results): the start in display-init.txt,
  * the character strobe of display_putc, the busy poll of while_busy. Only
- * offsets 2 and 6 are written; offset 0 (the keys) and, inside the busy poll
+ * offsets 2 and 6 are written; offset 0 (the keys and the supplies) and, inside the busy poll
  * only, offset 4 are read. The other slots have no known use and are never
  * touched.
  *
@@ -113,6 +113,11 @@ void x15_panel_show(const struct x15_panel_io *io, const char line[2][X15_PANEL_
 unsigned int x15_panel_keys(const struct x15_panel_io *io)
 {
 	return ~io->read16(io->ctx, X15_PANEL_KEYS) & X15_PANEL_KEY_MASK;
+}
+
+unsigned int x15_panel_supplies(const struct x15_panel_io *io)
+{
+	return ~io->read16(io->ctx, X15_PANEL_KEYS) & X15_PANEL_SUPPLY_MASK;
 }
 
 /*

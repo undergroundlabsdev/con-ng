@@ -6,14 +6,39 @@
 #   con-net dhcp eth0|eth1                         take the address by DHCP
 #   con-net static eth0|eth1 ADDRESS/PREFIX [GW]   a fixed address, such as 192.0.2.10/24
 #   con-net off eth0|eth1                          not used (one socket stays on)
-#   con-net dns [IP...]                            DNS servers when no socket uses DHCP
-#   con-net ntp [SERVER...]                        time servers (none: those DHCP offers)
-#   con-net syslog [SERVER[:PORT]]                 where the log and its alerts are sent too
+#   con-net ra eth0|eth1 on|off                    accept IPv6 router advertisements (eth0 on, eth1 off unless set)
+#                                                  off on a port where you plug in a laptop that shares its connection
+#   con-net dhcp-server eth1 FIRST LAST|off       hand out these addresses on eth1 (off unless set; eth1 needs a
+#                                                  fixed address): no gateway and no DNS server are handed out
+#   con-net route NETWORK GATEWAY eth0|eth1        a static route, such as 198.51.100.0/24 192.0.2.254 eth0 (IPv4 or
+#                                                  IPv6, up to 16): for the unit's own traffic, it forwards nothing
+#   con-net route NETWORK off                      the route to that network removed
+#   con-net neighbours                             who is heard by LLDP and CDP on the Ethernet ports: names anyone there can claim
+#   con-net listen eth0|eth1 on|off                listen for them (on unless set; sends nothing)
+#   con-net lldp|cdp eth0|eth1 on|off              send the unit's name, model, address and port there (off unless set)
+#   con-net send-version on|off                    and its exact software version (off unless set)
+#   con-net dns IP...|off                          DNS servers when no socket uses DHCP
+#   con-net ntp SERVER...|off                      time servers (off: those DHCP offers)
+#   con-net syslog SERVER[:PORT]|off               where the log and its alerts are sent too
 #   con-net hostname NAME
 #   con-net rollback MINUTES                       how long a change waits to be confirmed: 2, 4, 6, 8 or 10
-#   con-net confirm                                keep the change (else it is rolled back)
+#   con-net confirm                                keep the change (else it is rolled back); one made a moment ago is
+#                                                  waited for until it is applied, up to 20 seconds
+#   con-net bond off|failover|lacp                 Ethernet bonding, where the unit offers it: eth0 and eth1 as one, with
+#                                                  eth0's settings; eth1 is no emergency port then. LACP (LAG) needs a
+#                                                  group on the switch
+#   con-net confirm one-socket                     keep a bond though one of its members has not answered
+#   con-net learn-router [MAC]                     bonded, and another device answers at the gateway's address: which, and by
+#                                                  which socket; with its MAC, it is the router from now on
 #
+# A setting's name alone (dns, ntp, syslog, hostname, rollback, listen, lldp, cdp, send-version, bond) shows it.
 # eth0 is the top socket. A change is applied within seconds and undone after the rollback time
 # (2 minutes unless set; the confirmed settings' time) unless confirmed, here or in the web UI; a restart before confirming also undoes it.
+# Kept at once, with no confirm: ntp, syslog, hostname, rollback, lldp, cdp, send-version.
+#:
+case "${1:-}" in
+help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;;
+"") sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0" >&2; exit 1 ;;
+esac
 [ -d /var/lib/con-ng/console ] || { echo "con-net: the console service's state is not mounted (see the log, tag console)" >&2; exit 1; }
 exec /usr/sbin/con-consoled -state /var/lib/con-ng/console net "$@"

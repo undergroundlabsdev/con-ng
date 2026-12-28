@@ -1,24 +1,56 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# Write a new kernel or a new root filesystem to the SLC16's own card, from the running
-# system, or choose the bank the boot loader starts next. A write changes one partition
-# and nothing else: bank 2's kernel (6) or root filesystem (5), or on a card with this
-# system on both banks (the layout of 2026-12-04) bank 1's kernel (3) or root filesystem
-# (1), the deliberate "last known good" copy.
+# Write a new kernel or a new system image (the root filesystem) to the SLC16's own card,
+# from the running system, or choose the bank the boot loader starts next. A write changes
+# one partition and nothing else: bank 2's kernel (6) or system (5), or on a card with this
+# system on both banks (the layout of 2026-12-04) bank 1's kernel (3) or system (1), the
+# deliberate "last known good" copy.
 #
-# Usage: con-update kernel|kernel1 SHA256 < uImage
-#        con-update rootfs|rootfs1 SHA256 < rootfs.ext2
-#        con-update boot 1|2
+# Usage: con-update status             (which bank runs, and what to write now; nothing is changed)
+#        con-update kernel2|kernel1 SHA256 < uImage
+#        con-update rootfs2|rootfs1 SHA256 < rootfs.squashfs   (or an ext2 image: rootfs.ext2)
+#        con-update boot 1|2 [one-socket]
+#        con-update no-way-back [off]
+#        con-update startable 1|2      (whether "boot" would take that bank; nothing is changed)
+#:
+# "kernel" and "rootfs" without a number are bank 2's, as before.
+#
+# A system image is SquashFS (the images since 2026-12-09: read-only, never written, with
+# no SSH host key in it: the unit's key is on the settings) or ext2 (those of before, which
+# carry the host key). It is told by its start: "hsqs" at byte 0, or ext2's magic number at
+# byte 1080.
 #
 # "boot N" makes the next start run bank N, as the boot loader's own "bootsel" does: the
 # kernel's x15-bootrec driver writes the bank and a boot count of 0 to the boot loader's
 # record (its file "select"), then reads the record's bank back (its file "bank"); a bank
 # other than N is a failure. It checks the card's layout as a write does, and refuses a
 # bank whose kernel partition (3 or 6) does not start with a MIPS kernel uImage header for
-# this unit: the boot loader would only go back to the other bank. On the stock layout,
+# this unit: the boot loader would only go back to the other bank. It refuses as well a bank
+# whose system partition (1 or 5) does not start like a system (SquashFS, or ext2: a
+# system of before, or the stock firmware's): its kernel would find no system and the unit
+# would start the rescue copy in RAM. And it refuses a kernel and a system that do not go
+# together: a system with modules, but none for the kernel's version (the card and USB
+# drivers are modules; such a start would work far enough to be confirmed). What cannot be
+# compared is taken, and that is said; the bank the unit runs from is not looked at. Two
+# releases with the same kernel version are not told apart. On the stock layout,
 # bank 1 is the stock firmware; choosing it is allowed, with a note. It does not restart
 # the unit. If the bank chosen does not come up, the boot loader starts the other bank
 # again after four starts that nothing confirmed.
+#
+# A bank is written only while there is a way back: the unit runs its card's system, not the
+# rescue copy in RAM, and this start is confirmed (/run/con-ng/boot-confirmed, which boot-confirm
+# alone makes; the boot count proves nothing, "boot N" sets it to 0 too). Else the bank to be written may
+# be the only one that works. For the same reason the kernel of the bank the unit runs from is not
+# written, where the other bank can be. Not held back: the running bank's own system, written from
+# a rescue copy the unit fell into by itself (that is what the copy is for), or from one that was asked for
+# (ram-once, x15.rescue: the bank's system may be good) while the other bank can be started, as far as
+# "boot N" can tell; and on the stock layout, where the stock firmware
+# on bank 1 is the way back, bank 2 while the start is confirmed.
+#
+# "no-way-back" allows it all the same, for one hour or until a kernel and a system are written,
+# on this start, from the web page too: for a unit that is being repaired. It says what is
+# against it and asks for the unit's name; it is recorded, and so is each write made with it.
+# "off" takes it back.
 #
 # Two layouts are known, on the original 245 MB card: the stock one (bank 1 the stock
 # firmware, the console state in partition 5 after the first 40 MiB: kernel at most
@@ -35,11 +67,12 @@
 #   2. the target partition exists, is the kernel's device of that name, and is not mounted;
 #   3. kernel: the data received has the hash given, and is a MIPS kernel uImage for load
 #      address 0x80100000 that fits partition 6;
-#      rootfs: the data starts like an ext2 filesystem, and the system is not running
-#      from partition 5.
+#      rootfs: the data starts like a SquashFS or an ext2 filesystem, and the system is
+#      not running from the partition written.
 #
 # The first 4096 bytes of the target are written last. They hold what makes the partition
-# usable: the uImage header the boot loader checks, or the ext2 superblock. Before anything
+# usable: the uImage header the boot loader checks, or the filesystem's superblock (SquashFS
+# or ext2). Before anything
 # else is written they are set to zeros, and the image's own first block goes in only after
 # the rest is on the card and has been checked. So a write that fails or is cut off, at any
 # point, leaves a partition that the boot loader rejects (it then starts the other bank) or
@@ -49,18 +82,38 @@
 # image is too big for that on a 128 MB machine, so it is written as it arrives and its hash
 # is known only at the end, which is when its first block is, or is not, written.
 #
-# After writing it reads the partition back and compares. For a root filesystem it then
-# checks that the result is this project's system (/etc/con-ng-root) and gives it its SSH
-# host key: the one the partition held before if that was this system, or a new one.
+# An image that cannot read the logins that con-ng stores encrypted (con-key; every image before
+# they were) must not be startable while they are: key-form is asked before the first block goes in,
+# and before "boot N", and has them put back in clear for it. If that cannot be done (the unit's
+# master key is lost), it is said which logins, and the bank is not made startable. From before
+# the question to the end nothing else changes their form (the lock CON_NG_KEY_LOCK).
+#
+# While eth0 and eth1 are bonded (Failover, LACP) in the settings the next start takes, "boot N" is
+# refused, with exit code 3, for a bank whose system does not know that (no usr/lib/con-ng/joins-1): it
+# runs eth0 alone, and a switch may block a plain port that is in an LACP group. "one-socket" is the second
+# yes. A write of such a system image only says so: it runs once "boot N" chooses it.
+#
+# After writing it reads the partition back and compares. For a system image it then
+# mounts the result and checks that it is this project's system (/etc/con-ng-root).
+#   SquashFS: mounted read-only for that look and nothing else. When the running kernel
+#   cannot read SquashFS (a system of before 2026-12-09 running this script, the way to a
+#   SquashFS system from there), the look is left out and that is said: the image was
+#   still read back whole and compared, and the system checks the marker itself at start.
+#   ext2: also given its SSH host key: the one the partition held before if that was an
+#   ext2 image of this system, else the running system's, else a new one.
 # Partitions 1 and 3 are set read-only again when it exits.
 #
-# For tests, CON_NG_SYSFS (also the boot record driver's files), CON_NG_MOUNTS, CON_NG_DEVDIR, CON_NG_ROOT_MODE, CON_NG_TMP and
-# CON_NG_MNT replace the real paths; when CON_NG_SYSFS is set, plain files are accepted in
-# place of block devices.
+# For tests, CON_NG_SYSFS (also the boot record driver's files), CON_NG_MOUNTS,
+# CON_NG_FILESYSTEMS, CON_NG_DEVDIR, CON_NG_ROOT_MODE, CON_NG_TMP, CON_NG_MNT, CON_NG_CMDLINE,
+# CON_NG_ETC, CON_NG_LOCK, CON_NG_KEYFORM, CON_NG_KEY_LOCK, CON_NG_MARKS, CON_NG_RUN,
+# CON_NG_BOOT_CONFIRM, CON_NG_NET_GOOD and CON_NG_CONSOLED replace the real paths; when CON_NG_SYSFS is set, plain
+# files are accepted in place of block devices.
 set -u
+case "${1:-}" in help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;; esac
 
 SYS=${CON_NG_SYSFS:-/sys}
 MOUNTS=${CON_NG_MOUNTS:-/proc/mounts}
+FILESYSTEMS=${CON_NG_FILESYSTEMS:-/proc/filesystems}   # what the running kernel can mount
 DEVDIR=${CON_NG_DEVDIR:-/dev}
 MODE=${CON_NG_ROOT_MODE:-/dev/con-ng-root-mode}
 TMP=${CON_NG_TMP:-/tmp}
@@ -68,6 +121,19 @@ MNT=${CON_NG_MNT:-/run/con-update.mnt}   # in /run: the root filesystem is read-
 CMDLINE=${CON_NG_CMDLINE:-/proc/cmdline}
 ETC=${CON_NG_ETC:-/etc}
 LOCK=${CON_NG_LOCK:-/run/con-update.lock}
+KEYFORM=${CON_NG_KEYFORM:-/usr/lib/con-ng/key-form}
+KEYLOCK=${CON_NG_KEY_LOCK:-/run/con-ng/con-key.lock}
+# The web UI's notes of the kernel and system it wrote: removed when a bank is written by
+# command, so that it does not offer a restart into what is no longer there. Its helper
+# keeps them right itself and sets CON_NG_KEEP_MARKS.
+MARKS=${CON_NG_MARKS:-/run/con-ng/update}
+RUN=${CON_NG_RUN:-/run/con-ng}
+GRANT=$RUN/no-way-back      # until when (uptime)
+CONFIRM=${CON_NG_BOOT_CONFIRM:-/usr/lib/con-ng/boot-confirm}
+CONSOLED=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+BOOTNOTE=${CON_NG_BOOTNOTE:-/usr/lib/con-ng/con-bootnote}
+GOOD=${CON_NG_NET_GOOD:-/var/lib/con-ng/network.good.json} # the network settings a start takes
+JOINS=joins-1               # in usr/lib/con-ng, and in a system image's last 4096 bytes
 
 DISK=sda
 DISK_SECTORS=501760
@@ -105,6 +171,8 @@ keytmp=
 fifo1=
 fifo2=
 mounted=no
+keyform=no
+look_again=no   # the banks have changed: the form of the stored logins may too
 
 # The messages may have nowhere to go (the SSH session that started this has ended). That
 # must not stop the work half-way, so a closed output is ignored, not fatal.
@@ -134,10 +202,11 @@ writable() {
 
 cleanup() {
     [ "$mounted" = no ] || umount "$MNT" > /dev/null 2>&1
-    [ -z "$tmp" ] || rm -f "${tmp:?}" "${tmp:?}.head" "${tmp:?}.sum" "${tmp:?}.size"
+    [ -z "$tmp" ] || rm -f "${tmp:?}" "${tmp:?}.head" "${tmp:?}.sum" "${tmp:?}.size" "${tmp:?}.tail"
     [ -z "$keytmp" ] || rm -f "${keytmp:?}" "${keytmp:?}.pub"
     [ -z "$fifo1" ] || rm -f "${fifo1:?}" "${fifo2:?}"
     protect
+    [ "$look_again$keyform" != yesyes ] || "$KEYFORM" look > /dev/null 2>&1
 }
 trap cleanup EXIT
 trap 'exit 130' HUP INT TERM
@@ -163,42 +232,263 @@ uimage_problem() {
     fi
 }
 
+# kernel_version FILE: the version in Linux's own banner in a kernel uImage, compressed with
+# gzip or not; nothing when there is none.
+# (The zero bytes taken out, not made line ends: the millions of short lines took 37 s on the SLC16, this 7.)
+kernel_version() {
+    kv_size=$((0x$(hx "$1" 12 4)))
+    case "$(hx "$1" 31 1)" in 00) kv_unpack=cat ;; 01) kv_unpack="gunzip -c" ;; *) return ;; esac
+    head -c $((kv_size + 64)) "$1" 2> /dev/null | tail -c +65 2> /dev/null | $kv_unpack 2> /dev/null | tr -d '\0' 2> /dev/null |
+        LC_ALL=C grep -a -o -m 1 'Linux version [0-9][0-9A-Za-z._+-]* ' 2> /dev/null | { read -r _ _ kv _; echo "$kv"; }
+}
+
 usage() {
-    sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0" >&2
+    [ $# = 0 ] || status
     exit 2
 }
-[ $# -eq 2 ] || usage
+# ---- the way back ----
+running_bank() { if grep -qw 'x15.bank=1' "$CMDLINE" 2> /dev/null; then echo 1; else echo 2; fi; }
+up_s() { cut -d. -f1 /proc/uptime 2> /dev/null; }
+record() {
+    logger -t con-update "$1" 2> /dev/null
+    from=${SSH_CLIENT:-}
+    from=${from%% *}
+    "$CONSOLED" -state /var/lib/con-ng/console audit "${DOAS_USER:-root}" "${from:-console}" "$1" > /dev/null 2>&1 9>&-
+    return 0
+}
+confirmed() {
+    [ ! -e "$RUN/boot-confirmed" ] || return 0
+    # A system of before that mark, updated by a newer con-update: the count is all it has.
+    ! grep -qs boot-confirmed "$CONFIRM" && [ "$(cat "$SYS/bus/i2c/devices/0-0057/boot_count" 2> /dev/null)" = 0 ]
+}
+# startable BANK: 0 if the bank holds a kernel for this unit and a system, and the two go together, as far
+# as their starts and the kernel's version tell (nothing says that a system is undamaged, or
+# works); else why not, into $why, and what to do, into $todo. $compared: whether the two could be
+# compared ("yes", "no"; empty: not asked).
+startable() {
+    b=$1 compared="" todo=""
+    if [ "$b" = 1 ]; then kname=${DISK}3 sysname=${DISK}1; else kname=${DISK}6 sysname=${DISK}5; fi
+    why=$(uimage_problem "$DEVDIR/$kname")
+    [ -z "$why" ] || { why="bank $b's kernel partition /dev/$kname $why; the boot loader would not start it, only go back to bank $((3 - b))"; return 1; }
+    # The bank's system: partition 1 or 5 on every layout. Told by its start, as a system
+    # image is when it is written.
+    [ -e "$DEVDIR/$sysname" ] || { why="bank $b's system partition /dev/$sysname does not exist; nothing was changed"; return 1; }
+    if [ "$(hx "$DEVDIR/$sysname" 0 4 2> /dev/null)" != 68737173 ] && [ "$(hx "$DEVDIR/$sysname" 1080 2 2> /dev/null)" != 53ef ]; then
+        why="bank $b has no system: its system partition /dev/$sysname starts like neither a SquashFS nor an ext2 system image (never written, or a write that failed), so the unit would start its rescue copy in RAM, not bank $b's system; nothing was changed"
+        todo=". Write the bank's system first, then choose it."
+        return 1
+    fi
+    # The two together (not for the running bank, the way back, nor the stock firmware).
+    if { [ "$b" != "$(running_bank)" ] || [ "$(cat "$MODE" 2> /dev/null)" != card ]; } && { [ "$layout" = new ] || [ "$b" = 2 ]; }; then
+        version=$(kernel_version "$DEVDIR/$kname")
+        modules=
+        fs=ext2
+        [ "$(hx "$DEVDIR/$sysname" 0 4 2> /dev/null)" != 68737173 ] || fs=squashfs
+        mkdir -p "$MNT"
+        if [ -n "$version" ] && mount -t $fs -o ro "$DEVDIR/$sysname" "$MNT" 2> /dev/null; then
+            mounted=yes
+            modules=$(ls "$MNT/lib/modules" 2> /dev/null | tr '\n' ' ')
+            umount "$MNT" || { why="could not unmount /dev/$sysname again"; return 1; }
+            mounted=no
+        fi
+        case " $modules" in
+        " ") compared=no ;;
+        *" $version "*) compared=yes ;;
+        *) why="bank $b's kernel and system do not go together: the kernel on /dev/$kname is version $version, the system on /dev/$sysname has modules for ${modules% }"; todo=". Write both from one release, then choose the bank."; return 1 ;;
+        esac
+    fi
+    return 0
+}
+# ---- the two network sockets joined ----
+# joined: how the settings that the next start takes join them, for people; "" if they do not.
+joined() {
+    if [ -f "$GOOD" ]; then j=$(sed -n 's/.*"joined": *"\([a-z]*\)".*/\1/p' "$GOOD" 2> /dev/null | head -n 1)
+    else j=$(head -c 16 "$RUN/net/joined" 2> /dev/null); fi # (the rescue copy in RAM)
+    case "$j" in failover) echo Failover ;; lacp) echo "LACP (LAG)" ;; esac
+}
+# apart BANK: what happens if its system starts, into $why; 1 if there is nothing to say.
+apart() {
+    how=$(joined)
+    [ -n "$how" ] || return 1
+    # The bank that runs: nothing changes.
+    [ "$1" != "$(running_bank)" ] || [ "$(cat "$MODE" 2> /dev/null)" != card ] || return 1
+    if [ "$1" = 1 ]; then d=$DEVDIR/${DISK}1; else d=$DEVDIR/${DISK}5; fi
+    fs=ext2 knows=no
+    [ "$(hx "$d" 0 4 2> /dev/null)" != 68737173 ] || fs=squashfs
+    mkdir -p "$MNT"
+    if mount -t $fs -o ro "$d" "$MNT" 2> /dev/null; then
+        mounted=yes
+        [ ! -f "$MNT/usr/lib/con-ng/$JOINS" ] || knows=yes
+        umount "$MNT" && mounted=no
+    fi
+    [ $knows = no ] || return 1
+    alone "bank $1's system"
+}
+alone() {
+    why="eth0 and eth1 are bonded, with $how, and $1 does not know that: it runs eth0 alone"
+    [ "$how" = Failover ] || why="$why. A switch may block a plain port that is in an LACP group: then only the serial console is left until the group is taken away there"
+}
+# not_safe KIND: why this kind (kernel, rootfs1 ...) is not to be written now, into $why; 1 if
+# there is nothing against it, and what is to be known of it, into $warn.
+not_safe() {
+    warn=""
+    why="" here=$(running_bank) runs=$(cat "$MODE" 2> /dev/null)
+    case "$1" in *1) to=1 ;; *) to=2 ;; esac
+    case "$1/$runs/$to" in
+    rootfs*/ram:requested/"$here")
+        if startable $((3 - here)); then
+            if [ "$layout" = old ]; then warn="Bank 1, the stock firmware, looks complete"; else warn="Bank $((3 - here)) holds a kernel and a system that look complete"; fi
+            warn="bank $here's own system is replaced, and it may be a good one. $warn; whether they work is not known"
+            [ "$compared" != no ] || warn="$warn, and the versions of its kernel and its system were not compared"
+            return 1
+        fi
+        why="this rescue copy was asked for, so bank $here's system may be a good one, and there is no other to go back to: ${why%; nothing was changed}. Restart: bank $here's own system runs again; write the other bank from there"
+        return 0 ;;
+    rootfs*/ram:*/"$here") return 1 ;;
+    esac
+    if [ "$layout" = old ]; then
+        confirmed && return 1
+    elif [ "$to" = "$here" ]; then
+        why="the unit runs from bank $here; write the other bank, and this one stays to go back to"
+        return 0
+    elif [ "$runs" = ram:requested ]; then
+        why="the unit runs from its rescue copy in RAM, as asked for, not from bank $here's system. Restart: bank $here's own system runs again; write the other bank from there"
+        return 0
+    elif [ "$runs" != card ]; then
+        why="the unit runs from its rescue copy in RAM (${runs:-unknown}), not from bank $here's system, so bank $to may hold the only one that works. Write bank $here's own system first, of the same release as its kernel, and restart"
+        return 0
+    else
+        confirmed && return 1
+    fi
+    why="this start is not confirmed, so it is not known that the running system works, and the bank to be written may be the only good one (it is confirmed about a minute after a good start; if it stays so, the log says why at boot-confirm, and con-power restart looks once more)"
+}
+value() { cat "$SYS/class/block/$1/$2" 2> /dev/null || echo missing; }
+partitions() { for p in 1 2 3 5 6; do echo "$p $(value "$DISK$p" start) $(value "$DISK$p" size)"; done; }
+# status: which bank runs and whether it is known to be good, by what the writes and "boot" go by. It
+# writes nothing and holds no lock.
+status() {
+    here=$(running_bank) runs=$(cat "$MODE" 2> /dev/null) MNT=$MNT.status
+    other=$((3 - here))
+    trap '[ "$mounted" = no ] || umount "$MNT" > /dev/null 2>&1; rmdir "$MNT" 2> /dev/null' EXIT
+    layout=new
+    [ "$(partitions)" != "$OLD_LAYOUT" ] || layout=old
+    version=$(head -n 1 "$ETC/con-ng-root" 2> /dev/null)
+    case "$runs" in
+    card) echo "running: bank $here, con-ng ${version:-(version not known)}" ;;
+    ram:requested) echo "running: the rescue copy in RAM, as asked for, with bank $here's kernel; con-ng ${version:-(version not known)}" ;;
+    *) echo "running: the rescue copy in RAM (bank $here's system did not start); con-ng ${version:-(version not known)}" ;;
+    esac
+    if confirmed; then echo "this start: confirmed"
+    else echo "this start: not confirmed (that comes about a minute after a good start)"; fi
+    next=$(cat "$SYS/bus/i2c/devices/0-0057/bank" 2> /dev/null)
+    case "$next" in 1 | 2) echo "next start: bank $next" ;; *) echo "next start: not known (the boot loader's record cannot be read)" ;; esac
+    if [ "$other" = 1 ]; then k=$DEVDIR/${DISK}3; else k=$DEVDIR/${DISK}6; fi
+    if ( exec 9>> "$LOCK" && ! flock -n 9 ) 2> /dev/null; then
+        echo "the other bank, $other: not looked at, con-update is at work"
+        return
+    elif [ ! -r "$k" ]; then
+        echo "the other bank, $other: only root can look (doas con-update status)"
+    elif startable "$other"; then
+        note=""
+        [ "$compared" != no ] || note=" (its kernel and system could not be compared)"
+        echo "the other bank, $other: can be started$note"
+    else
+        echo "the other bank, $other: cannot be started: ${why%; nothing was changed}"
+    fi
+    to=$other
+    [ "$layout" = new ] || to=2 # (bank 1 is the stock firmware's)
+    case "$runs" in ram:requested | card) ;; *) to=$here ;; esac
+    if [ "$layout/$to/$here/$runs" = old/2/2/card ]; then echo "to update: from the rescue copy in RAM, not from bank 2 itself (bank 1 is the stock firmware)"
+    elif not_safe "rootfs$to"; then echo "to update: not now: $why"
+    elif [ "$to" = "$here" ] && [ "$runs" != card ]; then echo "to repair bank $here: con-update rootfs$here, then restart"
+    else echo "to update: con-update kernel$to and rootfs$to, then con-update boot $to"; fi
+}
+granted() {
+    g=$(head -c 12 "$GRANT" 2> /dev/null) u=$(up_s)
+    case "$g$u" in "" | *[!0-9]*) return 1 ;; esac
+    [ -n "$g" ] && [ -n "$u" ] && [ "$u" -lt "$g" ] && [ $((g - u)) -le 3600 ]
+}
+if [ "${1:-}" = no-way-back ] && [ $# -le 2 ]; then
+    case "${2:-}" in
+    off | --off)
+        rm -f "$GRANT"
+        record "con-update: writing with no way back is no longer allowed"
+        say "an update needs a way back again."
+        exit 0 ;;
+    "") ;;
+    *) usage ;;
+    esac
+    layout=new
+    if not_safe "$([ "$(running_bank)" = 1 ] && echo rootfs || echo rootfs1)"; then say "Now: $why."; else say "Now: nothing is seen against an update of the other bank; this is not needed for it."; fi
+    say "This allows either bank to be written for one hour, on this start, although no system is kept that is known to work. If the new one does not start well, the unit does not come back by itself: someone must be at it, with its serial console."
+    name=$(hostname 2> /dev/null)
+    name=${name:-con-ng}
+    printf "Type the unit's name (%s) to go on: " "$name"
+    read -r answer || answer=""
+    [ "$answer" = "$name" ] || { echo; say "nothing was changed."; exit 1; }
+    u=$(up_s)
+    case "$u" in "" | *[!0-9]*) say "the time since the start is not known: nothing was changed."; exit 1 ;; esac
+    ( umask 022; mkdir -p "$RUN" && rm -f "${GRANT:?}" "${GRANT:?}.kernel" "${GRANT:?}.rootfs" && echo $((u + 3600)) > "$GRANT" ) || { say "$GRANT cannot be written."; exit 1; }
+    record "con-update: writing with no way back is allowed for one hour (con-update no-way-back)"
+    say "allowed for one hour, or until a kernel and a system are written, or the next restart (con-update no-way-back off takes it back)."
+    exit 0
+fi
+[ $# -gt 0 ] || usage status
+if [ "$1" = status ]; then
+    [ $# -eq 1 ] || usage
+    status
+    exit 0
+fi
+[ $# -eq 2 ] || [ "$#/${1:-}/${3:-}" = 3/boot/one-socket ] || usage
 kind=$1
 want=$2
-case "$kind/$want" in boot/1 | boot/2) ;; boot/*) usage ;; esac
+case "$kind" in kernel2 | rootfs2) kind=${kind%2} ;; esac
+case "$kind/$want" in boot/1 | boot/2 | startable/1 | startable/2) ;; boot/* | startable/*) usage ;; esac
 # One at a time: two writers on one partition, or one mounting what the other writes,
 # would leave it wrong. The lock goes with this process (descriptor 9).
 # (A redirection that fails on exec ends the shell at once: it is tried in a subshell first.)
 ( : >> "$LOCK" ) 2> /dev/null || refuse "cannot open the lock $LOCK"
 exec 9>> "$LOCK"
 flock -n 9 || refuse "another con-update is running"
+# (A system of before the master key has no key-form, nor anything encrypted.)
+if [ -x "$KEYFORM" ] && [ "$(cat "$MODE" 2> /dev/null)" = card ]; then
+    keyform=yes
+    ( umask 022; mkdir -p "${KEYLOCK%/*}"; umask 077; : >> "$KEYLOCK" ) 2> /dev/null || refuse "cannot open the lock $KEYLOCK"
+    exec 8>> "$KEYLOCK"
+    flock -n 8 || refuse "con-key is at work: try again when it has ended"
+    export CON_NG_KEY_LOCKED=yes
+fi
+# logins BANK ARGS...: what key-form has to say of it goes to the user; what forbids it is in $why, and 1.
+logins() {
+    [ "$keyform" = yes ] || return 0
+    why=$("$KEYFORM" "$@" 2>&1) || return 1
+    [ -z "$why" ] || say "$why"
+}
+# For console-sync (usr/lib/con-ng/proxies), which ends the programs for the systems' ports while this runs, for
+# their memory: the pid and when it started, so that a number used again later says nothing.
+{ read -r born < "/proc/$$/stat" && mkdir -p "$RUN" && echo "$$ $(echo "${born##*) }" | cut -d' ' -f20)" > "$RUN/updating"; } 2> /dev/null || :
 case "$kind" in
 kernel) n=6 ;;
 rootfs) n=5 ;;
 kernel1) n=3 ;;
 rootfs1) n=1 ;;
-boot) if [ "$want" = 1 ]; then n=3; else n=6; fi ;;   # the bank's kernel partition
-*) refuse "'$kind' is not 'kernel', 'rootfs', 'kernel1', 'rootfs1' or 'boot'" ;;
+boot | startable) if [ "$want" = 1 ]; then n=3; else n=6; fi ;;   # the bank's kernel partition
+*) refuse "'$kind' is not 'kernel2', 'rootfs2', 'kernel1', 'rootfs1' or 'boot'" ;;
 esac
 name=$DISK$n
 part=$DEVDIR/$name
 
 umask 077
-if [ "$kind" != boot ]; then
+if [ "$kind" != boot ] && [ "$kind" != startable ]; then
     tmp=$(mktemp "$TMP/con-update.XXXXXX") || refuse "no temporary file under $TMP"
 fi
 
 # 1. The disk is the original card: same size, and one of the two known layouts.
-value() { cat "$SYS/class/block/$1/$2" 2> /dev/null || echo missing; }
 # The old layout only on the original card (its exact size); the new ones on any card that
 # holds them (the installer also lays them out on larger cards).
 have=$(value "$DISK" size)
-table=$(for p in 1 2 3 5 6; do echo "$p $(value "$DISK$p" start) $(value "$DISK$p" size)"; done)
+table=$(partitions)
 if [ "$table" = "$OLD_LAYOUT" ]; then
     layout=old
     [ "$have" = "$DISK_SECTORS" ] || refuse "$DISK has $have sectors; the original card has $DISK_SECTORS"
@@ -212,7 +502,7 @@ else
 fi
 sectors=$(echo "$table" | awk -v n="$n" '$1 == n { print $3 }')
 case "$layout/$kind" in
-*/boot) ;;
+*/boot | */startable) ;;
 old/kernel) MAX_KERNEL=8372224 ;;
 old/rootfs) MAX_ROOTFS=41943040 ;;     # the first 40 MiB of partition 5; after it the console state
 old/*) refuse "bank 1 holds the stock firmware on this card's layout; it is never written" ;;
@@ -231,14 +521,26 @@ if [ -z "${CON_NG_SYSFS:-}" ]; then
     [ "$gotdev" = "$wantdev" ] || refuse "$part is device $gotdev, but the kernel's $name is $wantdev"
 fi
 
+if [ "$kind" = startable ]; then # boot-confirm's question, before it restarts the unit
+    startable "$want" && exit 0
+    say "$why"
+    exit 1
+fi
 # boot N: the bank's kernel, then the boot loader's record. Nothing on the card is written.
 if [ "$kind" = boot ]; then
     bank=$want
     other=$((3 - bank))
     rec=$SYS/bus/i2c/devices/0-0057
-    why=$(uimage_problem "$part")
-    [ -z "$why" ] ||
-        refuse "bank $bank's kernel partition /dev/$name $why; the boot loader would not start it, only go back to bank $other"
+    startable "$bank" || refuse "$why$todo"
+    if apart "$bank"; then
+        if [ "${3:-}" != one-socket ]; then
+            say "REFUSED: $why. To choose it all the same: con-update boot $bank one-socket"
+            say "nothing was written"
+            exit 3
+        fi
+        say "WARNING: $why."
+    fi
+    logins boot "$bank" || refuse "$why"
     [ -e "$rec/select" ] ||
         refuse "this kernel cannot change the boot loader's record ($rec/select is missing)"
     was=$(cat "$rec/bank" 2> /dev/null)
@@ -272,7 +574,9 @@ if [ "$kind" = boot ]; then
     if [ "$layout" = old ] && [ "$bank" = 1 ]; then
         say "note: on this card's layout bank 1 holds the stock Lantronix firmware, not con-ng. It has no con-update: to come back, use bootsel 2 at the boot loader's prompt."
     fi
-    say "the unit is not restarted; restart it when ready: doas reboot"
+    [ "${compared:-yes}" = yes ] ||
+        say "note: bank $bank's kernel and system were not compared (no kernel version, or no modules, could be read): make sure that both are of one release."
+    say "the unit is not restarted; restart it when ready: doas con-power restart"
     say "if bank $bank does not come up, the boot loader starts bank $other again after four starts that nothing confirmed."
     say "to undo this before restarting: doas con-update boot $other (or bootsel $other at the boot loader's prompt on the serial console)."
     exit 0
@@ -289,6 +593,14 @@ fi
 if grep -q "^/dev/$name " "$MOUNTS" 2> /dev/null; then
     refuse "/dev/$name is mounted"
 fi
+anyway=""
+if not_safe "$kind"; then
+    granted || refuse "$why. If the unit is being repaired and this is meant all the same: con-update no-way-back, as root"
+    say "WARNING: $why. It goes on, as con-update no-way-back allowed."
+    anyway=$why
+elif [ -n "$warn" ]; then
+    say "WARNING: $warn."
+fi
 
 # 3. The image.
 if [ "$kind_word" = kernel ]; then
@@ -300,17 +612,28 @@ if [ "$kind_word" = kernel ]; then
     [ "$size" -gt "$HEAD" ] || refuse "the image is not a uImage"
     why=$(uimage_problem "$tmp")
     [ -z "$why" ] || refuse "the image $why"
+    look_again=yes
+    logins incoming $(( n == 3 ? 1 : 2 )) kernel "$tmp" || refuse "$why"
     head -c "$HEAD" "$tmp" > "$tmp.head" || refuse "no room under $TMP"
 else
     # The first block only, taken one byte at a time so that nothing more is read from the
-    # pipe than is kept: enough to see that an ext2 filesystem is arriving.
+    # pipe than is kept: enough to see that a system image is arriving: SquashFS (the
+    # images since 2026-12-09: "hsqs" at the start), or ext2 (those of before).
     dd bs=1 count="$HEAD" > "$tmp.head" 2> /dev/null
-    [ "$(wc -c < "$tmp.head")" -eq "$HEAD" ] && [ "$(hx "$tmp.head" 1080 2)" = 53ef ] ||
-        refuse "the data does not start like an ext2 filesystem"
+    imgfs=
+    if [ "$(wc -c < "$tmp.head")" -eq "$HEAD" ]; then
+        if [ "$(hx "$tmp.head" 0 4)" = 68737173 ]; then
+            imgfs=squashfs
+        elif [ "$(hx "$tmp.head" 1080 2)" = 53ef ]; then
+            imgfs=ext2
+        fi
+    fi
+    [ -n "$imgfs" ] || refuse "the data does not start like a system image (SquashFS, or ext2)"
 
-    # Keep the host key if what is there now is this system.
+    # An ext2 image carries the host key: keep the one that is there now if it is this
+    # system's. (A SquashFS image carries none: the unit's key is on the settings.)
     mkdir -p "$MNT"
-    if mount -t ext2 -o ro "$part" "$MNT" 2> /dev/null; then
+    if [ "$imgfs" = ext2 ] && mount -t ext2 -o ro "$part" "$MNT" 2> /dev/null; then
         mounted=yes
         if ours "$MNT" && [ -f "$MNT/$KEY" ] && [ ! -L "$MNT/$KEY" ]; then
             keytmp=$(mktemp "$TMP/con-ng-key.XXXXXX") && cat "$MNT/$KEY" > "$keytmp" &&
@@ -322,7 +645,7 @@ else
     # Nothing of ours there: the running system's key, so that the unit keeps one identity
     # whichever bank it starts (a new key is made only when there is none at all).
     runkey=$ETC/ssh/ssh_host_ed25519_key
-    if [ -z "$keytmp" ] && [ -f "$runkey" ] && [ ! -L "$runkey" ]; then
+    if [ "$imgfs" = ext2 ] && [ -z "$keytmp" ] && [ -f "$runkey" ] && [ ! -L "$runkey" ]; then
         keytmp=$(mktemp "$TMP/con-ng-key.XXXXXX") && cat "$runkey" > "$keytmp" &&
             cat "$runkey.pub" > "$keytmp.pub" 2> /dev/null || keytmp=
     fi
@@ -339,8 +662,15 @@ unusable() {
     fi
     exit 1
 }
+look_again=yes
+if [ -x "$KEYFORM" ] && [ "$keyform" != yes ]; then
+    say "note: from this copy in RAM the unit's stored logins cannot be seen. If they are encrypted (con-key status) and the image written cannot read them, it will run without them."
+fi
+[ -n "${CON_NG_KEEP_MARKS:-}" ] || rm -f "${MARKS:?}/kernel.json" "${MARKS:?}/rootfs.json" || refuse "the web UI's notes in $MARKS could not be removed"
 zero_head() { dd if=/dev/zero of="$part" bs="$HEAD" count=1 conv=fsync,notrunc 2> /dev/null; }
 
+[ -z "$warn" ] || record "con-update: $warn"
+[ -z "$anyway" ] || record "con-update: bank $to's $kind_word is written with no way back (allowed by con-update no-way-back): $anyway"
 # 4. Everything but the first block. Bank 1 is read-only in the kernel but for this write.
 case "$n" in 1 | 3) writable "$part" || refuse "bank 1's /dev/$name could not be made writable" ;; esac
 zero_head || unusable "WRITE FAILED: could not write to /dev/$name"
@@ -367,6 +697,14 @@ else
     [ "$size" -le "$MAX_ROOTFS" ] || unusable "WRITE FAILED: the image is larger than the root filesystem's room in partition $n ($MAX_ROOTFS bytes)"
     [ $((size % 512)) -eq 0 ] || unusable "WRITE FAILED: the image is $size bytes, not a whole number of sectors"
     [ "$got" = "$want" ] || unusable "WRITE FAILED: the data received ($size bytes) has SHA-256 $got, not the one given"
+    dd if="$part" of="$tmp.tail" bs=512 skip=$(((size - HEAD) / 512)) count=$((HEAD / 512)) 2> /dev/null
+    logins incoming $(( n == 1 ? 1 : 2 )) rootfs "$tmp.tail" ||
+        unusable "$why. (What an image can read is known only once it has arrived: bank $(( n == 1 ? 1 : 2 )) has no system now. Write one that reads encrypted logins, or this one again after that.)"
+    how=$(joined)
+    if [ -n "$how" ] && ! tr -d '\0' < "$tmp.tail" | grep -qx "$JOINS"; then
+        alone "the system written"
+        say "WARNING: $why."
+    fi
 fi
 
 # 5. The first block, then read everything back from the card and compare.
@@ -384,7 +722,33 @@ fi
 
 # 6. A root filesystem: is it ours, and its host key. Nothing is reported as done before it
 #    is done and the partition is unmounted again.
-if [ "$kind_word" = rootfs ]; then
+if [ "$kind_word" = rootfs ] && [ "$imgfs" = squashfs ] &&
+    ! awk '$NF == "squashfs" { found = 1 } END { exit !found }' "$FILESYSTEMS" 2> /dev/null; then
+    # The running kernel has no SquashFS (a system of before 2026-12-09): the image cannot
+    # be mounted here, which says nothing about the image. It was read back and compared
+    # above; the system looks for its marker itself when it starts (choose-root).
+    say "this system's kernel cannot read SquashFS: the image's marker was not looked at (it was written and read back whole)"
+    say "the unit's SSH host key stays on the settings: the image carries none"
+elif [ "$kind_word" = rootfs ] && [ "$imgfs" = squashfs ]; then
+    # Read-only and whole: looked at, never written. It was read back and compared above.
+    if ! mount -t squashfs -o ro "$part" "$MNT" 2> /dev/null; then
+        zero_head
+        unusable "VERIFY FAILED: the new filesystem on /dev/$name does not mount"
+    fi
+    mounted=yes
+    isours=yes
+    ours "$MNT" || isours=no
+    if umount "$MNT"; then
+        mounted=no
+    else
+        say "WARNING: /dev/$name could not be unmounted"
+    fi
+    if [ "$isours" = no ]; then
+        say "NOT OURS: the image has no /$MARKER; the system will not start from it"
+        exit 1
+    fi
+    say "the unit's SSH host key stays on the settings: the image carries none"
+elif [ "$kind_word" = rootfs ]; then
     if ! mount -t ext2 "$part" "$MNT" 2> /dev/null; then
         zero_head
         unusable "VERIFY FAILED: the new filesystem on /dev/$name does not mount"
@@ -419,5 +783,11 @@ if [ "$kind_word" = rootfs ]; then
     say "$keynote"
 fi
 
+if [ -n "$anyway" ]; then # (the word was for one update: a kernel and a system)
+    ( umask 077; : > "$GRANT.$kind_word" ) 2> /dev/null
+    if [ -e "$GRANT.kernel" ] && [ -e "$GRANT.rootfs" ]; then rm -f "${GRANT:?}" "${GRANT:?}.kernel" "${GRANT:?}.rootfs"; fi
+fi
+# The restarts that boot-confirm has made for this bank's image begin anew, also for the same image again.
+[ ! -x "$BOOTNOTE" ] || "$BOOTNOTE" void $((n == 1 || n == 3 ? 1 : 2)) > /dev/null 2>&1 9>&-
 say "written and verified: $kind, $size bytes"
 exit 0

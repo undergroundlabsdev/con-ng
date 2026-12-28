@@ -4,16 +4,43 @@
 <main>
 <nav class="tabs2"><a href="/users"{{if eq .Tab "users"}} class="on"{{end}}>Users</a> <a href="/groups"{{if eq .Tab "groups"}} class="on"{{end}}>Groups</a></nav>
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
-{{$groups := .Groups}}
+{{$groups := .Groups}}{{$min := .Min}}{{$me := .Me.ID}}
 {{if eq .Tab "users"}}
+{{with .Notice}}<p class="note" role="status">{{.}}</p>{{end}}
+{{with .NoteErr}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{if .Keys}}<h2>Units waiting for the users</h2>
+<p class="note">Accept only units where you know that the switch was turned on, and compare the fingerprint with the one on the unit (Settings, Mothership). Whoever has the key can read the password hashes of the people on that unit.</p>
+<form method="post" action="/users/units/accept">
+<table class="users waiting">
+<tr><th></th><th>Unit</th><th>Joined</th><th>Its key</th><th></th></tr>
+{{range .Keys}}<tr><td><input type="checkbox" name="unit" value="{{.ID}} {{.Shown}}" aria-label="{{.Name}}"></td><td class="name"><a href="/d/{{.ID}}">{{.Name}}</a> <span class="dim">{{.Branch}}</span></td><td>{{.Joined}}</td><td class="mono">{{.Key}}</td><td>{{if .Replaces}}<strong>replaces the key accepted until now</strong>{{else}}first key of this unit{{end}}</td></tr>
+{{end}}</table>
+<button type="submit">Accept the keys of the ticked units</button>
+</form>
+{{end}}
+{{if .Held}}<h2>Units with a newer list</h2>
+<p class="note">{{.HeldCount}} with a list that this database did not make. Was mothership restored from a backup? Then people and units removed since then are in it again, those added since then are missing, and old passwords are back. <strong>Check the users and the units first</strong>, then press Send. Until then these units go on with the lists they have.</p>
+<form method="post" action="/users/units/send">
+<table class="users waiting">
+<tr><th></th><th>Unit</th><th>Why</th></tr>
+{{range .Held}}<tr><td>{{if .Shown}}<input type="checkbox" name="unit" value="{{.ID}} {{.Shown}}" aria-label="{{.Name}}">{{end}}</td><td class="name"><a href="/d/{{.ID}}">{{.Name}}</a> <span class="dim">{{.Branch}}</span></td><td>{{.Why}}</td></tr>
+{{end}}</table>
+<button type="submit">Send this database's list to the ticked units</button>
+</form>
+{{end}}
+{{if .MoreUnits}}<p class="note">{{.MoreUnits}} more units are not shown: they come when these are settled.</p>{{end}}
 <h2>Users</h2>
+{{if .None}}<p class="note">{{.None}} of {{len .Users}} can log in on units neither with a password nor with a key: there only through a login server of the unit.</p>{{end}}
+{{if .Bare}}<p class="note">Administrators without TOTP: {{.Bare}}. Whoever has their password has mothership.</p>{{end}}
+<p class="dim">Units never ask for the TOTP code: there a password or a key alone is enough.</p>
 <table class="users">
-<tr><th>Name</th><th>Groups</th><th>TOTP</th><th>Change</th></tr>
+<tr><th>Name</th><th>Groups</th><th>TOTP</th><th>On units</th><th>Change</th></tr>
 {{range .Users}}{{$u := .}}
 <tr>
 <td class="name">{{.Name}}{{if .Admin}} <span class="badge">administrator</span>{{end}}</td>
 <td>{{range $i, $n := .Names}}{{if $i}}, {{end}}{{$n}}{{else}}<span class="dim">none</span>{{end}}</td>
 <td>{{if .TOTP}}on{{else}}<span class="dim">off</span>{{end}}</td>
+<td>{{range $i, $t := .Units}}{{if $i}}<br>{{end}}{{$t}}{{else}}<span class="dim">password and key</span>{{end}}</td>
 <td>
 <details><summary>Rename</summary>
 <form method="post" action="/users/{{.ID}}/rename">
@@ -29,10 +56,17 @@
 <details><summary>Password</summary>
 <form method="post" action="/users/{{.ID}}/password">
 <input type="hidden" name="name" value="{{.Name}}" autocomplete="username">
-<label>New password <input name="password" type="password" autocomplete="new-password" required></label>
-<label>Again <input name="again" type="password" autocomplete="new-password" required></label>
+<label>New password (at least {{$min}} characters) <input name="password" type="password" autocomplete="new-password" minlength="{{$min}}" required></label>
+<label>Again <input name="again" type="password" autocomplete="new-password" minlength="{{$min}}" required></label>
 <button class="small" type="submit">Reset the password</button>
 </form></details>
+{{if eq .ID $me}}<a href="/keys">SSH keys</a>
+{{else}}<details><summary>SSH keys</summary>
+<form method="post" action="/users/{{.ID}}/keys">
+<label>Public keys for units, one in a line <textarea name="keys" rows="4" cols="60" spellcheck="false" autocomplete="off">{{range .Keys}}{{.}}
+{{end}}</textarea></label>
+<button class="small" type="submit">Set the keys</button>
+</form></details>{{end}}
 {{if .TOTP}}<details><summary>TOTP</summary>
 <form method="post" action="/users/{{.ID}}/totp-reset">
 <p class="dim">Turns the user's TOTP off (a lost phone): the user logs in with the password alone, and can turn TOTP on again.</p>
@@ -50,8 +84,8 @@
 <h3>New user</h3>
 <form class="newform" method="post" action="/users">
 <label>Name <input name="name" autocomplete="off" pattern="[a-z_][a-z0-9_\-]{0,31}" required></label>
-<label>Password <input name="password" type="password" autocomplete="new-password" required></label>
-<label>Again <input name="again" type="password" autocomplete="new-password" required></label>
+<label>Password (at least {{$min}} characters) <input name="password" type="password" autocomplete="new-password" minlength="{{$min}}" required></label>
+<label>Again <input name="again" type="password" autocomplete="new-password" minlength="{{$min}}" required></label>
 <fieldset><legend>Groups</legend>
 {{range $groups}}<label class="check"><input type="checkbox" name="groups" value="{{.ID}}"> {{.Name}}</label>{{end}}
 </fieldset>

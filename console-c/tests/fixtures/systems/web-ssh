@@ -1,0 +1,27 @@
+#!/bin/sh
+# The outbound client's stand-in for the systems' API steps (systems.txt), run by the Go
+# generator and by test_web_systems.c, beside the state: a host-key fetch (BatchMode=yes)
+# writes the key in the file scan-key to the known hosts file, or fails with the text in
+# scan-fail; a login does what the file login says: refuse, or a prompt.
+d=${0%/*} known= alias= batch= host=
+for a; do
+	case $a in
+	UserKnownHostsFile=*) known=${a#*=} ;;
+	HostKeyAlias=*) alias=${a#*=} ;;
+	BatchMode=yes) batch=1 ;;
+	esac
+	host=$a
+done
+if [ -n "$batch" ]; then
+	[ -s "$d/scan-fail" ] && { cat "$d/scan-fail" >&2; exit 255; }
+	[ -s "$d/scan-key" ] && echo "$alias $(cat "$d/scan-key")" >>"$known"
+	echo "netops@$host: Permission denied (publickey)." >&2
+	exit 255
+fi
+case $(cat "$d/login" 2>/dev/null) in
+refuse) echo "netops@$host: Permission denied (password)." >&2; exit 255 ;;
+closed) echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255 ;;
+esac
+[ -t 0 ] && stty raw -echo # as the client does when the session begins
+printf 'sys> '
+while read -r line; do [ "$line" = exit ] && exit 0; done

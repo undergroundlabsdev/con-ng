@@ -1,0 +1,10 @@
+con-ng is under the GNU General Public License, version 2 only (the file LICENSE), with this
+addition. It holds for every file of con-ng's own, also where the file's header names the GPL
+alone. It does not hold for the work of others in this repository, which keeps its own licence.
+
+In addition, as a special exception, the copyright holders of con-ng give you permission to link
+the code of con-ng with the OpenSSL project's "OpenSSL" library (or with modified versions of it
+that use the same licence as OpenSSL), and to distribute the linked result. You must obey the GNU
+General Public License, version 2, in all respects for all of the code used other than OpenSSL.
+If you modify con-ng, you may extend this exception to your version, but you are not obliged to
+do so. If you do not wish to do so, delete this exception statement from your version.

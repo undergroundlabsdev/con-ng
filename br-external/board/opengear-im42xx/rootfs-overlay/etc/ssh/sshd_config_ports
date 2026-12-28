@@ -1,0 +1,39 @@
+# SSH to the device ports (the SLC's, board/con-ng/rootfs-overlay/etc/ssh/sshd_config_ports,
+# with the Opengear's root). inetd starts "sshd -i -f /etc/ssh/sshd_config_ports" through
+# usr/lib/con-ng/ssh-gate for each connection to a device port's TCP port (3001 is device
+# port 1 unless the port settings say otherwise). A login runs con-attach and nothing else:
+# it joins the shared session on the device port the connection came in on. The users are
+# the console service's, written out as system accounts in the group console (root, the
+# Opengear's administrator, too), with their keys in /run/con-ng/accounts/keys.
+# 45 s to finish a login keeps a connection that never logs in short (ssh-gate starts 6
+# of them at once, 2 for an address), and leaves the unit's own password its turn when the TACACS+ or RADIUS servers are
+# silent (sshd_config).
+HostKey /var/lib/con-ng/ssh/ssh_host_ed25519_key
+AuthorizedKeysFile /run/con-ng/accounts/keys/%u
+AllowGroups console root
+PermitRootLogin yes
+# Passwords as well as keys; the web UI's Users panel can turn passwords off: ssh-gate then
+# starts the server with "-o PasswordAuthentication=no". A password that must still be
+# changed is "*" in the accounts, and pam_slc refuses it.
+PasswordAuthentication yes
+PermitEmptyPasswords no
+KbdInteractiveAuthentication no
+# Passwords through PAM: pam_slc asks the console service.
+UsePAM yes
+PubkeyAcceptedAlgorithms ssh-ed25519
+HostKeyAlgorithms ssh-ed25519
+Include /run/con-ng/sshd-crypto.conf
+KexAlgorithms mlkem768x25519-sha256,curve25519-sha256
+Ciphers aes256-ctr
+MACs hmac-sha2-256-etm@openssh.com
+DisableForwarding yes
+PermitTunnel no
+PermitUserRC no
+PermitUserEnvironment no
+MaxSessions 1
+MaxAuthTries 3
+LoginGraceTime 45
+ForceCommand /usr/bin/con-attach -no-leave -ssh
+# The login notice, before the password.
+Banner /run/con-ng/notice
+PrintMotd no

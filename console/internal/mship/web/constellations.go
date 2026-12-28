@@ -3,6 +3,7 @@
 package web
 
 import (
+	"con-ng/console/internal/portlabel"
 	"fmt"
 	"net/http"
 	"slices"
@@ -74,7 +75,7 @@ func (s *Server) constTileOf(v *store.View, sc *scope, c store.Constellation) co
 		t.Count = "no tags"
 		return t
 	}
-	ports := tags.MatchingPorts(v, sc.user, c)
+	ports := tags.MatchingPorts(v, sc.user, c, s.usbThere)
 	online := map[string]bool{}
 	offline := 0
 	for _, p := range ports {
@@ -171,6 +172,7 @@ func (s *Server) constellationsPage(w http.ResponseWriter, r *http.Request, me s
 type constPort struct {
 	DeviceID, Device, Branch string // the device's id, its name, its branch's path
 	N                        int
+	USB                      string // a USB console's id
 	Name                     string // the port's name, as the unit answered ("port N" else)
 	Tags                     []chip
 	State, Alerts            string
@@ -180,8 +182,10 @@ type constPort struct {
 // constDevice is what the page needs of a device with matching ports: whether to ask its
 // unit, at which level, or why not.
 type constDevice struct {
-	level mpolicy.Level // asked at; None: not asked
-	why   string        // why not asked: the device's link state, or the offer's reason
+	level   mpolicy.Level // asked at; None: not asked
+	serial  mpolicy.Level // the offer on the unit's serial ports (unitPortsWith)
+	systems mpolicy.Level // the offer on its defined systems
+	why     string        // why not asked: the device's link state, or the offer's reason
 }
 
 // constDeviceOf is whether to ask the device's unit, at which level, for a person at
@@ -191,10 +195,10 @@ func constDeviceOf(d store.Device, live registry.Live, level rights.Level) const
 	switch {
 	case !live.Online:
 		return constDevice{why: stateText(d, live)}
-	case o.Level == mpolicy.None:
+	case o.ask() == mpolicy.None:
 		return constDevice{why: o.Why}
 	}
-	return constDevice{level: o.Level}
+	return constDevice{level: o.ask(), serial: o.Level, systems: o.Systems}
 }
 
 // constAskWait bounds how long a constellation's page and the tree (tree.go) wait for
@@ -217,10 +221,10 @@ func (s *Server) askUnits(devs map[string]constDevice, name string) map[string]p
 		}
 		ch := make(chan portsAnswer, 1)
 		waiting[id] = ch
-		go func(id string, level mpolicy.Level) {
-			p, err := s.unitPorts(id, name, level)
+		go func(id string, d constDevice) {
+			p, err := s.unitPortsWith(id, name, d.serial, d.systems)
 			ch <- portsAnswer{p, err}
-		}(id, d.level)
+		}(id, d)
 	}
 	got := map[string]portsAnswer{}
 	timer := time.NewTimer(constAskWait)
@@ -245,6 +249,10 @@ func (s *Server) askUnits(devs map[string]constDevice, name string) map[string]p
 	return got
 }
 
+// Ref is the port in addresses; Called, its number as it is shown ("USB-1").
+func (p constPort) Ref() string    { return portRef(p.N, p.USB) }
+func (p constPort) Called() string { return portlabel.Label(p.N) }
+
 // fill puts the unit's answer for its port into p.
 func (p *constPort) fill(d constDevice, a portsAnswer, answered bool) {
 	switch {
@@ -260,11 +268,12 @@ func (p *constPort) fill(d constDevice, a portsAnswer, answered bool) {
 	case len(a.ports) == 0: // the unit's policy, newer than what mothership last heard
 		p.State = noPorts
 		return
-	case p.N > len(a.ports):
+	}
+	u, ok := portByNumber(a.ports, p.N)
+	if !ok {
 		p.State = "the unit has no such port"
 		return
 	}
-	u := a.ports[p.N-1]
 	if u.Label != "" {
 		p.Name = unitText(u.Label)
 	}
@@ -275,12 +284,7 @@ func (p *constPort) fill(d constDevice, a portsAnswer, answered bool) {
 			p.Alerts += ": " + unitText(u.Alert.Last)
 		}
 	}
-	switch levelOf(u.Access) {
-	case mpolicy.Watch:
-		p.Link = "watch"
-	case mpolicy.Use, mpolicy.Manage:
-		p.Link = "open"
-	}
+	p.Link = openWord(levelOf(u.Access))
 }
 
 func (s *Server) constellationPage(w http.ResponseWriter, r *http.Request, me string) {
@@ -303,14 +307,18 @@ func (s *Server) constellationPage(w http.ResponseWriter, r *http.Request, me st
 		if sc.level[sc.constBranch(c)] > rights.None {
 			data["Note"] = c.Note
 		}
-		for _, m := range tags.MatchingPorts(v, me, c) {
+		for _, m := range tags.MatchingPorts(v, me, c, func(string, string) bool { return true }) {
 			d, _ := v.Device(m.DeviceID)
 			if _, seen := devs[d.ID]; !seen {
 				devs[d.ID] = constDeviceOf(d, s.Reg.Live(d.ID), sc.level[d.Branch])
 			}
-			p := constPort{DeviceID: d.ID, Device: d.Name, Branch: pathText(v, d.Branch), N: m.Port,
+			p := constPort{DeviceID: d.ID, Device: d.Name, Branch: pathText(v, d.Branch), N: m.Port, USB: m.USB,
 				Name: "port " + strconv.Itoa(m.Port)}
-			for _, id := range d.PortTags[m.Port] {
+			ids := d.PortTags[m.Port]
+			if m.USB != "" {
+				ids = tags.USBTags(d, m.USB)
+			}
+			for _, id := range ids {
 				if t, ok := v.Tag(id); ok {
 					p.Tags = append(p.Tags, chipOf(t))
 				}
@@ -325,11 +333,23 @@ func (s *Server) constellationPage(w http.ResponseWriter, r *http.Request, me st
 	}
 	answers := s.askUnits(devs, s.nameOf(me))
 	open := s.openPorts()
+	// A USB console is a port only while its unit lists it.
+	ports = slices.DeleteFunc(ports, func(p constPort) bool {
+		_, there := usbByID(answers[p.DeviceID].ports, p.USB)
+		return p.USB != "" && !there
+	})
+	s.DB.View(func(v *store.View) { // counted again: the answers may have told of USB consoles
+		data["Tile"] = s.constTileOf(v, scopeOf(v, me), data["C"].(store.Constellation))
+	})
 	for i := range ports {
+		if ports[i].USB != "" {
+			u, _ := usbByID(answers[ports[i].DeviceID].ports, ports[i].USB)
+			ports[i].N, ports[i].Name = u.N, calledPort(u.N)
+		}
 		a, ok := answers[ports[i].DeviceID]
 		ports[i].fill(devs[ports[i].DeviceID], a, ok)
 		// Without the unit's own count (offline, say), mothership's open alerts mark it.
-		if n := open[ports[i].DeviceID][ports[i].N]; n > 0 && ports[i].Alerts == "" {
+		if n := open[ports[i].DeviceID].of(ports[i].N, ports[i].USB); n > 0 && ports[i].Alerts == "" {
 			ports[i].Alerts = count(n, "alert") + " open on mothership"
 		}
 	}
@@ -447,7 +467,7 @@ func (s *Server) createConstellation(w http.ResponseWriter, r *http.Request, me 
 	}
 	var id string
 	if err == nil {
-		id, err = tags.CreateConstellation(s.DB, me, f.record(""))
+		id, err = tags.CreateConstellation(s.saving(r), me, f.record(""))
 	}
 	s.constDone(w, r, me, "", f, err, "constellation "+strings.TrimSpace(f.Name)+" made", "/c/"+id)
 }
@@ -489,7 +509,7 @@ func (s *Server) editConstellation(w http.ResponseWriter, r *http.Request, me st
 		f, err = postedConst(r)
 	}
 	if err == nil {
-		err = tags.EditConstellation(s.DB, me, f.record(c.ID))
+		err = tags.EditConstellation(s.saving(r), me, f.record(c.ID))
 	}
 	s.constDone(w, r, me, c.ID, f, err, "constellation "+c.Name+" edited (now "+strings.TrimSpace(f.Name)+")", "/c/"+c.ID)
 }
@@ -504,7 +524,7 @@ func (s *Server) deleteConstellation(w http.ResponseWriter, r *http.Request, me 
 		err = badForm("Tick the box to confirm the deletion.")
 	}
 	if err == nil {
-		err = tags.DeleteConstellation(s.DB, me, c.ID)
+		err = tags.DeleteConstellation(s.saving(r), me, c.ID)
 	}
 	s.constDone(w, r, me, c.ID, constFormOf(c), err, "constellation "+c.Name+" deleted", "/c")
 }

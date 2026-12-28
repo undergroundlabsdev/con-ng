@@ -14,7 +14,8 @@
  *    software power control;
  *  - restart switches the on-chip peripherals off, clears Wired, then sets
  *    BEV and ERL and jumps to the reset vector. Of the peripherals only
- *    the two Ethernet controllers are switched off here: see x15_restart();
+ *    the USB host and the two Ethernet controllers are switched off here:
+ *    see x15_restart();
  *  - board setup enables the GPIO1 inputs. The pin multiplexing and the
  *    static bus chip selects are left as U-Boot set them, so they are only
  *    reported here.
@@ -66,6 +67,27 @@
 /* Kept beyond boot: the kexec hook takes the Ethernet addresses from it. */
 static char x15_fw_cmdline_buf[COMMAND_LINE_SIZE];
 
+static bool x15_fw_flash_is_4m;
+
+bool x15_fw_flash_4m(void)
+{
+	return x15_fw_flash_is_4m;
+}
+
+/* From the environment, which is only good until the memory is handed out. */
+static void __init x15_fw_flash_setup(void)
+{
+	unsigned long start, size;
+	char *s, *n;
+
+	if (!prom_envp)
+		return;
+	s = prom_getenv("flash_start");
+	n = prom_getenv("flash_size");
+	x15_fw_flash_is_4m = s && n && !kstrtoul(s, 0, &start) && !kstrtoul(n, 0, &size) &&
+			     (start & 0x1fffffff) == 0x1fc00000 && size == 0x400000;
+}
+
 const char *x15_fw_cmdline(void)
 {
 	return x15_fw_cmdline_buf;
@@ -98,9 +120,30 @@ static void x15_quiesce_ethernet(void)
 	mdelay(2);
 }
 
+/*
+ * Stop the Au1500's USB host. On the USB models (49-97) the OHCI writes its frame counter
+ * into RAM every millisecond while it runs, and a restart that skips the drivers'
+ * shutdown (a panic, the watchdog) would leave it writing into the memory U-Boot then
+ * uses. The vendor's restart makes the same two writes, on every model (handoff 003,
+ * finding 3); on a unit whose USB host never ran they change nothing.
+ */
+#define X15_USB_HOST_CONFIG	0x1017fffc
+static void x15_quiesce_usb(void)
+{
+	void __iomem *cfg = (void __iomem *)KSEG1ADDR(X15_USB_HOST_CONFIG);
+
+	__raw_writel(0x8, cfg);		/* clock only: the controller held */
+	wmb();
+	__raw_writel(0, cfg);
+	wmb();
+}
+
 static void x15_restart(char *command)
 {
 	local_irq_disable();
+	/* The boot loader runs from the board flash, and this restart does not reset the chip. */
+	x15_keyflash_quiet();
+	x15_quiesce_usb();
 	/*
 	 * On the hardware U-Boot stopped before it found the CompactFlash card
 	 * whenever a network interface had been brought up before the restart,
@@ -226,8 +269,37 @@ static int __init x15_ram_resource_init(void)
 }
 core_initcall(x15_ram_resource_init);
 
+/*
+ * The software watchdog (softdog, linux.fragment) runs from its own start, early in the
+ * kernel's: a start that hangs before S98watchdog takes the watchdog over restarts 300 s
+ * after softdog started, and so counts as an unconfirmed start for the boot loader's bank
+ * fallback. Its parameters go on every command line, the boot loader's and kexec's alike
+ * (not twice: a command line that names them already is left alone).
+ */
+#define X15_WATCHDOG_ARGS	"softdog.soft_active_on_boot=1 softdog.soft_margin=300"
+static void __init x15_watchdog_cmdline(char *cmdline, size_t size)
+{
+	size_t len = strnlen(cmdline, size), add = strlen(X15_WATCHDOG_ARGS);
+
+	if (!IS_ENABLED(CONFIG_SOFT_WATCHDOG) || strstr(cmdline, "softdog.soft_active_on_boot="))
+		return;
+	if (len + 1 + add + 1 > size) {
+		pr_warn("X15: no room on the command line to start the watchdog at boot\n");
+		return;
+	}
+	if (len)
+		cmdline[len++] = ' ';
+	memcpy(cmdline + len, X15_WATCHDOG_ARGS, add + 1);
+}
+
 static void x15_halt(void)
 {
+	/*
+	 * Interrupts off first: on the Au1500 a wait with interrupts off never wakes, which is
+	 * what a halt wants. (The software watchdog is not a reason: the kernel stops it at
+	 * halt, power-off and restart, before this runs.)
+	 */
+	local_irq_disable();
 	pr_notice("** You can safely turn off the power\n");
 	while (1)
 		asm volatile (
@@ -319,6 +391,7 @@ void __init board_setup(void)
 	/* The environment U-Boot passed; prom_init() has walked this list already. */
 	for (env = prom_envp, n = 0; env && *env && n < 32; env++, n++)
 		pr_info("X15: firmware env: %s\n", *env);
+	x15_fw_flash_setup();
 	pr_info("X15: SYS_PINFUNC=%08lx\n", alchemy_rdsys(AU1000_SYS_PINFUNC));
 	/* As U-Boot left them: the common code may change clocks later. */
 	pr_info("X15: clocks: FREQCTRL0=%08lx FREQCTRL1=%08lx CLKSRC=%08lx CPUPLL=%08lx AUXPLL=%08lx\n",
@@ -340,4 +413,5 @@ void __init board_setup(void)
 	 * code has read ethaddr= from it.
 	 */
 	x15_fixup_cmdline(arcs_cmdline, COMMAND_LINE_SIZE);
+	x15_watchdog_cmdline(arcs_cmdline, COMMAND_LINE_SIZE);
 }

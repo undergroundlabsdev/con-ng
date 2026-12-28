@@ -1,0 +1,49 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The DHCP client's script for bond0 (the interfaces file names it), before the image's own
+# (/usr/share/udhcpc/default.script). While joined sockets use eth1, which may be in another network:
+#   - a lease whose gateway is not the known one is not taken;
+#   - the one the unit has stays until it runs out, whatever a server there says (a refusal, say), and
+#     also when eth0 is used again, until a server answers there.
+# $RUN/net-lease.bond0: "SOCKET END": the socket the lease came by and the uptime at which it runs out.
+# "-" for the socket: kept like that; the DHCP client itself no longer has it, and is to ask anew as
+# soon as eth0 is used again (net-addr renew).
+RUN=${CON_NG_RUN:-/run/con-ng}
+SYSNET=${CON_NG_SYSNET:-/sys/class/net}
+KNOWN=${CON_NG_JOIN_KNOWN:-/var/lib/con-ng/network.gateway}
+SCRIPT=${CON_NG_UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script}
+UPTIME=${CON_NG_UPTIME:-/proc/uptime}
+F=$RUN/net-lease.bond0
+by= had= end=0
+{ read -r by < "$SYSNET/bond0/bonding/active_slave"; } 2> /dev/null
+{ read -r had end < "$F"; } 2> /dev/null
+now=$(cut -d. -f1 "$UPTIME")
+case "$end" in '' | *[!0-9]*) end=0 ;; esac
+case "${1:-}" in
+deconfig | nak | leasefail)
+    case "$had $by" in
+    "- "* | "eth0 eth1")
+        if [ "$now" -lt "$end" ]; then
+            echo "- $end" > "$F"
+            exit 0
+        fi
+        rm -f "$F" # it has run out
+        [ "$1" = deconfig ] || "$SCRIPT" deconfig ;;
+    esac
+    [ "$1" != deconfig ] || rm -f "$F" ;;
+bound | renew)
+    if [ "$by" = eth1 ] && [ -s "$KNOWN" -o -s "$RUN/net-join.trust" ]; then
+        # shellcheck disable=SC2154
+        if ! cat "$KNOWN" "$RUN/net-join.trust" 2> /dev/null | awk -v r=" $router $staticroutes " 'index(r, " " $1 " ") { ok = 1 } END { exit !ok }'; then
+            [ "$(cat "$RUN/net-lease.refused" 2> /dev/null)" = "${serverid:-} $router" ] ||
+                ${CON_NG_LOGGER:-logger} -t network "a DHCP server by eth1 (${serverid:-?}) gives the gateway ${router:-none}, which is not the known one: its lease is not taken"
+            echo "${serverid:-} $router" > "$RUN/net-lease.refused"
+            [ "$now" -ge "$end" ] || { echo "- $end" > "$F"; exit 0; }
+            rm -f "$F" # the one kept has run out: no address, until eth0's network gives one
+            exec "$SCRIPT" deconfig
+        fi
+    fi
+    case "${lease:-}" in '' | *[!0-9]*) lease=0 ;; esac
+    echo "${by:--} $((now + lease))" > "$F" ;;
+esac
+exec "$SCRIPT" "$@"

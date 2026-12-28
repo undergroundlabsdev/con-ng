@@ -1,0 +1,59 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The clock from the unit's RTC (an ST M41T11 on the GPIO I2C bus, rtc0: board-og.c, patch
+# 0013), first thing at boot, so that the logs and certificates start at the right time.
+# Only a believable time is taken: the kernel refuses a read while the RTC's oscillator is
+# stopped (its battery ran out; since_epoch cannot be read then), and a restarted oscillator
+# counts from 2000-01-01, so anything before 2026 is left alone too. Then the clock stays at
+# 1970 until ntpd sets it. Read only: the RTC is written by ntpd's events alone (net-apply),
+# once ntpd has synchronised. What happens goes to the kernel's log (syslogd is not up yet;
+# klogd passes it on later).
+# The surroundings come from variables so that tests can replace them.
+RTC=${CON_NG_RTC:-/dev/rtc0}
+SYSFS=${CON_NG_RTC_SYSFS:-/sys/class/rtc/rtc0}
+HWCLOCK=${CON_NG_HWCLOCK:-hwclock}
+KMSG=${CON_NG_KMSG:-/dev/kmsg}
+# 2026-01-01 00:00:00 UTC: no earlier time is believed.
+MIN=1767225600
+
+# say LEVEL TEXT: a line in the kernel's log (LEVEL 4 warning, 5 notice), and on the console.
+say() {
+    echo "<$1>con-ng rtc: $2" > "$KMSG" 2> /dev/null
+    echo "rtc: $2"
+}
+
+start() {
+    if [ ! -e "$RTC" ]; then
+        say 4 "no RTC ($RTC): the clock starts at 1970 until NTP sets it"
+        return 0
+    fi
+    if ! t=$(cat "$SYSFS/since_epoch" 2> /dev/null) || [ -z "$t" ]; then
+        say 4 "the RTC's time cannot be read (its oscillator stopped, or it was never set): the clock is not set from it"
+        return 0
+    fi
+    case "$t" in
+    *[!0-9]*)
+        say 4 "the RTC holds no believable time ($(echo "$t" | head -c 40)): the clock is not set from it"
+        return 0
+        ;;
+    esac
+    if [ "${#t}" -gt 10 ] || [ "$t" -lt "$MIN" ]; then
+        say 4 "the RTC holds no believable time ($t s, before 2026): the clock is not set from it"
+        return 0
+    fi
+    if "$HWCLOCK" -s -u -f "$RTC" > /dev/null 2>&1; then
+        say 5 "the clock is set from the RTC: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+    else
+        say 4 "the clock could not be set from the RTC (hwclock -s failed)"
+    fi
+}
+
+case "${1:-}" in
+start) start ;;
+stop | restart | reload) ;;
+*)
+    echo "Usage: $0 {start|stop|restart|reload}"
+    exit 1
+    ;;
+esac
+exit 0

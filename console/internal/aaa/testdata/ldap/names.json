@@ -1,0 +1,16 @@
+[
+ {"name": "bob", "values": ["bob"], "is": true},
+ {"name": "bob", "values": ["BoB"], "is": true},
+ {"name": "bob", "values": ["mallory", "bob"], "is": true},
+ {"name": "mallory", "values": ["mallory", "bob"], "is": true},
+ {"name": "bob", "values": [], "is": false},
+ {"name": "bob", "values": [""], "is": false},
+ {"name": "bob", "values": ["bobby"], "is": false},
+ {"name": "bob", "values": ["bo"], "is": false},
+ {"name": "bob", "values": [" bob"], "is": false},
+ {"name": "bob", "values": ["bob "], "is": false},
+ {"name": "jose", "values": ["josé"], "is": false},
+ {"name": "kim", "values": ["\u212aim"], "is": false},
+ {"name": "a_b-1", "values": ["A_B-1"], "is": true},
+ {"name": "a@b", "values": ["a`b"], "is": false}
+]

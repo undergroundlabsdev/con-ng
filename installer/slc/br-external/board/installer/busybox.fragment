@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# What the install script uses: HTTPS downloads, DHCP, SHA-256, and the usual shell tools.
+# (No xz any more: the release's system image is SquashFS, written as it is. mke2fs for the
+# state partition is e2fsprogs', which takes an offset and makes the journal.)
+CONFIG_WGET=y
+CONFIG_FEATURE_WGET_HTTPS=y
+CONFIG_FEATURE_WGET_TIMEOUT=y
+CONFIG_FEATURE_WGET_LONG_OPTIONS=y
+CONFIG_TLS=y
+CONFIG_UDHCPC=y
+CONFIG_SHA256SUM=y
+# No BusyBox mke2fs: it ignores -j, and the settings filesystem is made with a journal. The
+# image's mke2fs is e2fsprogs' (post-build.sh keeps it).
+# CONFIG_MKE2FS is not set
+CONFIG_NSLOOKUP=y
+CONFIG_IP=y
+CONFIG_FEATURE_IP_ADDRESS=y
+CONFIG_FEATURE_IP_LINK=y
+CONFIG_FEATURE_IP_ROUTE=y

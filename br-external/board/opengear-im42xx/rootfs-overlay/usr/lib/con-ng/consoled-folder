@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# For con-usb, con-flash and con-reset (root's; read with "."): work in the console service's own
+# folders, console/ and logs/. Its account may put a link anywhere in them at any moment, and
+# whoever goes in there by path then reads, writes or deletes wherever the link leads. So root
+# never does: that account does the work itself, and root only passes on what it says, and
+# keeps it as one file (a tar that root never opens).
+#
+# as_consoled SCRIPT ARGS...: SCRIPT (at most three ARGS) as that account, in its own group only.
+# With setuidgid, not su: su writes a line in the system log each time, and con-usb looks every
+# few seconds. (setuidgid runs a program with its arguments as they are, no shell line of its own.)
+# Descriptor 7, con-usb's lock on the settings copies, stays with root: whoever has it holds it.
+as_consoled() {
+    if [ -n "${CON_NG_AS_CONSOLED:-}" ]; then # tests: as whoever runs them
+        sh -c "$1" sh "${2:-}" "${3:-}" "${4:-}" 7>&-
+    else
+        setuidgid consoled /bin/sh -c "$1" sh "${2:-}" "${3:-}" "${4:-}" 7>&-
+    fi
+}
+
+# folder_out DIR FILE MAX [NAMES]: what is in DIR, but for NAMES (right below it), as a tar in FILE (root's);
+# 1 if it cannot all be read or is more than MAX bytes. With nothing in DIR, FILE is empty.
+# The defined systems, their keys and their secrets are of one moment in it: who changes them holds DIR
+# (flock on the folder: safefile_lock) until all are written. So they are looked at with DIR held, before
+# the tar and after it; it is not held meanwhile, as every change would wait. Not the same: 9, and
+# folder_out begins again.
+# shellcheck disable=SC2016
+FOLDER_OUT='cd "$1" || exit 1
+look() {
+    i=0
+    until flock -s -n 3; do
+        [ $i -lt 100 ] || return 1
+        i=$((i + 1))
+        sleep 0.2
+    done
+    stat -c "%n %i %s %Y %Z" systems.json system-keys.json systems-secrets.json systems-sealed.json 2> /dev/null
+    return 0
+}
+before=$(look 3< .) || exit 1
+skip=$2
+set --
+for f in * .[!.]* ..?*; do
+    { [ -e "$f" ] || [ -L "$f" ]; } || continue
+    case " $skip " in *" $f "*) continue ;; esac
+    set -- "$@" "./$f"
+done
+[ $# = 0 ] || tar -cf - "$@" || exit 1
+after=$(look 3< .) || exit 1
+[ "$before" = "$after" ] || exit 9'
+folder_out() {
+    for fo in 1 2 3 4 5; do
+        ( umask 077; : > "$2" && : > "$2.rc" ) || return 1
+        { as_consoled "$FOLDER_OUT" "$1" "${4:-}"; echo $? > "$2.rc"; } 2> /dev/null | head -c $(($3 + 1)) > "$2"
+        fo=$(cat "$2.rc")
+        rm -f "$2.rc"
+        [ "$fo" = 9 ] || break
+    done
+    [ "$fo" = 0 ] && [ "$(wc -c < "$2")" -le "$3" ]
+}
+
+# folder_in FILE DIR: DIR made (it is not there yet), that account's, with what folder_out put in FILE.
+folder_in() {
+    ( umask 077; mkdir "$2" ) && chown consoled:console "$2" || return 1
+    [ -s "$1" ] || return 0
+    # (it need not get through to DIR by path: it starts in it)
+    ( cd "$2" && as_consoled 'tar -xpf -' ) < "$1" 2> /dev/null
+}
+
+# folder_empty DIR: every process of the account ended (the service has been stopped by now: one
+# that is left could go on writing there), then everything in DIR removed. 1 if something stays.
+# users.json first, then aaa.json: sshd still runs with the old accounts, and pam_slc takes a folder
+# with users and no aaa.json for a unit without an outside password check.
+# shellcheck disable=SC2016
+FOLDER_EMPTY='cd "$1" && rm -rf ./users.json ./aaa.json && rm -rf ./* ./.[!.]* ./..?*'
+# (never the account of a person, whose every process this would end)
+# shellcheck disable=SC2016
+FOLDER_END='u=$(awk "/^Uid:/ { print \$2 }" /proc/self/status)
+[ "${u:-0}" -gt 0 ] && [ "$u" -lt 1000 ] && kill -9 -1'
+folder_end() { [ -n "${CON_NG_AS_CONSOLED:-}" ] || as_consoled "$FOLDER_END" > /dev/null 2>&1; }
+folder_empty() {
+    [ -d "$1" ] && [ ! -L "$1" ] || return 0
+    for fe in 1 2 3; do
+        folder_end
+        as_consoled "$FOLDER_EMPTY" "$1" > /dev/null 2>&1
+        [ -n "$(ls -A "$1")" ] || return 0
+    done
+    return 1
+}

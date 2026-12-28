@@ -1,0 +1,26 @@
+# How long each login server may keep a login waiting, for connecting and answering together.
+# Read by the tests of both services: console/internal/aaa/shares_test.go, console-c/tests/test_aaacfg.c.
+# Milliseconds: for all servers together; the setting's time-out; what each server used of what
+# it was given (-: all of it, it hangs); what each must be given.
+15000  3000 -     3000
+15000 10000 -     10000
+15000  3000 -,-,- 3000,3000,3000
+15000  5000 -,-,- 5000,5000,5000
+15000  6000 -,-,- 6000,6000,3000
+15000  7500 -,-   7500,7500
+# the second is asked however the first hangs
+15000  8000 -,-   8000,7000
+15000 10000 -,-   10000,5000
+# and the third
+15000  7000 -,-,- 7000,6500,1500
+15000 10000 -,-,- 10000,3500,1500
+# what one leaves over is the others'
+15000 10000 200,-,-    10000,10000,4800
+15000 10000 10000,20,- 10000,3500,4980
+15000 10000 0,0,-      10000,10000,10000
+# the SLC's time for all of three servers at 10 s: nobody is cut short
+82000 10000 -,-,- 10000,10000,10000
+# less than what is kept for the others: equal parts
+1500  1000 -,-,- 500,500,500
+2000  1000 -,-   1000,1000
+0     1000 -,-   0,0

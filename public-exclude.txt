@@ -10,8 +10,8 @@ local/
 # Their copyrighted work: never published. Public images are built without it
 # (BR2_CON_NG_PUBLIC_RELEASE, which `make config` chooses when the file is not in the tree;
 # check A33 of tests/test_artifacts.sh). Each unit's own copy is taken from its stock bank by
-# the installer (con-ng-slc-installer), which writes it into both banks
-# (/usr/share/con-ng/fpga/) and onto the state partition (fpga/); /usr/lib/con-ng/fpga-load
+# the installer (installer/slc), which writes it onto the state partition (fpga/), where
+# a system image does not carry its own (/usr/share/con-ng/fpga/); /usr/lib/con-ng/fpga-load
 # looks in both places.
 br-external/board/con-ng/rootfs-overlay/usr/share/con-ng/fpga/multi1_rev1.jam
 
@@ -19,6 +19,8 @@ br-external/board/con-ng/rootfs-overlay/usr/share/con-ng/fpga/multi1_rev1.jam
 # let that one person into every unit built from the public tree. Public releases are built
 # without it (post-build.sh); a builder who wants one adds their own.
 br-external/board/con-ng/rootfs-overlay/root/.ssh/authorized_keys
+# The same for the Opengear's phase-1 images (the builder's own way in: design spec §6).
+br-external/board/opengear-im42xx/rootfs-overlay/root/.ssh/authorized_keys
 
 # Research prompts and results about the stock firmware and hardware (reverse engineering
 # of Lantronix's binaries): internal, and detail of Lantronix's internals that users do not need.
@@ -41,6 +43,7 @@ docs/phase4-result.md
 docs/console-slice2-result.md
 docs/console-slice3-result.md
 docs/console-slice3a-result.md
+docs/mothership-install-result.md
 
 # Task-by-task implementation plans: working notes of the development (build VM, lab
 # sessions, branch and commit rules). The design specs beside them (docs/superpowers/specs/)
@@ -56,3 +59,24 @@ tools/kallsyms_extract.py
 # experiments pinned to old development builds.
 tools/image-card.sh
 tools/bringup/
+
+# The SLC installer's notes on the stock firmware's update mechanism (its scripts and
+# checks): detail of Lantronix's internals that users do not need.
+installer/slc/docs/stock-update-analysis.md
+
+# Design papers of what is not in docs/features.md yet: planned, or being built. Take a line
+# out when the feature is joined and in that table. (Some are still on branches of their own.)
+docs/superpowers/specs/2026-12-24-tls-proxy-and-login-guard-design.md
+docs/superpowers/specs/2026-12-25-alert-snapshot-design.md
+docs/superpowers/specs/2026-12-25-good-start-design.md
+docs/superpowers/specs/2026-12-25-joined-sockets-design.md
+docs/superpowers/specs/2026-12-25-ldap-design.md
+docs/superpowers/specs/2026-12-25-ldap-guide-text.md
+docs/superpowers/specs/2026-12-25-pushed-users-design.md
+docs/superpowers/specs/2026-12-25-screens-design.md
+docs/superpowers/specs/2026-12-25-temperature-and-reset-findings.md
+docs/superpowers/specs/2026-12-25-ups-nut-design.md
+docs/superpowers/specs/2026-12-25-wifi-hotspot-design.md
+
+# Which names and addresses of the private history are one person: the public one has a history of its own.
+.mailmap

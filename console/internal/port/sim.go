@@ -33,6 +33,7 @@ type Sim struct {
 	failNext error
 	settings Settings
 	breaks   int
+	dtrs     int
 	written  []byte // everything the device was sent, for tests
 	trueBaud int    // not 0: at any other speed what it sends is garbled
 }
@@ -194,6 +195,16 @@ func (s *Sim) SendBreak() error {
 	return nil
 }
 
+// DropDTR counts the drop and has the device say that it hung up.
+func (s *Sim) DropDTR(dropped func()) error {
+	dropped()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dtrs++
+	s.emit("\r\n[hung up]\r\n" + s.name + "> ")
+	return nil
+}
+
 // The rest is for tests.
 
 // Emit has the device send text of its own accord.
@@ -224,6 +235,13 @@ func (s *Sim) Breaks() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.breaks
+}
+
+// DTRDrops is how many times DTR was dropped.
+func (s *Sim) DTRDrops() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dtrs
 }
 
 // Written is everything the device was sent.

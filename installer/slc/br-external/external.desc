@@ -1,0 +1,2 @@
+name: SLC_INSTALLER
+desc: con-ng installer for Lantronix SLCs on stock firmware (a small kernel with a RAM system)

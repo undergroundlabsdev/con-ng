@@ -1,0 +1,191 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# udhcpc's script, for a socket that takes DHCP (net-apply starts udhcpc with it): the leased
+# address is added, and taken away again when the lease ends; the default route, the name
+# servers and the time servers follow the lease. On a socket in mode both (the Opengear's
+# eth0 pair: 192.168.0.1/24 and DHCP) the lease's address is added beside the fixed one,
+# never in its place: the fixed address (address= in /run/con-ng/net/IFACE) is not removed
+# here, and a lease of that very address is left to it. One exception (D-14): when the lease's
+# router (any of them) or its DHCP server (serverid) has the fixed address, the network is
+# using it, and the fixed address is taken off the socket before the lease's own is added
+# (logged once, when it is taken off); it comes back at the next apply (a change, or a
+# restart). udhcpc gives the lease in its variables (interface, ip, subnet or mask, router,
+# serverid, dns, domain, ntpsrv).
+#
+# The values come from the network, from whatever answers a DHCP request: each is checked
+# before it is used (BusyBox's udhcpc sanitizes the options too, CONFIG_FEATURE_UDHCPC_SANITIZEOPT,
+# named in board/opengear-im42xx/busybox.fragment). Addresses (the time servers' too) must be
+# dotted quads, the mask a number from 1 to 32, the domain only letters, digits, ".", "_" and
+# "-"; a lease with
+# anything else is refused whole and logged (tag dhcp). No value is ever split into words or
+# globbed (set -f), and none is put on a command line where it could be an option.
+#
+# What this script adds is recorded beside it, never in the files themselves (musl reads the
+# whole rest of a "search" line as domains, so no comment can go there):
+#   /run/con-ng/dhcp.IFACE          the address in force, "ADDR/PREFIX"
+#   /run/con-ng/dhcp-resolv.IFACE   the lines it added to resolv.conf
+#   /run/con-ng/ntp-dhcp.IFACE      the time servers DHCP offered, one a line: ntpd uses them
+#                                   when the settings name none (net-apply ntp, run when
+#                                   they change)
+# The surroundings come from variables so that tests can replace them.
+set -f
+IP=${CON_NG_IP:-ip}
+RUN=${CON_NG_RUN:-/run/con-ng}
+RESOLV=${CON_NG_RESOLV:-/etc/resolv.conf}
+LOGGER=${CON_NG_LOGGER:-logger}
+NETAPPLY=${CON_NG_NET_APPLY:-/usr/lib/con-ng/net-apply}
+case "${interface:-}" in '' | *[!A-Za-z0-9._-]*) exit 1 ;; esac
+kept=$RUN/dhcp.$interface
+lines=$RUN/dhcp-resolv.$interface
+tmp=$RUN/resolv.$interface.new # resolv.conf is written whole, through its link
+ntpf=$RUN/ntp-dhcp.$interface
+# The socket's fixed address in mode both ("" otherwise): removed only by the guard below.
+fixed=""
+if grep -qx 'mode=both' "$RUN/net/$interface" 2> /dev/null; then
+    fixed=$(sed -n 's/^address=//p' "$RUN/net/$interface" | head -n 1)
+fi
+mkdir -p "$RUN"
+
+log() { "$LOGGER" -t dhcp "$*"; }
+
+refuse() {
+    log "$interface: a lease with a bad $1 was refused"
+    exit 0
+}
+
+# quad VALUE: a dotted quad, each part 0 to 255.
+quad() {
+    case "$1" in *[!0-9.]* | *..* | .* | *.) return 1 ;; esac
+    old_ifs=$IFS
+    IFS=.
+    # shellcheck disable=SC2086 # split on the dots on purpose (set -f: no globbing)
+    set -- $1
+    IFS=$old_ifs
+    [ $# -eq 4 ] || return 1
+    for o in "$@"; do
+        [ ${#o} -le 3 ] && [ "$o" -le 255 ] || return 1
+    done
+    return 0
+}
+
+# prefix MASK: the prefix length of a dotted netmask (255.255.255.0 is 24).
+prefix() {
+    n=0
+    old_ifs=$IFS
+    IFS=.
+    # shellcheck disable=SC2086
+    set -- $1
+    IFS=$old_ifs
+    for o in "$@"; do
+        case "$o" in
+        255) n=$((n + 8)) ;; 254) n=$((n + 7)) ;; 252) n=$((n + 6)) ;; 248) n=$((n + 5)) ;;
+        240) n=$((n + 4)) ;; 224) n=$((n + 3)) ;; 192) n=$((n + 2)) ;; 128) n=$((n + 1)) ;;
+        esac
+    done
+    echo "$n"
+}
+
+# unresolv: resolv.conf without the lines this script added for the interface.
+unresolv() {
+    if [ -s "$lines" ]; then
+        grep -vxF -f "$lines" "$RESOLV" 2> /dev/null
+    else
+        cat "$RESOLV" 2> /dev/null
+    fi
+}
+
+# ntp_servers LIST: the time servers DHCP offered recorded (none: the record goes); ntpd
+# follows when they changed.
+ntp_servers() {
+    for n in $1; do echo "$n"; done > "$ntpf.new"
+    [ -s "$ntpf.new" ] || rm -f "$ntpf.new"
+    if [ -f "$ntpf.new" ] && cmp -s "$ntpf.new" "$ntpf"; then
+        rm -f "$ntpf.new"
+        return 0
+    fi
+    [ -f "$ntpf.new" ] || [ -f "$ntpf" ] || return 0
+    if [ -f "$ntpf.new" ]; then mv -f "$ntpf.new" "$ntpf"; else rm -f "$ntpf"; fi
+    "$NETAPPLY" ntp > /dev/null 2>&1 < /dev/null
+}
+
+# del ADDR: the leased address taken away, unless it is the fixed one.
+del() {
+    [ -n "$1" ] && [ "$1" != "$fixed" ] && "$IP" addr del "$1" dev "$interface" 2> /dev/null
+}
+
+drop() {
+    del "$(cat "$kept" 2> /dev/null)"
+    rm -f "$kept"
+    "$IP" route del default dev "$interface" 2> /dev/null
+    if [ -f "$RESOLV" ]; then
+        unresolv > "$tmp"
+        cat "$tmp" > "$RESOLV"
+        rm -f "$tmp"
+    fi
+    rm -f "$lines"
+    ntp_servers ""
+}
+
+case "${1:-}" in
+deconfig | leasefail | nak)
+    [ "$1" = deconfig ] && "$IP" link set "$interface" up
+    drop
+    ;;
+bound | renew)
+    # Everything is checked before anything changes.
+    quad "${ip:-}" || refuse address
+    if [ -n "${mask:-}" ]; then
+        case "$mask" in '' | *[!0-9]*) refuse mask ;; esac
+        [ "$mask" -ge 1 ] && [ "$mask" -le 32 ] || refuse mask
+        p=$mask
+    else
+        quad "${subnet:-255.255.255.0}" || refuse subnet
+        p=$(prefix "${subnet:-255.255.255.0}")
+    fi
+    for r in ${router:-}; do quad "$r" || refuse router; done
+    [ -z "${serverid:-}" ] || quad "$serverid" || refuse "server id"
+    for d in ${dns:-}; do quad "$d" || refuse "name server"; done
+    case "${domain:-}" in *[!A-Za-z0-9._-]*) refuse domain ;; esac
+    for n in ${ntpsrv:-}; do quad "$n" || refuse "time server"; done
+    new=$ip/$p
+    # The network's router or DHCP server at the fixed address (not the lease's own): the
+    # fixed address goes, before the lease's is added. Logged only when it is taken off. The
+    # fixed address is the socket's primary (net-apply adds it first), and the kernel
+    # (promote_secondaries 0) deletes a lease in its subnet with it: the lease is then
+    # forgotten, so that it is added again below (D-15); a lease that changes is let go below
+    # as always.
+    f=${fixed%/*}
+    if [ -n "$fixed" ] && [ "$ip" != "$f" ]; then
+        taken=no
+        for r in ${router:-} ${serverid:-}; do [ "$r" = "$f" ] && taken=yes; done
+        if [ "$taken" = yes ] && "$IP" -4 addr show dev "$interface" 2> /dev/null | grep -qF " inet $fixed " &&
+            "$IP" addr del "$fixed" dev "$interface" 2> /dev/null; then
+            log "$interface: the network's router or DHCP server has this socket's fixed address $f: the fixed address is taken off until the next change or restart"
+            [ "$new" = "$(cat "$kept" 2> /dev/null)" ] && rm -f "$kept"
+        fi
+    fi
+    if [ "$new" != "$(cat "$kept" 2> /dev/null)" ]; then
+        del "$(cat "$kept" 2> /dev/null)"
+        rm -f "$kept"
+        # The fixed address leased: it is there already, and stays the fixed one. replace: the
+        # lease may be there still, when the kernel promoted it rather than deleting it.
+        [ "$new" = "$fixed" ] || { "$IP" addr replace "$new" dev "$interface" && echo "$new" > "$kept"; }
+    fi
+    if [ -n "${router:-}" ]; then
+        "$IP" route del default dev "$interface" 2> /dev/null
+        # shellcheck disable=SC2086 # each was checked: a dotted quad
+        set -- $router
+        "$IP" route add default via "$1" dev "$interface"
+    fi
+    {
+        [ -n "${domain:-}" ] && echo "search $domain"
+        for d in ${dns:-}; do echo "nameserver $d"; done
+    } > "$lines.new"
+    { unresolv; cat "$lines.new"; } > "$tmp"
+    cat "$tmp" > "$RESOLV"
+    rm -f "$tmp"
+    mv -f "$lines.new" "$lines"
+    ntp_servers "${ntpsrv:-}"
+    ;;
+esac
+exit 0

@@ -1,0 +1,2 @@
+delete alice	alice is the last administrator and is kept
+role alice user	alice is the last administrator and stays one

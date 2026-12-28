@@ -1,0 +1,1789 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The Opengear's internal USB drive (docs/superpowers/specs/2026-12-23-opengear-usb-second-design.md),
+# as root:
+#
+#   con-usb status
+#       the drive, its two partitions, what they hold, and the settings copies.
+#   con-usb prepare [-y]
+#       the drive made con-ng's: EVERYTHING ON IT IS ERASED (what is there is said first, and
+#       "erase" must be typed, unless -y). A partition "con-ng-system" (512 MiB, root's alone:
+#       the second image and the settings copies) and one "con-ng-logs" (4 GiB: the port
+#       logs), both ext4 with a journal; the rest is left free. Before that, the
+#       places of earlier settings copies are overwritten whole (wipe_places). Then the system in the flash
+#       is copied there as the second image. Nothing else ever formats the drive.
+#   con-usb settings
+#       the copies of the settings: number, age, where they were made, whether they are whole.
+#   con-usb copy
+#       a copy of the settings now. (Never in a copy: LEFT_OUT, below.)
+#   con-usb copy-alone
+#       the same, and every older copy erased: once the stored logins are encrypted (key-form), those from
+#       before have them in clear. What waits for a decision stays.
+#   con-usb settings-to-flash [-y] [-n] [NUMBER [CHOICE...]]
+#       a copy written to the flash's settings, then a restart (-n: none). Without NUMBER: the
+#       settings in use, when they are not the flash's (the flash's settings partition is then
+#       made new); else the changed copy that waits for a decision. With NUMBER the defined systems,
+#       with their saved passwords and private keys, and the USB consoles in use stay, with the rights
+#       to them, but for the CHOICEs:
+#       systems-settings, systems-rights, usb-settings, usb-rights (the copy's are taken; a right only on
+#       the same device). The copy's come unasked if none in use can be read, and it is this unit's.
+#   con-usb settings-drop [-y]
+#       that decision the other way: the flash's settings stay, the changes made on a copy are
+#       dropped. Works without the drive too.
+#
+# The drive is known by its place, the USB port inside the unit (port 1 of the EHCI
+# controller at PCI 00:0c.2), never by its name (sda): a drive in the external port is another
+# controller's and is never touched.
+#
+# For the system's own scripts: mount-early [SECONDS] (the system partition mounted read only;
+# its path), system-dir (its path when it can be written), use-copy and settle (S10settings), run (the
+# service S15usb starts), stop, forget-settings (con-reset).
+#
+# The service ("run") mounts the drive (after a check, e2fsck -p, when it needs one), lays its
+# port logs folder over the RAM's, and looks every ROUND seconds: a drive that is gone or has
+# failed is let go, the logs are in RAM again, and that is an ALERT. It copies the settings when
+# they have changed: a tar made in RAM, written under another name, flushed, read back and
+# compared, then renamed to settings-NUMBER-ORIGIN-ID-SHA256.tar; the last three stay. ORIGIN is
+# nor (the flash's settings), usb (changed while a copy was in use) or usblog (only the activity
+# log had). The random seed is never in a copy. A copy is whole when its SHA-256 is the one in
+# its name. ID is the settings' own (.settings-id): con-reset lists it (.reset-ids), so that
+# copies on a drive that was away during a reset are erased when it is seen again.
+#
+# When the flash's settings can be used again after the settings were changed on a copy, the
+# changed ones win by themselves ("settle", S10settings, before any service): a user removed there
+# must not come back. Nothing here goes by the clock:
+#   - each change made on a copy gets the next number, kept in the flash's boot record (con-second
+#     add U: it can be written when the settings partition cannot) and in the copies
+#     (.settings-gen); the copy with the last number has everything;
+#   - a copy says which settings it was made from (.settings-base, their checksum): only if the
+#     flash's are still those, nothing was changed there meanwhile and the copy is simply newer.
+# Then the copy's settings are written to the flash; the flash's older ones stay on the drive as
+# one copy (kept-NUMBER-nor-...). In every other case (both were changed, the copy is damaged, its
+# last change missing, the drive away) the flash's settings are used, but the accounts that may be
+# the older ones do not log in (con-consoled refuse), until settings-to-flash or settings-drop
+# decides, or the drive is back. Root can always log in, with the password of the settings in use.
+#
+# Nothing here is waited for by the boot or the console service, but for "settle" after such a
+# change (at most SETTLE_LIMIT seconds).
+# The surroundings come from variables so that tests can replace them.
+SYS_BLOCK=${CON_NG_SYS_BLOCK:-/sys/block}
+DEV=${CON_NG_DEV:-/dev}
+PROC_MOUNTS=${CON_NG_PROC_MOUNTS:-/proc/mounts}
+CMDLINE=${CON_NG_CMDLINE:-/proc/cmdline}
+UPTIME=${CON_NG_UPTIME:-/proc/uptime}
+SETTINGS=${CON_NG_SETTINGS_DIR:-/var/lib/con-ng}
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+FILES=${CON_NG_UPLINK_FILES:-/usr/lib/con-ng/uplink-files} # con-uplink's; not in every image
+OWNERS=${CON_NG_OWNERS:-0}
+UPLINK_UID=${CON_NG_UPLINK_UID:-$(id -u uplink 2> /dev/null)}
+RUN=${CON_NG_RUN:-/run/con-ng}
+CONSOLED=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+CONFLASH=${CON_NG_CON_FLASH:-/usr/sbin/con-flash}
+S70=${CON_NG_S70:-/etc/init.d/S70console}
+SECOND=${CON_NG_SECOND:-/usr/sbin/con-second}
+LOCK=${CON_NG_FLASH_LOCK:-$RUN/con-flash.lock}
+COPIES_WAIT=${CON_NG_COPIES_WAIT:-60} # seconds a command waits for another's copy; the service's end: a quarter
+SETTLE_LIMIT=${CON_NG_SETTLE_LIMIT:-60}
+S60=${CON_NG_S60:-/etc/init.d/S60lighttpd}
+RSTORE=${CON_NG_RECOVERY_STORE:-/usr/lib/con-ng/recovery-store}
+REBOOT=${CON_NG_REBOOT:-reboot}
+SYS_NET=${CON_NG_SYS_NET:-/sys/class/net}
+OOM=${CON_NG_OOM:-/proc/self/oom_score_adj}
+DROP_CACHES=${CON_NG_DROP_CACHES:-/proc/sys/vm/drop_caches}
+MODPROBE=${CON_NG_MODPROBE:-modprobe}
+PARTPROBE=${CON_NG_PARTPROBE:-partprobe}
+ROUND=${CON_NG_USB_ROUND:-15}
+SWITCH_WAIT=${CON_NG_LOG_SWITCH_WAIT:-8} # the service looks at its log folder every 5 s
+ROOT_ONLY=${CON_NG_ROOT_ONLY:-yes}
+FOLDER_LIB=${CON_NG_FOLDER_LIB:-/usr/lib/con-ng/consoled-folder}
+[ -r "$FOLDER_LIB" ] || FOLDER_LIB=${0%/usr/sbin/*}/usr/lib/con-ng/consoled-folder # (run from the source tree)
+# shellcheck source=/dev/null
+. "$FOLDER_LIB" || exit 1 # as_consoled, folder_out, folder_in, folder_empty
+PCI=0000:00:0c.2 # the EHCI controller
+USBPORT=1        # its port inside the unit
+MARK=.con-ng-settings
+# Below the settings folder, in no copy on the drive: the port logs, the random seed (one used
+# twice is worse than none), the flash partition's own mark, what put_in_place is at work on,
+# and what the flash knows of the recovery stores used (recovery-store: a copy's
+# older word must not replace it), con-reset's mark for the master key (.key-reset), and the off-box backup's password and key in clear (OFFBOX_SECRET,
+# below), and what an administrator let the mothership of now do here (MSHIP_OWN), with its update (update-job.json). This is the only list.
+# (Below a folder: only right below console/.)
+LEFT_OUT="logs seedrng $MARK .new .take .taken recovery-stores recovery-erase .key-reset console/offbox-backup-secret.json console/mothership-restart.json console/mothership-updates.json console/update-job.json console/mothership-usb.json console/mothership-neighbours.json console/mothership-users.json console/pushed-users.box"
+# The switches for the mothership, off when settings come from a copy: an older image's copies have them.
+MSHIP_OWN="mothership-restart.json mothership-updates.json mothership-usb.json mothership-neighbours.json mothership-users.json pushed-users.box"
+# The USB consoles with the rights to them, and the numbers whose old logs are held: the unit's own.
+# In the copies for a failover alone: another unit's are not used, and a copy that a person chooses
+# (settings-to-flash NUMBER) leaves those in use as they are, if nothing else is asked for.
+USB_OWN="usb-consoles.json usb-logs-held.json"
+# The saved passwords and private keys of the defined systems, in clear and sealed with the unit's master key
+# (con-key; each login is in one of the two, but after a change by an image that knows only the first): in the
+# copies, so that the systems work after a failover, but used from this unit's own alone.
+SECRETS="systems-secrets.json systems-sealed.json"
+# The same of the off-box backup, with one difference: these open the server that holds the backups, so in
+# clear they are in no copy, ever. Sealed they are, whatever the key's state: the second image reads the same
+# key in the flash and goes on, and to any other unit they say nothing. In clear, or with a key that opens
+# nothing, the off-box backup waits for its password or a new key after a start on a copy, and the status says so.
+# OFFBOX_STATUS: which copies this unit has on that server (of which it removes the older
+# ones: never another unit's). It is no change of the settings: every copy sent writes it.
+OFFBOX_SECRET=offbox-backup-secret.json
+OFFBOX_SEALED=offbox-backup-sealed.json
+KEYSTATE=$RUN/key/state # con-key load's: the state's word first
+OFFBOX_STATUS=offbox-backup-status.json
+# Of a UPS (ups.json) another unit's copy keeps the server, but not the safe shutdown: that is for this
+# unit's own UPS, which somebody must say. Its password is sealed, and says nothing to another unit.
+# shellcheck disable=SC2016
+UPS_NOT_HERE='rm -f ups-sealed.json ups-again; [ -f ups.json ] && [ ! -L ups.json ] || exit 0; umask 077
+sed "s/\(\"shutdown\":[[:space:]]*\)true/\1false/" ups.json > ups.new && mv -f ups.new ups.json || rm -f ups.new ups.json'
+# In the copies, but no change of the settings by themselves.
+BOOKS=".settings-gen .settings-base"
+SYSLABEL=con-ng-system
+WIPELABEL=con-ng-wiping # that partition's, while prepare overwrites it
+LOGLABEL=con-ng-logs
+BASE=$RUN/usb
+SYSM=$BASE/system       # root's alone (0700, on the drive too): images and settings copies
+LOGM=$BASE/logs
+IMAGES=$SYSM/images
+COPIES=$SYSM/settings
+LOGS=$SETTINGS/logs
+PIDFILE=$RUN/usb.pid
+COPIED=$RUN/uplink-copied # note_copied
+NOCOPY=$RUN/usb.nocopy  # con-reset's: no copy any more until the restart
+SOURCE=$RUN/settings-source # "flash", "copy NUMBER", "ram": S10settings
+REFUSED=$RUN/logins-refused # con-consoled's list (console-c/src/refuse.h)
+COPYLOCK=$RUN/usb.copies.lock # copies_lock
+BUSY_ROUNDS=40          # that the service leaves the copies to another before it says so (ten minutes)
+KEEP=3                  # copies
+LOGS_MB=3000            # the port logs' limit on the drive (4 GiB)
+COPY_MAX_KB=4096        # settings larger than this are not settings
+# The partitions, in sectors (4 MiB aligned).
+P1_START=8192 P1_SIZE=1048576
+P2_START=1056768 P2_SIZE=8388608
+MIN_SECTORS=$((P2_START + P2_SIZE + 8192))
+# Only what this kernel (5.3) knows: newer mke2fs defaults (orphan_file) would not mount.
+FEATURES=none,has_journal,ext_attr,dir_index,filetype,extent,flex_bg,sparse_super,large_file,metadata_csum
+
+say() { echo "usb: $*"; }
+# tell WHAT: the console and the log. alert WHAT: that, louder, and the activity record.
+tell() {
+    ( echo "usb: $*" >> "${CON_NG_CONSOLE:-/dev/console}" ) 2> /dev/null
+    logger -t usb "$*" 2> /dev/null
+}
+alert() {
+    ( echo "usb: ALERT $*" >> "${CON_NG_CONSOLE:-/dev/console}" ) 2> /dev/null
+    logger -t usb -p user.warning "ALERT $*" 2> /dev/null
+    record "ALERT internal drive: $*"
+}
+record() { "$CONSOLED" -state "$STATE" audit system - "$1" > /dev/null 2>&1; }
+die() { echo "con-usb: $*" >&2; exit 1; }
+now() { cut -d. -f1 "$UPTIME" 2> /dev/null; }
+sha() { sha256sum "$1" 2> /dev/null | cut -d' ' -f1; }
+
+# ---- the drive ----
+
+# find_drive: the internal drive's name (sda), or 1. Its sysfs path must be a disk on port
+# USBPORT of the controller PCI itself (no hub between), and the only one.
+find_drive() {
+    found=""
+    for d in "$SYS_BLOCK"/sd*; do
+        [ -e "$d" ] || continue
+        readlink -f "$d" 2> /dev/null |
+            grep -Eq "/$PCI/usb[0-9]+/[0-9]+-$USBPORT/[0-9]+-$USBPORT:[0-9.]+/host[0-9]+/" || continue
+        [ -z "$found" ] || return 1
+        found=${d##*/}
+    done
+    [ -n "$found" ] && echo "$found"
+}
+
+label() { e2label "$DEV/$1" 2> /dev/null; }
+# prepared DRIVE: it holds con-ng's two partitions.
+prepared() { [ -e "$DEV/${1}1" ] && [ -e "$DEV/${1}2" ] && [ "$(label "${1}1")" = "$SYSLABEL" ] && [ "$(label "${1}2")" = "$LOGLABEL" ]; }
+
+# wait_drive SECONDS: the prepared drive's name, waited for; 1 if there is none.
+wait_drive() {
+    w=0
+    until dr=$(find_drive) && [ -e "$DEV/${dr}1" ]; do
+        [ $w -lt "$1" ] || return 1
+        sleep 1
+        w=$((w + 1))
+    done
+    timeouts "$dr"
+    prepared "$dr" && echo "$dr"
+}
+
+# mounted PATH [rw]: something is mounted there (its last mount; rw: writable).
+mounted() { awk -v p="$1" -v rw="${2:-}" '$2 == p { o = "," $4 "," } END { exit !(o != "" && (rw == "" || index(o, ",rw,"))) }' "$PROC_MOUNTS" 2> /dev/null; }
+
+base() { ( umask 022; mkdir -p "$BASE" "$LOGM" "$BASE/ram" ) && { [ -d "$SYSM" ] || ( umask 077; mkdir "$SYSM" ); }; }
+
+# A drive that stops answering must not keep its users for minutes.
+timeouts() { ( echo 10 > "$SYS_BLOCK/$1/device/timeout" ) 2> /dev/null; }
+
+# mount_part DEVICE PATH: checked first if it is not clean (this may take a while: only the
+# service calls it). The reason in $why, and 1, if it cannot be.
+mount_part() {
+    mounted "$2" rw && return 0
+    if mounted "$2"; then # read only, from the start's look at it
+        umount "$2" 2> /dev/null || { why="$1 is in use, read only"; return 1; }
+    fi
+    st=$(tune2fs -l "$DEV/$1" 2> /dev/null | sed -n 's/^Filesystem state: *//p')
+    if [ "$st" = clean ] && why=$(mount -t ext4 -o noatime,nosuid,nodev,noexec,errors=remount-ro,commit=30 "$DEV/$1" "$2" 2>&1); then
+        return 0
+    fi
+    tell "the drive's partition $1 is checked (${why:-state: ${st:-unknown}}); the port logs are in RAM until then"
+    nice -n 19 e2fsck -p "$DEV/$1" > "$BASE/fsck.out" 2>&1
+    rc=$?
+    if [ $rc -gt 1 ]; then
+        why="$1 could not be repaired (e2fsck $rc: $(tail -n 1 "$BASE/fsck.out" | cut -c 1-120))"
+        return 1
+    fi
+    tell "the drive's partition $1 is checked and in order"
+    why=$(mount -t ext4 -o noatime,nosuid,nodev,noexec,errors=remount-ro,commit=30 "$DEV/$1" "$2" 2>&1) && return 0
+    why="$1 does not mount: $why"
+    return 1
+}
+
+# mount_early SECONDS: the system partition, read only, at once (nothing is checked or
+# repaired; what is read from it has checksums of its own). Its path.
+mount_early() {
+    "$MODPROBE" ext4 2> /dev/null
+    dr=$(wait_drive "$1") || { echo "no prepared internal drive" >&2; return 1; }
+    base || return 1
+    mounted "$SYSM" || mount -t ext4 -o ro,noatime,nosuid,nodev,noexec "$DEV/${dr}1" "$SYSM" 2> /dev/null ||
+        { echo "the internal drive's system partition does not mount" >&2; return 1; }
+    echo "$SYSM"
+}
+
+# ---- the port logs ----
+
+# The defined systems (NET-A...: port-101 and up; also "port-101.removed-..." of the service's):
+# who a number is, a line each: number, name, host and port. And the USB consoles (USB-1...: port-201
+# and up): number, and the adapter's id, without the socket when it is known by its serial number.
+systems_now() {
+    # shellcheck disable=SC2016
+    as_consoled 'cat "$1"' "$STATE/systems.json" 2> /dev/null | tr -d ' \t\n' | sed 's/"n":/\n&/g' |
+        awk '/^"n":/ { i = index($0, ",\"username\":"); print substr($0, 5, i ? i - 5 : length($0)) }'
+    # shellcheck disable=SC2016
+    as_consoled 'cat "$1"' "$STATE/usb-consoles.json" 2> /dev/null | tr -d ' \t\n' | sed 's/"n":/\n&/g' |
+        awk '/^"n":/ {
+            i = index($0, ",\"id\":{"); j = index($0, "},\"by\":\"")
+            if (!i || j < i) next
+            id = substr($0, i, j - i)
+            if (substr($0, j + 8, 6) == "serial") sub(/,"path":"[^"]*"/, "", id)
+            print substr($0, 5, 3) id
+        }'
+}
+# NO_LOGINS: STATE-FOLDER FILE...: true if systems are defined and none of their logins is saved in the FILEs.
+# shellcheck disable=SC2016
+NO_LOGINS='cd "$1" && shift && grep -q "\"n\":" systems.json && ! cat "$@" 2> /dev/null | grep -q -e "\"password\":" -e "\"private_key\":"'
+# NO_OFFBOX: STATE-FOLDER FILE...: true if a server for the off-box backup is set, and none of the FILEs with its secret is there.
+# shellcheck disable=SC2016
+NO_OFFBOX='cd "$1" && grep -q "\"host\": *\"[^\"]" offbox-backup.json && shift && for f; do [ ! -e "$f" ] || exit 1; done'
+# no_offbox: a server is set, and nothing this unit could log in to it with. (Sealed counts while the key is there.)
+no_offbox() {
+    set -- "$OFFBOX_SECRET"
+    ! key_usable || set -- "$@" "$OFFBOX_SEALED"
+    as_consoled "$NO_OFFBOX" "$STATE" "$@" 2> /dev/null
+}
+# SYSTEMS: RAM-FOLDER DRIVE-FOLDER LIST: before the drive's logs are shown: the log of a system (or USB console)
+# that is not the one at its number now (removed while the drive was away, another one there
+# since) is set aside, named as the service names a removed system's.
+# shellcheck disable=SC2016
+SYSTEMS='umask 027
+cd "$2" || exit 1
+for d in port-[1-9][0-9][0-9]; do
+    { [ -e "$d" ] || [ -L "$d" ]; } || continue
+    n=${d#port-}
+    now=$(echo "$3" | grep "^$n,")
+    was=$(grep "^$n," .systems 2> /dev/null)
+    [ -n "$now" ] && [ "$now" = "$was" ] && continue
+    rmdir "$d" 2> /dev/null && continue
+    to=$d.removed-$(date -u +%Y%m%d-%H%M%S)
+    i=1 t=$to
+    while [ -e "$t" ] || [ -L "$t" ]; do i=$((i + 1)); t=$to-$i; done
+    mv "$d" "$t" || exit 1
+    echo "$t"
+done
+rm -f .systems.new
+echo "$3" > .systems.new && mv -f .systems.new .systems'
+# MARKS: DRIVE-FOLDER - LIST: who the numbers are, written there again.
+# shellcheck disable=SC2016
+MARKS='umask 027; cd "$1" && rm -f .systems.new && echo "$3" > .systems.new && mv -f .systems.new .systems'
+
+# ADD: RAM-FOLDER DRIVE-FOLDER MB: each day file added to the drive's, with "SIZE SUM NAME" of what
+# was added on stdout (SUM: of the file's start as it was before); and the drive's own limit
+# written (the service reads .logs-max).
+# shellcheck disable=SC2016
+ADD='umask 027
+rm -f "$2/.logs-max"; echo "$3" > "$2/.logs-max"
+cd "$1" || exit 1
+for f in port-[0-9]*/*.log; do
+    { [ -f "$f" ] && [ ! -L "$f" ]; } || continue
+    { mkdir -p "$2/${f%/*}" && [ ! -L "$2/$f" ]; } || continue
+    n=$(wc -c < "$f")
+    s=$(head -c "$n" "$f" | head -c 200 | sha256sum | cut -d" " -f1)
+    head -c "$n" "$f" >> "$2/$f" && echo "$n $s $f"
+done'
+# REST: RAM-FOLDER DRIVE-FOLDER LIST: what came after that; then the RAM is given back. A file the
+# service has shortened since (portlog.c, shorten: it is smaller, or starts otherwise) comes
+# whole: rather some lines twice than any lost.
+# shellcheck disable=SC2016
+REST='umask 027
+cd "$1" || exit 1
+for f in port-[0-9]*/*.log; do
+    { [ -f "$f" ] && [ ! -L "$f" ]; } || continue
+    n=$(echo "$3" | sed -n "s|^\([0-9]*\) [0-9a-f]* $f\$|\1|p")
+    n=${n:-0}
+    s=$(echo "$3" | sed -n "s|^[0-9]* \([0-9a-f]*\) $f\$|\1|p")
+    [ "$(wc -c < "$f")" -ge "$n" ] && [ "$(head -c "$n" "$f" | head -c 200 | sha256sum | cut -d" " -f1)" = "$s" ] || n=0
+    { mkdir -p "$2/${f%/*}" && [ ! -L "$2/$f" ]; } || continue
+    if [ "$(wc -c < "$f")" -gt "$n" ]; then tail -c "+$((n + 1))" "$f" >> "$2/$f" || continue; fi
+    rm -f "$f"
+done'
+
+logs_mounted() { [ -e "$BASE/logs-on" ]; }
+
+# logs_on: the drive's log folder over the RAM's. The RAM logs (the first seconds', or those
+# kept while the drive was away) are added to the drive's; the service notices the change
+# within seconds, and what it wrote to RAM meanwhile is added too.
+logs_on() {
+    logs_mounted && return 0
+    d=$LOGM/port-logs
+    { [ ! -L "$d" ] && mkdir -p "$d" && chown consoled:console "$d" && chmod 0750 "$d"; } || return 1
+    marked=$(systems_now)
+    aside=$(as_consoled "$SYSTEMS" "$d" "$d" "$marked" 2> /dev/null) || return 1
+    for a in $aside; do tell "the log of a system or USB console that is no longer there is set aside on the drive ($a)"; done
+    mkdir -p "$LOGS"
+    mounted "$BASE/ram" || mount --bind "$LOGS" "$BASE/ram" || return 1
+    moved=$(as_consoled "$ADD" "$BASE/ram" "$d" "$LOGS_MB" 2> /dev/null)
+    if ! mount --bind "$d" "$LOGS"; then
+        umount -l "$BASE/ram" 2> /dev/null
+        return 1
+    fi
+    : > "$BASE/logs-on"
+    [ ! -f "$RUN/console.pid" ] || sleep "$SWITCH_WAIT"
+    as_consoled "$REST" "$BASE/ram" "$d" "$moved" > /dev/null 2>&1
+    umount -l "$BASE/ram" 2> /dev/null
+    return 0
+}
+
+# log_marks: once a round, when the systems or USB consoles have changed (asked only when copy_step's look, q, is
+# another than the last time).
+marks_q=""
+log_marks() {
+    logs_mounted || return 0
+    [ -z "$q" ] || [ "$q" != "$marks_q" ] || return 0
+    m=$(systems_now)
+    [ "$m" = "$marked" ] || { as_consoled "$MARKS" "$LOGM/port-logs" - "$m" 2> /dev/null && marked=$m; } || return 0
+    marks_q=$q
+}
+
+# logs_off: the port logs in RAM again.
+logs_off() {
+    logs_mounted || return 0
+    rm -f "$BASE/logs-on"
+    umount "$LOGS" 2> /dev/null || umount -l "$LOGS" 2> /dev/null
+}
+
+# ---- the settings copies ----
+
+# Root never reads, copies, deletes or changes anything by path inside a folder that another
+# account can write to: a folder in there, swapped for a link meanwhile, leads anywhere. The
+# settings folder itself is root's, so the names right below it hold.
+# foreign DIR: the folders right below DIR that are such an account's. They are in no copy, and
+# a copy put in place leaves them alone, but for two: the console service's (console), which it
+# packs and unpacks itself (consoled-folder; in a copy it is console.tar, which root never opens),
+# and con-uplink's (uplink) when its helper is in the image, which works as that account
+# (own_files, put_uplink).
+foreign() {
+    for f in "$1"/* "$1"/.[!.]*; do
+        [ -d "$f" ] && [ ! -L "$f" ] || continue
+        case "${f##*/}" in console | uplink | recovery) echo "${f##*/}"; continue ;; esac
+        case " $OWNERS " in *" $(stat -c %u "$f") "*) ;; *) echo "${f##*/}" ;; esac
+    done
+}
+has_console() { [ -d "$SETTINGS/console" ] && [ ! -L "$SETTINGS/console" ]; }
+# key_word: the state of the unit's master key: ok, weak, none, lost, unusable; "" if it was not looked for.
+key_word() { sed -n '1s/ .*//p' "$KEYSTATE" 2> /dev/null; }
+key_usable() { case "$(key_word)" in ok | weak) ;; *) return 1 ;; esac; }
+# left_out_console: what of LEFT_OUT is below console/. (Never by the key's state: S10settings, which compares
+# the settings with a copy, runs before S12key.)
+left_out_console() { for p in $LEFT_OUT; do case "$p" in console/*) echo "${p#console/}" ;; esac; done | tr '\n' ' '; }
+# console_list [sums]: a line for each file and folder in console/, as consoled sees them: name,
+# size, time, mode, owner; sums: checksum and name, and mode, owner and name. 1 if it could not be made.
+# shellcheck disable=SC2016
+CONSOLE_LIST='cd "$1" || exit 1
+skip=$2 sums=$3
+set --
+for p in $skip; do set -- "$@" ! -path "./$p"; done
+if [ -n "$sums" ]; then
+    find . -type f "$@" -exec sha256sum {} + && find . \( -type f -o -type d \) "$@" -exec stat -c "%a %u %g %n" {} +
+else
+    find . \( -type f -o -type d \) "$@" -exec stat -c "%n %s %Y %a %u %g %i" {} +
+fi 2> /dev/null
+echo end'
+console_list() {
+    has_console || return 0
+    ( umask 077; : > "$BASE/list.$$" ) # (root's alone, like all of this: a checksum is a way to try passwords)
+    as_consoled "$CONSOLE_LIST" "$SETTINGS/console" "$(left_out_console)" "${1:-}" 2> /dev/null | head -c 1048576 > "$BASE/list.$$"
+    [ "$(tail -n 1 "$BASE/list.$$")" = end ] || return 1
+    sed '$d; s| \./| ./console/|; s| \.$| ./console|' "$BASE/list.$$"
+}
+has_uplink() { [ -x "$FILES" ] && [ -d "$SETTINGS/uplink" ] && [ ! -L "$SETTINGS/uplink" ]; }
+
+# own_files: the files of uplink, in $OWN/uplink ($OWN is root's alone). The helper copies them to
+# a folder of that account's; that is closed to it (root's), then its plain files are taken
+# out. Without uplink or the helper: nothing there. 1 if it failed: nothing there, said once.
+# That folder is a filesystem of its own, 1 MiB: the account may have been taken over, and what it
+# writes there is RAM. It stays mounted: what a process of the account still has open in one that
+# is put away would stay in RAM too, each time anew. Not mounted, the account gets no folder.
+OWN=$BASE/own.$$ # (each run has its own work files: a command and the service may work at the same moment)
+own_files() {
+    rm -rf "${OWN:?}" # (no other account ever gets in there)
+    has_uplink || { rm -f "$BASE/own-failed"; return 0; }
+    if own_take; then
+        rm -f "$BASE/own-failed"
+        return 0
+    fi
+    rm -rf "${OWN:?}"
+    [ -e "$BASE/own-failed" ] || alert "con-uplink's folder (the enrolment with a mothership) could not be ${own_why:-read by its helper}: the settings are copied without it"
+    : > "$BASE/own-failed"
+    return 1
+}
+own_take() {
+    d=$BASE/uplink own_why=""
+    if ! mounted "$d"; then
+        ( umask 077; mkdir -p "$d" ) && mount -t tmpfs -o size=1m,nr_inodes=32,mode=0700,nosuid,nodev,noexec tmpfs "$d" 2> /dev/null ||
+            { own_why="copied (no filesystem of its own for its account)"; return 1; }
+    fi
+    ( umask 077; mkdir "$OWN" "$OWN/uplink" ) || return 1
+    chown uplink "$d" && "$FILES" -limit 30 empty "$d" 7>&- 2> /dev/null || { chown root "$d"; return 1; }
+    took=0
+    "$FILES" -limit 30 copy "$SETTINGS/uplink" "$d" 7>&- 2> /dev/null || took=1
+    chown root "$d" || return 1
+    for f in "$d"/* "$d"/.[!.]*; do
+        [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %u "$f")" = "$UPLINK_UID" ] || continue
+        [ "$(stat -c %s "$f")" -le 262144 ] && mv "$f" "$OWN/uplink/" || took=1
+    done
+    chown uplink "$d" && "$FILES" -limit 30 empty "$d" 7>&- 2> /dev/null
+    chown root "$d" # (closed until the next time)
+    [ $took = 0 ] || return 1
+    # (as S70console makes it)
+    chown uplink:console "$OWN/uplink" && chmod 0710 "$OWN/uplink"
+}
+# put_uplink FROM: FROM/uplink, a copy's, in place of the settings' own.
+put_uplink() {
+    to=$SETTINGS/uplink
+    if [ -e "$to" ] || [ -L "$to" ]; then
+        if [ -x "$FILES" ] && [ -d "$to" ] && [ ! -L "$to" ] && "$FILES" -limit 30 empty "$to" 7>&- > /dev/null 2>&1 && rmdir "$to"; then :; else
+            tell "con-uplink's folder stays as it is: its helper could not empty it"
+            rm -rf "${1:?}/uplink" # (in a folder of root's alone)
+            return 0
+        fi
+    fi
+    mv "$1/uplink" "$to"
+}
+
+# each_file FIND-WORDS...: find on the settings without LEFT_OUT, BOOKS and other accounts' folders.
+each_file() {
+    (
+        cd "$SETTINGS" 2> /dev/null || exit 1
+        set -- -path "./$MARK" \) -prune -o "$@"
+        for p in $LEFT_OUT $BOOKS $(foreign .); do set -- -path "./$p" -o "$@"; done
+        find . \( "$@"
+    )
+}
+# quick: changes whenever a file does (nothing is read).
+# (uplink: only the folder itself is looked at; its helper puts files there by renaming them)
+quick() { { console_list; each_file \( -type f -o -type d \) -exec stat -c '%n %s %Y %a %u %g %i' {} +; ! has_uplink || stat -c '%n %Y %i' "$SETTINGS/uplink"; } 2> /dev/null | grep -v '^\. ' | sort | sha256sum | cut -d' ' -f1; }
+# contents: what is in them; "settings ALL": two checksums, the first without the activity log and mothership's data. 1
+# if they could not be read.
+contents() {
+    cf=$BASE/contents.$1.$$
+    # (the helper failing is no change: the enrolment counts as it was)
+    if own_files; then
+        ( umask 077; [ ! -d "$OWN/uplink" ] || { cd "$OWN" && find ./uplink -type f -exec sha256sum {} +; } ) > "$BASE/uplink.sums.$$" 2> /dev/null
+        mv -f "$BASE/uplink.sums.$$" "$BASE/uplink.sums"
+    fi
+    ( umask 077; : > "$cf"; : > "$BASE/list.con.$$" )
+    console_list sums > "$BASE/list.con.$$" || { rm -f "$BASE/list.con.$$"; rm -rf "${OWN:?}"; return 1; }
+    { cat "$BASE/list.con.$$"; each_file -type f -exec sha256sum {} +; each_file \( -type f -o -type d \) -exec stat -c '%a %u %g %n' {} + | grep -v ' \.$'
+        cat "$BASE/uplink.sums"; } 2> /dev/null | sort > "$cf"
+    rm -rf "${OWN:?}" "$BASE/list.con.$$"
+    a=$(sha "$cf")
+    # (mothership-db, -tags: what mothership sends, kept by con-uplink; the certificate counts. unit-id: made by the
+    # service at its start if a copy has none: nobody's change. ldap-kept: what a directory last said, written each hour)
+    s=$(grep -v -e ' \./console/audit\.log' -e ' \./console/system-logs-held\.json' -e ' \./console/usb-logs-held\.json' -e ' \./console/unit-id' -e ' \./console/offbox-backup-status\.json' -e ' \./console/ldap-kept\.json' -e ' \./uplink/mothership-db\.json' -e ' \./uplink/mothership-tags\.json' "$cf" | sha256sum | cut -d' ' -f1)
+    rm -f "$cf"
+    echo "$s $a"
+}
+
+on_flash() { awk -v d="$SETTINGS" '$2 == d && $3 == "jffs2"' "$PROC_MOUNTS" 2> /dev/null | grep -q . && [ -f "$SETTINGS/$MARK" ]; }
+running() { cat "$RUN/image-running" 2> /dev/null; }
+# copying: whether this system's settings are to be copied: the flash's always; settings in RAM
+# only when the flash's system or the second image runs (not a recovery system's), and never
+# after con-reset or with con-ng.settings=ram.
+copying() {
+    [ ! -e "$NOCOPY" ] || return 1
+    case " $(cat "$CMDLINE" 2> /dev/null) " in *" con-ng.settings=ram "*) return 1 ;; esac
+    on_flash && return 0
+    case "$(running)" in flash | failover | trial) ;; *) return 1 ;; esac
+    # (a flash partition that holds stock's configuration and no copy ever used: RAM only)
+    [ "$(cat "$SOURCE" 2> /dev/null)" != stock ]
+}
+
+copies() { ls "$COPIES" 2> /dev/null | grep -E '^(settings|kept)-[0-9]{8}-(nor|usb|usblog)-[0-9a-f]+-[0-9a-f]{64}\.tar$' | sort -t- -k2,2; }
+waiting() { copies | grep '^kept-[0-9]*-usb-'; }
+part() { echo "$1" | cut -d- -f"$2"; }
+seq_of() { part "$1" 2 | sed 's/^0*\([0-9]\)/\1/'; }
+whole() { [ "$(sha "$COPIES/$1")" = "$(part "$1" 5 | sed 's/\.tar$//')" ]; }
+# newest_whole [NUMBER]: the newest whole copy, but none that was set aside (or that one).
+newest_whole() {
+    for c in $(copies | sort -r -t- -k2,2); do
+        if [ -n "${1:-}" ]; then [ "$(seq_of "$c")" = "$1" ] || continue; else case "$c" in kept-*) continue ;; esac; fi
+        if whole "$c"; then
+            echo "$c"
+            return 0
+        fi
+        tell "the settings copy $(seq_of "$c") is damaged: passed over"
+    done
+    return 1
+}
+
+# wipe FILE...: overwritten, then removed (a flash drive may still keep old blocks inside).
+wipe() {
+    for f; do
+        [ -f "$f" ] || continue
+        size=$(wc -c < "$f")
+        dd if=/dev/zero of="$f" bs=4096 count=$(((size + 4095) / 4096)) conv=notrunc,fsync 2> /dev/null
+        rm -f "$f"
+    done
+}
+
+settings_id() {
+    if ! grep -Eqx '[0-9a-f]{32}' "$SETTINGS/.settings-id" 2> /dev/null; then
+        ( umask 077; head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$SETTINGS/.settings-id" )
+    fi
+    cat "$SETTINGS/.settings-id"
+}
+
+# unit_addr: eth0's address, by which a unit knows its own copies (its flash, with its settings' ID,
+# may not be readable); nothing if there is none of its own (one made up at each start, say).
+unit_addr() {
+    [ "$(cat "$SYS_NET/eth0/addr_assign_type" 2> /dev/null)" = 0 ] && grep -Ex '([0-9a-f]{2}:){5}[0-9a-f]{2}' "$SYS_NET/eth0/address" 2> /dev/null
+}
+
+# copies_lock SECONDS: one con-usb at a time writes in the drive's folder of copies, or makes one
+# (the work files in RAM are shared too); 1 if another still does after SECONDS. The lock is on
+# descriptor 7. If this con-usb is killed, what it had started and still writes (dd) keeps the lock
+# until it ends, and nothing longer. Order: con-flash.lock, this one, restart.lock. Never held
+# while a service is waited for that may want it (halt_service).
+copies_lock() {
+    mkdir -p "$RUN"
+    ( umask 077; : >> "$COPYLOCK" ) # (root's alone: whoever can open it can hold it)
+    exec 7>> "$COPYLOCK"
+    lock_left=$1
+    until flock -n 7; do
+        [ "$lock_left" -gt 0 ] || { exec 7>&-; return 1; }
+        lock_left=$((lock_left - 1))
+        sleep 1 7>&-
+    done
+}
+copies_unlock() { flock -u 7; exec 7>&-; }
+COPYBUSY="a copy is being made already (another con-usb is at the copies): try again in a minute"
+
+# pack FILE [all]: the settings as a tar, root's alone, without LEFT_OUT and other accounts'
+# folders, but with uplink's files and console.tar (all: for the flash, not for the drive: with
+# the names in LEFT_OUT that are below console/).
+pack() {
+    pack_to=$1
+    own_files
+    others=$(foreign "$SETTINGS" | tr '\n' ' ')
+    (
+        umask 077
+        mkdir -p "$OWN"
+        cd "$SETTINGS" || exit 1
+        for f in * .[!.]*; do
+            { [ -e "$f" ] || [ -L "$f" ]; } || continue
+            case " $LEFT_OUT $others " in *" $f "*) continue ;; esac
+            cp -a "$f" "$OWN/" || exit 1
+        done
+        if has_console; then
+            skip=""
+            [ -n "${2:-}" ] || skip=$(left_out_console)
+            folder_out "$SETTINGS/console" "$OWN/console.tar" $((COPY_MAX_KB * 1024)) "$skip" || exit 1
+        fi
+        unit_addr > "$OWN/.copy-unit" # (unpack takes it out again)
+        cd "$OWN" || exit 1
+        set --
+        for f in * .[!.]*; do { [ -e "$f" ] || [ -L "$f" ]; } && set -- "$@" "./$f"; done
+        [ $# -gt 0 ] && tar -cf "$pack_to" "$@"
+    ) 2> /dev/null
+    packed=$?
+    rm -rf "${OWN:?}"
+    return $packed
+}
+
+# shield, unshield: the OOM killer leaves this alone while settings or a copy of them are written,
+# and only then (con-flash does the same). Nothing that stays running is started in between.
+oom_was=""
+shield() {
+    [ -z "$oom_was" ] || return 0 # (a signal's last copy in the middle of another)
+    oom_was=$(cat "$OOM" 2> /dev/null)
+    [ -z "$oom_was" ] || { echo -1000 > "$OOM"; } 2> /dev/null
+}
+unshield() {
+    [ -z "$oom_was" ] || { echo "$oom_was" > "$OOM"; } 2> /dev/null
+    oom_was=""
+}
+
+# write_copy TAR SUM NAME: TAR on the drive, checked, as NAME. 1 (why in $why) if not.
+write_copy() {
+    wipe "$COPIES/.new" # (written over, its blocks would be let go as they are)
+    ( umask 077; dd if="$1" of="$COPIES/.new" bs=65536 conv=fsync 2> /dev/null ) || { wipe "$COPIES/.new"; why="writing it failed (is the drive full?)"; return 1; }
+    ( echo 1 > "$DROP_CACHES" ) 2> /dev/null # read back from the drive, not from memory
+    [ "$(sha "$COPIES/.new")" = "$2" ] || { wipe "$COPIES/.new"; why="it did not read back as written"; return 1; }
+    mv -f "$COPIES/.new" "$COPIES/$3" && sync || { why="it could not be put in place"; return 1; }
+}
+
+# note_copied SUM: for con-uplink (another account; no secret): the SHA-256 of the certificate for mothership that
+# the newest copy has (cert_in TAR; without one, that of nothing). It presents a renewed one only once a copy has
+# it. The file is there while copies are made: without a drive nothing is waited for.
+note_copied() { ( umask 022; echo "$1" > "$COPIED.$$" && mv -f "$COPIED.$$" "$COPIED" ) 2> /dev/null; }
+cert_in() { tar -xOf "$1" ./uplink/mothership-cert.pem 2> /dev/null | sha256sum | cut -d' ' -f1; }
+
+# make_copy ORIGIN: a copy written, checked and in place; the older ones pruned. 1 (why in
+# $why) if not: the copies there are as they were.
+make_copy() {
+    id=$(settings_id)
+    t=$BASE/copy.tar
+    pack "$t" ||
+        { rm -f "$t"; why="the settings could not be read whole (or they are more than $COPY_MAX_KB kB: too much to be settings)"; return 1; }
+    kb=$(($(wc -c < "$t") / 1024))
+    [ $kb -le $COPY_MAX_KB ] || { rm -f "$t"; why="the settings take $kb kB, too much to be settings"; return 1; }
+    h=$(sha "$t")
+    cert=$(cert_in "$t")
+    last=$(copies | tail -n 1)
+    n=0
+    [ -z "$last" ] || n=$(seq_of "$last")
+    n=$(printf '%08d' $((n + 1)))
+    shield
+    write_copy "$t" "$h" "settings-$n-$1-$id-$h.tar"
+    written=$?
+    unshield
+    rm -f "$t"
+    [ $written = 0 ] || return 1
+    note_copied "$cert"
+    prune
+    return 0
+}
+
+# store_older: the flash's settings from before a changed copy's were taken (settle packed them),
+# as the one kept copy of that kind.
+store_older() {
+    t=$BASE/older.tar
+    [ -s "$t" ] || return 0
+    h=$(sha "$t")
+    n=$(copies | tail -n 1)
+    n=$(printf '%08d' $(($([ -z "$n" ] || seq_of "$n") + 1)))
+    shield
+    wipe "$COPIES/.new"
+    if ( umask 077; dd if="$t" of="$COPIES/.new" bs=65536 conv=fsync 2> /dev/null ) && [ "$(sha "$COPIES/.new")" = "$h" ]; then
+        for c in $(copies | grep '^kept-[0-9]*-nor-'); do wipe "$COPIES/$c"; done
+        mv -f "$COPIES/.new" "$COPIES/kept-$n-nor-$(settings_id)-$h.tar" && rm -f "$t" && sync && { unshield; return 0; }
+    fi
+    unshield
+    wipe "$COPIES/.new"
+    alert "the flash's settings from before the copy's were taken could not be kept on it"
+}
+
+# prune: the last KEEP copies stay, the newest of the flash's own, and those that wait for a
+# decision (kept-).
+prune() {
+    nor=$(copies | grep '^settings-[0-9]*-nor-' | tail -n 1)
+    usb=$(copies | grep '^settings-[0-9]*-usb-' | tail -n 1) # (the next restart may take it)
+    copies | grep '^settings-' | sort -r -t- -k2,2 | tail -n +$((KEEP + 1)) | while read -r c; do
+        [ "$c" = "$nor" ] || [ "$c" = "$usb" ] || wipe "$COPIES/$c"
+    done
+}
+
+# copy_now [force]: a copy if anything changed since the last (force: said either way).
+copy_now() {
+    cur=$(contents) || { why="the settings could not be read"; return 1; }
+    { read -r ls la < "$COPIES/last"; } 2> /dev/null || ls="" la=""
+    s=${cur% *} a=${cur#* }
+    [ "$a" != "$la" ] || { why="nothing has changed since the last copy"; return 2; }
+    # Once changed, always "usb" (those that come after are changed ones too).
+    if on_flash; then o=nor; elif [ "$s" = "$ls" ] && [ "$(part "$(copies | tail -n 1)" 3)" != usb ]; then o=usblog; else o=usb; fi
+    make_copy "$o" || return 1
+    [ ! -e "$BASE/own-failed" ] || cur="$s part" # (without the enrolment: made again)
+    # (the drive may go away right here: then the next copy is just made again)
+    { echo "$cur" > "$COPIES/last.new" && mv -f "$COPIES/last.new" "$COPIES/last"; } 2> /dev/null
+    copied_at=$(now)
+    return 0
+}
+
+# copy_step: once a round. A change is copied when it has stood still for a round (or after
+# four of them); one of the activity log alone, at most every hour (and at shutdown).
+last_q="" done_q="" log_q="" moving=0 copied_at=0 copy_failed="" busy_rounds=0
+q=""
+copy_step() {
+    q=""
+    copying || return 0
+    q=$(quick)
+    [ "$q" != "$done_q" ] || return 0
+    # (only the activity log has changed: found out once, not every round)
+    [ "$q" != "$log_q" ] || [ $(($(now) - copied_at)) -ge 3600 ] || return 0
+    if [ "$q" != "$last_q" ] && [ $moving -lt 4 ]; then
+        last_q=$q
+        moving=$((moving + 1))
+        return 0
+    fi
+    # Another is at it: again at the next round.
+    if ! copies_lock 0; then
+        busy_rounds=$((busy_rounds + 1))
+        [ $busy_rounds != "$BUSY_ROUNDS" ] || alert "the settings are not copied to it: another con-usb has been at the copies for a long time"
+        return 0
+    fi
+    busy_rounds=0
+    copy_changed
+    copies_unlock
+}
+copy_changed() {
+    moving=0
+    last_q=$q
+    { read -r ls la < "$COPIES/last"; } 2> /dev/null || ls=""
+    cur=$(contents)
+    if [ "${cur% *}" = "$ls" ] && [ $(($(now) - copied_at)) -lt 3600 ]; then log_q=$q; return 0; fi
+    copy_now
+    case $? in
+    1)
+        [ -n "$copy_failed" ] || alert "the settings could not be copied to it: $why; the copies there stay as they were"
+        copy_failed=yes
+        return 0 ;;
+    esac
+    [ -z "$copy_failed" ] || tell "the settings are copied to the drive again"
+    copy_failed=""
+    done_q=$q # (as it was before the copy: what changed meanwhile is copied in the next rounds)
+}
+
+# rec_field NAME: a word of the boot record (con-second show).
+rec_field() { "$SECOND" show 2> /dev/null | sed -n "s/^$1=//p"; }
+number() { case "${1:-}" in '' | *[!0-9]*) return 1 ;; esac; }
+book() { ( umask 077; echo "$2" > "$SETTINGS/$1.new" && mv -f "$SETTINGS/$1.new" "$SETTINGS/$1" ); }
+
+# note_change [SECONDS]: once a round while a copy is in use, whether the drive is there or not: a change
+# of the settings (not of the activity log alone) gets its number, in the boot record first.
+noted_q="" note_failed=""
+note_change() {
+    case "$(cat "$SOURCE" 2> /dev/null)" in copy*) ;; *) return 0 ;; esac
+    [ ! -e "$NOCOPY" ] || return 0
+    nq=$(quick)
+    [ "$nq" != "$noted_q" ] || return 0
+    copies_lock "${1:-0}" || return 0 # (again at the next round)
+    ns=$(contents note)
+    noted=$?
+    copies_unlock
+    [ $noted = 0 ] || return 0 # (the same)
+    ns=${ns% *}
+    if [ "$ns" != "$(cat "$RUN/settings-s" 2> /dev/null)" ]; then
+        g=$(rec_field changed)
+        number "$g" || g=$(cat "$SETTINGS/.settings-gen" 2> /dev/null)
+        number "$g" || g=0
+        g=$(((g + 1) % 256))
+        if ! "$SECOND" add U $g > /dev/null 2>&1; then
+            [ -n "$note_failed" ] || alert "the settings are changed while a copy is in use, and the flash cannot take a note of it: if the drive is away when the flash's settings are used again, the older ones are used unnoticed"
+            note_failed=yes
+        fi
+        book .settings-gen $g && echo "$ns" > "$RUN/settings-s"
+    fi
+    noted_q=$nq
+}
+
+# refuse [DIR]: the accounts that are not the same in DIR (a changed copy's settings; without it:
+# all but root) do not log in until it is decided whose are the newer ones.
+refuse() {
+    if ! out=$("$CONSOLED" -state "$STATE" refuse "$REFUSED" ${1:+"$1/console"} 2>&1); then
+        # A list that cannot be read lets nobody in but root.
+        [ -d "$REFUSED" ] || { rm -f "$REFUSED"; mkdir -p "$REFUSED"; }
+        out="refused: everyone but root ($out)"
+    fi
+    words=$(echo "$out" | tr '\n' ';' | sed 's/;$//; s/;/; /g')
+    words="logins until then: ${words:-none refused (the accounts are the same in both)}"
+    case "$out" in *"everyone but root"* | *"let in:"*root*) words="$words. root logs in with the password from before the change" ;; esac
+}
+accept() { if [ -d "$REFUSED" ]; then rmdir "$REFUSED"; else rm -f "$REFUSED"; fi; }
+
+# judge NUMBER: the flash's settings are in use, NUMBER is the last change made on a copy: what
+# becomes of it. verdict: win (the copy $c, unpacked, is the flash's settings and
+# the changes after them), taken (the flash has them already), conflict (both changed, or a change
+# missing in the copy), unknown (no such copy). Its files in RAM: $2.tar, $2/.
+judge() {
+    c="" verdict=unknown
+    id=$(cat "$SETTINGS/.settings-id" 2> /dev/null)
+    [ -n "$id" ] || return 0
+    rm -rf "${2:?}" "$2.tar"
+    for x in $(copies | grep -- "-usb-$id-" | sort -r -t- -k2,2); do
+        whole "$x" && c=$x && break
+    done
+    [ -n "$c" ] || return 0
+    ( umask 077; cp "$COPIES/$c" "$2.tar" && mkdir "$2" ) && [ "$(sha "$2.tar")" = "$(part "$c" 5 | sed 's/\.tar$//')" ] &&
+        unpack "$2.tar" "$2" || { c=""; return 0; }
+    verdict=conflict
+    g=$(cat "$2/.settings-gen" 2> /dev/null)
+    here=$(contents judge)
+    if [ -f "$SETTINGS/.settings-base" ] && [ "$(cat "$SETTINGS/.settings-gen" 2> /dev/null)" = "$1" ]; then
+        verdict=taken
+    elif [ "$g" = "$1" ] && [ -n "${here% *}" ] && [ "$(cat "$2/.settings-base" 2> /dev/null)" = "${here% *}" ]; then
+        verdict=win
+    fi
+}
+
+DECIDE="con-usb settings-to-flash takes the copy's settings, con-usb settings-drop keeps the flash's"
+
+# settle: S10settings, with the flash's settings just mounted and nothing started yet. See the top.
+settle() {
+    mkdir -p "$RUN"
+    finish_put "$SETTINGS"
+    accept 2> /dev/null
+    n=$(rec_field changed)
+    number "$n" || return 0
+    base
+    w=$BASE/early
+    rm -f "$w.said" "$w.late"
+    # What touches the drive, by itself: should it hang, the start goes on without it.
+    (
+        c="" verdict=unknown
+        # (a system that was not unpacked whole, S00second, writes no settings: the next whole one decides)
+        if [ ! -e "$RUN/not-whole" ] && mount_early 20 > /dev/null 2>&1 && [ ! -e "$w.late" ]; then judge "$n" "$w"; fi
+        # (the drive answered too late: by now it may be the service's, mounted read-write)
+        [ -e "$w.late" ] && mounted "$SYSM" rw || umount "$SYSM" 2> /dev/null
+        [ ! -e "$w.late" ] || exit 0
+        echo "$verdict ${c:--}" > "$w.said.new" && mv "$w.said.new" "$w.said"
+    ) > /dev/null 2>&1 < /dev/null &
+    i=0
+    while [ ! -e "$w.said" ] && [ $i -lt $((SETTLE_LIMIT * 5)) ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    doubt="and it is not certain that they are newer than the flash's in everything"
+    { read -r verdict c < "$w.said"; } 2> /dev/null || { : > "$w.late"; verdict=unknown c=-; }
+    if [ $verdict = win ]; then
+        if pack "$BASE/older.tar" && put_in_place "$SETTINGS" "$w.tar"; then
+            verdict=taken
+            echo "copy $(seq_of "$c")'s settings taken: changed after the flash's" > "$RUN/settings-settled"
+            alert "the settings were changed while a copy on the drive was in use, and the flash's can be used again: the changed ones (copy $(seq_of "$c")) are the newer and are in the flash now; the flash's older ones are kept on the drive as one copy (con-usb settings)"
+        else
+            rm -f "$BASE/older.tar"
+            verdict=conflict
+            doubt="and could not be written to the flash (is its settings partition full?)"
+        fi
+    fi
+    case $verdict in
+    taken)
+        if "$SECOND" add V > /dev/null 2>&1; then rm -f "$SETTINGS/.settings-base"; fi ;;
+    conflict)
+        refuse "$w"
+        alert "the settings were changed while a copy on the drive was in use (copy $(seq_of "$c")), $doubt: the flash's are in use. $words. $DECIDE" ;;
+    *)
+        refuse
+        away="the copy is not at hand (is the drive there?)"
+        [ ! -e "$RUN/not-whole" ] || away="this system was not unpacked whole, so it takes none"
+        alert "the settings were changed while a copy on the drive was in use, and $away: the flash's older ones are in use. $words. The next restart with the drive settles it, or: $DECIDE" ;;
+    esac
+    rm -rf "${w:?}" "$w.tar"
+}
+
+# sort_out: when the drive is first seen: copies from before a reset erased; and with the flash's
+# settings in use, whatever changed copies are still there: already taken; or found only now
+# (settle had no drive); or of settings with no tie to the flash's.
+sort_out() {
+    ids=$(cat "$SETTINGS/.reset-ids" 2> /dev/null)
+    me=$(settings_id)
+    for c in $(copies); do
+        i=$(part "$c" 4)
+        # ("all": a reset; whatever has another ID is from before it)
+        echo "$ids" | grep -qx "$i" || { echo "$ids" | grep -qx all && [ "$i" != "$me" ]; } || continue
+        wipe "$COPIES/$c"
+        tell "a settings copy from before a factory reset or con-usb settings-drop was erased from the drive"
+    done
+    wipe "$COPIES/.new" # (a piece of a copy: the power went)
+    rm -f "$COPIES/last.new"
+    on_flash || return 0
+    store_older
+    for c in $(copies | grep '^settings-[0-9]*-usblog-'); do wipe "$COPIES/$c"; done
+    n=$(rec_field changed)
+    w=$BASE/late
+    judge "${n:-no}" "$w"
+    if [ -n "$c" ] && ! number "$n"; then
+        g=$(cat "$w/.settings-gen" 2> /dev/null)
+        number "$g" || g=0
+        if [ "$g" = "$(cat "$SETTINGS/.settings-gen" 2> /dev/null)" ]; then
+            # Taken: they are the flash's now.
+            for x in $(copies | grep -- "-usb-$me-"); do
+                mv -f "$COPIES/$x" "$COPIES/settings-$(part "$x" 2)-nor-$(part "$x" 4)-$(part "$x" 5)"
+            done
+            rm -f "$COPIES/last"
+            c=""
+        else
+            # The flash holds no note of them (the note could not be written, or an update erased
+            # it): now it does.
+            "$SECOND" add U "$g" > /dev/null 2>&1
+            n=$g
+            judge "$n" "$w"
+        fi
+    fi
+    if number "$n"; then
+        case $verdict in
+        win | taken)
+            refuse "$w"
+            alert "the drive holds settings (copy $(seq_of "$c")) changed after the flash's: the next restart takes them. $words. Or: $DECIDE" ;;
+        conflict)
+            refuse "$w"
+            case "$c" in settings-*) mv -f "$COPIES/$c" "$COPIES/kept-${c#settings-}"; c=kept-${c#settings-} ;; esac
+            for x in $(copies | grep -- '-usb-'); do [ "$x" = "$c" ] || wipe "$COPIES/$x"; done
+            rm -f "$COPIES/last" # the flash's are copied anew, as the newest
+            alert "changed settings (copy $(seq_of "$c")) wait on the drive for a decision, the flash's are in use. $words. $DECIDE" ;;
+        esac
+    fi
+    rm -rf "${w:?}" "$w.tar"
+    # Settings that were never these ones (made in RAM, with no copy at hand): only offered.
+    o=$(copies | grep '^settings-[0-9]*-usb-' | grep -v -- "-usb-$me-" | tail -n 1)
+    [ -n "$o" ] || return 0
+    for x in $(copies | grep -- '-usb-' | grep -v -- "-usb-$me-"); do [ "$x" = "$o" ] || wipe "$COPIES/$x"; done
+    mv -f "$COPIES/$o" "$COPIES/kept-${o#settings-}"
+    rm -f "$COPIES/last"
+    alert "settings made while neither the flash's nor a copy could be used wait on the drive (copy $(seq_of "$o")), the flash's are in use: $DECIDE"
+}
+
+# use_copy: S10settings, when the flash's settings cannot be used: the newest whole copy put
+# in place (in RAM). Its number; 1 without one.
+use_copy() {
+    mount_early "${1:-20}" > /dev/null 2>&1 || return 1
+    c=$(newest_whole) || return 1
+    mkdir -p "$SETTINGS" && put_in_place "$SETTINGS" "$COPIES/$c" || return 1
+    s=$(contents use)
+    echo "${s% *}" > "$RUN/settings-s"
+    # A change was noted that this copy does not have (the power went before it was copied, or the
+    # drive was away): said, and nobody but root logs in. Without .settings-base this copy, and
+    # what is changed on it from now on, never wins by itself.
+    n=$(rec_field changed)
+    if ! number "$n"; then
+        [ "$(part "$c" 3)" != nor ] || [ -z "${s% *}" ] || book .settings-base "${s% *}"
+    elif [ "$(cat "$SETTINGS/.settings-gen" 2> /dev/null)" != "$n" ] || [ ! -f "$SETTINGS/.settings-base" ]; then
+        rm -f "$SETTINGS/.settings-base"
+        refuse
+        alert "a change of the settings that was made while a copy was in use is in no copy: it is undone in the copy now in use ($(seq_of "$c")). $words. Look at the users, then con-usb settings-to-flash"
+    fi
+    newest=$(copies | grep '^settings-' | tail -n 1)
+    [ "$c" = "$newest" ] ||
+        alert "the newest copy of the settings ($(seq_of "$newest")) is damaged: the older copy $(seq_of "$c") is in use. What was changed after it is undone: a user removed since is there again. Look at the users"
+    seq_of "$c"
+}
+
+# ---- the service ----
+
+free_pct() { df -P "$1" 2> /dev/null | awk 'NR == 2 { u = $5; sub("%", "", u); print 100 - u }'; }
+
+# notes: the words for the web page's status line (in RAM, read by the console service).
+notes() {
+    {
+        case "$(running)" in
+        failover) echo "second image (the flash's did not start well)" ;;
+        trial) echo "image on trial, from the USB drive" ;;
+        net | usb) echo "recovery image, from RAM" ;;
+        esac
+        case "$(cat "$SOURCE" 2> /dev/null)" in
+        copy*)
+            echo "settings from the USB copy"
+            # (the page marks each system without its login; this goes once the first is entered)
+            ! as_consoled "$NO_LOGINS" "$STATE" $SECRETS 2> /dev/null ||
+                echo "the systems' passwords and keys are not in the copy: enter them again (Settings, Systems)"
+            if no_offbox; then echo "the off-box backup's password and key are not in the copy: enter them again (Settings, Backup)"; fi ;;
+        ram | stock | escape) echo "settings in RAM only" ;;
+        esac
+        [ ! -e "$BASE/up" ] || [ -z "$(waiting)" ] || echo "changed settings wait: con-usb settings"
+        [ ! -e "$REFUSED" ] || echo "some logins are REFUSED, and root's password may be the older one: con-usb settings"
+        cat "$RUN/settings-settled" 2> /dev/null
+        case "$drive_state" in
+        ok) echo "USB drive $(free_pct "$LOGM")% free" ;;
+        failed) echo "USB drive FAILED: port logs in RAM" ;;
+        esac
+    } > "$RUN/status-notes.new" 2> /dev/null && chmod 0644 "$RUN/status-notes.new" && mv -f "$RUN/status-notes.new" "$RUN/status-notes"
+    echo "$drive_state" > "$RUN/usb-state"
+}
+
+drive_state=none tried="" failures=0 marked=""
+let_go() {
+    rm -f "$BASE/up" "$COPIED"
+    logs_off
+    umount "$LOGM" 2> /dev/null || umount -l "$LOGM" 2> /dev/null
+    umount "$SYSM" 2> /dev/null || umount -l "$SYSM" 2> /dev/null
+    # The recovery file server's store, the third partition: it ends by itself, but prepare must
+    # not go on before it has. Last: it can wait some 20 s for a drive that hangs.
+    [ ! -x "$RSTORE" ] || "$RSTORE" stop > /dev/null 2>&1 < /dev/null
+}
+
+round() {
+    note_change
+    dr=$(find_drive) || dr=""
+    if [ -e "$BASE/up" ]; then
+        if [ -n "$dr" ] && [ "$dr" = "$tried" ] && mounted "$SYSM" rw && mounted "$LOGM" rw; then
+            copy_step
+            log_marks
+            return
+        fi
+        failures=$((failures + 1))
+        let_go
+        drive_state=failed
+        if [ -n "$dr" ]; then what="has failed (read only)"; else what="is gone"; fi
+        alert "the drive $what: the port logs are in RAM (2 MB of earlier days), the settings are not copied"
+        tried=""
+        return
+    fi
+    if [ -z "$dr" ]; then
+        tried=""
+        return
+    fi
+    [ "$dr" != "$tried" ] && [ $failures -lt 3 ] || return
+    copies_lock 0 || return # (a command is still at the drive that went: at the next round)
+    tried=$dr
+    take_drive
+    copies_unlock
+}
+# take_drive: the drive $dr, just seen, taken into use.
+take_drive() {
+    "$MODPROBE" ext4 2> /dev/null
+    timeouts "$dr"
+    if ! prepared "$dr"; then
+        drive_state=unprepared
+        if [ "$(label "${dr}1")" = "$WIPELABEL" ]; then
+            tell "the internal drive ($dr) is not in use: con-usb prepare did not end, and earlier settings copies may still be readable on it: run it again. The port logs are in RAM"
+            return
+        fi
+        tell "the internal drive ($dr) is not prepared (con-usb prepare erases it and makes it con-ng's): no second image, no settings copies, the port logs are in RAM"
+        return
+    fi
+    base
+    if ! mount_part "${dr}1" "$SYSM" || ! mount_part "${dr}2" "$LOGM"; then
+        umount "$SYSM" 2> /dev/null
+        drive_state=failed
+        alert "the drive cannot be used: $why; the port logs are in RAM, the settings are not copied"
+        return
+    fi
+    chmod 0700 "$SYSM"
+    ( umask 077; mkdir -p "$IMAGES" "$COPIES" )
+    : > "$BASE/up"
+    drive_state=ok
+    [ -e "$NOCOPY" ] || sort_out
+    ! has_uplink || ! copying || note_copied "$(c=$(newest_whole) && cert_in "$COPIES/$c")"
+    logs_on || alert "the port logs could not be put on the drive: they are in RAM"
+    tell "the internal drive is in use ($dr): port logs, settings copies, second image"
+}
+
+# begin: what a service that was killed left mounted is put away first.
+begin() {
+    base
+    # Work files of runs that were ended.
+    for f in "$BASE"/own.* "$BASE"/list.* "$BASE"/contents.*; do
+        [ -e "$f" ] && [ ! -d "/proc/${f##*.}" ] && rm -rf "$f"
+    done
+    [ ! -e "$BASE/up" ] || let_go
+}
+
+# No trap: after a signal that a trap has caught, BusyBox 1.38's ash never comes back from
+# "read" (nor do its subshells; tests/test_trap_read.sh). So halt_service leaves a file, and ends
+# the sleep.
+stopped() { [ -e "$PIDFILE.stop" ]; }
+nap() {
+    sleep "$1" &
+    echo $! > "$PIDFILE.nap"
+    if stopped; then kill $! 2> /dev/null; fi
+    wait $! 2> /dev/null
+    rm -f "$PIDFILE.nap"
+}
+
+run() {
+    rm -f "$PIDFILE.stop" "$PIDFILE.nap"
+    echo $$ > "$PIDFILE"
+    begin
+    trap '' HUP INT
+    until stopped; do
+        round
+        copying || rm -f "$COPIED"
+        notes
+        nap "$ROUND"
+    done
+    # The end (shutdown): the last changes copied, everything put away.
+    end_at=$(now)
+    saved=""
+    note_change $((COPIES_WAIT / 4))
+    if [ -e "$BASE/up" ] && copying; then
+        if copies_lock $((COPIES_WAIT / 4)); then
+            copy_now
+            case $? in
+            0 | 2) [ -e "$BASE/own-failed" ] || saved=yes ;; # (2: the last one has it all)
+            *) tell "no last copy of the settings: $why" ;;
+            esac
+        else tell "no last copy of the settings: another con-usb is at the copies"; fi
+    fi
+    copied=$(now)
+    let_go # (still with the lock: no command begins a copy on a drive that is put away)
+    # For a safe shutdown (con-power's note, which con-hold tells if it stays).
+    [ -z "$saved" ] || rm -f "$RUN/power-due/copy"
+    echo "the last copy of the settings $((copied - end_at)) s, putting the drive away $(($(now) - copied)) s" > "$BASE/ended"
+    rm -f "$PIDFILE" "$PIDFILE.stop"
+}
+
+# service_pid: the running service's number in p (its command line says that it is the service: a pid file
+# that one left which was killed may name another program by now).
+service_pid() {
+    p=$(head -c 16 "$PIDFILE" 2> /dev/null)
+    case "$p" in '' | *[!0-9]*) return 1 ;; esac
+    case "$({ tr '\0' ' ' < "/proc/$p/cmdline"; } 2> /dev/null)" in *"con-usb run "*) return 0 ;; esac
+    return 1
+}
+# halt_service: the service stopped (at most 60 s: letting go of a drive that hangs takes a while), the drive put away.
+# What takes long is said: a restart waits for it.
+halt_service() {
+    halt_at=$(now)
+    rm -f "$BASE/ended"
+    if ! service_pid; then
+        rm -f "$PIDFILE"
+        [ ! -e "$BASE/up" ] || let_go
+        return 0
+    fi
+    : > "$PIDFILE.stop"
+    kill "$(cat "$PIDFILE.nap" 2> /dev/null)" 2> /dev/null
+    w=0
+    while [ -f "$PIDFILE" ] && service_pid && [ $w -lt 60 ]; do
+        sleep 1
+        w=$((w + 1))
+    done
+    [ ! -f "$PIDFILE" ] || { ! service_pid || kill -9 "$p" 2> /dev/null; rm -f "$PIDFILE" "$PIDFILE.stop"; let_go; }
+    halt_at=$(($(now) - halt_at))
+    [ $halt_at -lt 10 ] || tell "the internal drive's service took $halt_at s to end ($(cat "$BASE/ended" 2> /dev/null || echo "it did not end by itself"))"
+    return 0
+}
+
+start_service() { ( trap - HUP INT TERM; exec setsid "$0" run ) > /dev/null 2>&1 < /dev/null 7>&- 9>&- & }
+
+# ---- the commands ----
+
+confirm() {
+    echo "$1"
+    [ -n "$yes" ] && return 0
+    printf 'Type %s to go on: ' "$2"
+    read -r answer || answer=""
+    [ "$answer" = "$2" ]
+}
+
+octal() { # octal N: the four bytes of N, little-endian, as printf escapes
+    printf '\\%03o\\%03o\\%03o\\%03o' $(($1 & 255)) $(($1 >> 8 & 255)) $(($1 >> 16 & 255)) $(($1 >> 24 & 255))
+}
+
+# zeros FROM TO: these sectors of the drive $dr, and nothing if it is no longer the disk at $where (a
+# file would be made in its place, or another drive written). Flushed: little of the RAM is ever waiting.
+zeros() {
+    [ "$1" -lt "$2" ] || return 0
+    [ -e "$DEV/$dr" ] && [ "$(readlink -f "$SYS_BLOCK/$dr")" = "$where" ] || { why="the drive is gone"; return 1; }
+    in=1 # sectors in a block (no numbers in bytes: they may not fit the shell's)
+    [ $(($1 % 128 + $2 % 128)) != 0 ] || in=128
+    why=$(dd if=/dev/zero of="$DEV/$dr" bs=$((in * 512)) seek=$(($1 / in)) count=$((($2 - $1) / in)) conv=notrunc,fsync 2>&1) || return 1
+    wiped=$((wiped + $2 - $1))
+    t=$(($(now) - wipe_start))
+    [ $t -ge $((wipe_said + 5)) ] && [ $wiped -lt $wipe_all ] || return 0
+    wipe_said=$t
+    say "  $((wiped / 2048)) of $((wipe_all / 2048)) MiB, about $((t * ((wipe_all - wiped) / 2048) / (wiped / 2048 + 1))) s left"
+}
+
+# wipe_place START SIZE: from its end to its start, and the first 64 KiB, with the label, as the very
+# last: cut off anywhere, the next prepare still knows the place.
+wipe_place() {
+    first=$((($1 + 255) / 128 * 128))
+    hi=$(($1 + $2))
+    lo=$((hi / 128 * 128))
+    [ $lo -gt $first ] || { zeros "$1" $hi; return; }
+    zeros $lo $hi || return 1
+    while [ $lo -gt $first ]; do
+        hi=$lo
+        lo=$(((hi - 1) / 8192 * 8192)) # 4 MiB
+        [ $lo -gt $first ] || lo=$first
+        zeros $lo $hi || return 1
+    done
+    zeros "$1" $first
+}
+
+# wipe_places: wherever settings copies of con-ng's were on the drive $dr, overwritten; 1 (why in $why)
+# if not. A copy may be anywhere in its partition, so the whole of it: that of today's layout always,
+# whatever the drive seems to hold (a cut-off prepare, a table made anew by something else), and first any
+# with the label elsewhere. The other partitions never held one. The table stays until all is done.
+wipe_places() {
+    places="" wipe_all=$P1_SIZE wiped=0 wipe_said=0
+    for d in "$SYS_BLOCK/$dr/$dr"[0-9]*; do
+        p=${d##*/}
+        case "$(label "$p")" in "$SYSLABEL" | "$WIPELABEL") ;; *) continue ;; esac
+        e2label "$DEV/$p" "$WIPELABEL" 2> /dev/null # (nobody uses it any more, half overwritten)
+        start=$(cat "$d/start" 2> /dev/null) size=$(cat "$d/size" 2> /dev/null)
+        case "$start:$size" in :* | *: | *[!0-9:]*) why="where $p is on it is unknown"; return 1 ;; esac
+        [ "$start:$size" != "$P1_START:$P1_SIZE" ] || continue
+        places="$places $start:$size"
+        wipe_all=$((wipe_all + size))
+    done
+    sync
+    say "overwriting the places of earlier settings copies, $((wipe_all / 2048)) MiB (some minutes; do not cut the power)..."
+    wipe_start=$(now)
+    for p in $places $P1_START:$P1_SIZE; do wipe_place "${p%:*}" "${p#*:}" || return 1; done
+    say "overwritten: $((wipe_all / 2048)) MiB in $(($(now) - wipe_start)) s"
+}
+# not_wiped WHY: nothing is made, the drive stays unprepared.
+not_wiped() {
+    trap '' HUP INT TERM
+    copies_unlock
+    start_service
+    die "the places of earlier settings copies on $dr could not be overwritten whole ($1): they may still be readable, and the drive is not in use. Run con-usb prepare again; if it goes on failing, destroy the drive"
+}
+
+prepare() {
+    # No con-flash meanwhile: it may be reading an image from the drive into the flash.
+    mkdir -p "$RUN"
+    # (both locks root's alone, also those an older version made: whoever can open one can hold it)
+    for l in "$LOCK" "$RUN/update.lock"; do ( umask 077; : >> "$l" ) && chmod 0600 "$l" || die "$l cannot be made: nothing done"; done
+    exec 9>> "$LOCK"
+    flock -n 9 || die "con-flash is running: nothing done"
+    # Nor an image on its way from the web page to the drive: its helper (con-consoled
+    # update-helper) holds this lock, and takes no image while con-flash's is held. A look at the
+    # page can leave a helper that nobody asks; it holds the lock for 15 s (fwhelper.c, connect_ms:
+    # a loaded unit needs them to answer the page), so the wait is longer than that.
+    n=0
+    until ( flock -n 6 ) 6>> "$RUN/update.lock"; do
+        n=$((n + 1))
+        [ $n -le 30 ] || die "an update is being sent from the web page: nothing done"
+        sleep 1
+    done
+    dr=$(find_drive) || die "no internal drive on USB port $USBPORT of $PCI (or more than one): nothing done"
+    sectors=$(cat "$SYS_BLOCK/$dr/size" 2> /dev/null)
+    case "$sectors" in '' | *[!0-9]*) die "the size of $dr is unknown: nothing done" ;; esac
+    [ "$sectors" -ge $MIN_SECTORS ] || die "$dr has only $((sectors / 2048)) MiB, $((MIN_SECTORS / 2048)) needed: nothing done"
+    other=$(awk -v d="$DEV/$dr" -v b="$BASE/" -v l="$LOGS" 'index($1, d) == 1 && index($2, b) != 1 && $2 != l { print $2 }' "$PROC_MOUNTS" 2> /dev/null)
+    [ -z "$other" ] || die "$dr is mounted at $other: unmount it first; nothing done"
+    # Its images may be the only way back (1: they are not).
+    why=$("$CONFLASH" drive-needed 2> /dev/null)
+    case $? in
+    1) ;;
+    0) die "nothing done: $why. If the unit is being repaired and this is meant all the same: con-flash no-way-back first" ;;
+    *) die "con-flash does not say whether the drive's images are needed: nothing done" ;;
+    esac
+    where=$(readlink -f "$SYS_BLOCK/$dr")
+    echo "The internal USB drive: $dr, $(cat "$SYS_BLOCK/$dr/device/vendor" "$SYS_BLOCK/$dr/device/model" 2> /dev/null | tr -s ' \n' ' ')($((sectors / 2097152)) GiB)"
+    echo "It holds now:"
+    any=""
+    for p in "$DEV/$dr"[0-9]*; do
+        [ -e "$p" ] || continue
+        any=yes
+        echo "  ${p##*/}: $(blkid "$p" 2> /dev/null | sed 's/^[^:]*: *//' | grep . || echo "no file system known")"
+    done
+    if prepared "$dr"; then
+        echo "  (con-ng's own: the second image, the settings copies, the port logs and, if it was used, the recovery file server's files)"
+    elif [ -e "$DEV/${dr}1" ]; then
+        base
+        "$MODPROBE" vfat 2> /dev/null
+        if mount -o ro,nosuid,nodev,noexec "$DEV/${dr}1" "$SYSM" 2> /dev/null; then
+            ls "$SYSM" 2> /dev/null | head -n 20 | sed 's/^/    /'
+            umount "$SYSM"
+        fi
+    fi
+    [ -n "$any" ] || echo "  no partitions"
+    confirm "ALL OF THAT IS ERASED, for good." erase || { echo "Nothing was changed."; exit 1; }
+    # The drive may have gone meanwhile, and another one (in the external port) have its name.
+    [ "$(find_drive)" = "$dr" ] && [ "$(readlink -f "$SYS_BLOCK/$dr")" = "$where" ] && [ "$(cat "$SYS_BLOCK/$dr/size")" = "$sectors" ] ||
+        die "the internal drive is no longer the one shown: nothing done"
+    halt_service
+    copies_lock "$COPIES_WAIT" || { start_service; die "nothing done: $COPYBUSY"; }
+    oldstore=$("$RSTORE" id "$dr" 2> /dev/null)
+    logger -t usb "the internal drive $dr is prepared: everything on it is erased"
+    base
+    trap 'not_wiped interrupted' HUP INT TERM
+    wipe_places || not_wiped "$why"
+    trap - HUP INT TERM
+    for p in "$DEV/$dr"[0-9]*; do
+        [ -e "$p" ] && dd if=/dev/zero of="$p" bs=65536 count=16 conv=notrunc 2> /dev/null
+    done
+    dd if=/dev/zero of="$DEV/$dr" bs=65536 count=16 conv=notrunc 2> /dev/null || die "$dr cannot be written"
+    # shellcheck disable=SC2059
+    {
+        head -c 446 /dev/zero
+        printf "\\000\\376\\377\\377\\203\\376\\377\\377$(octal $P1_START)$(octal $P1_SIZE)"
+        printf "\\000\\376\\377\\377\\203\\376\\377\\377$(octal $P2_START)$(octal $P2_SIZE)"
+        head -c 32 /dev/zero
+        printf '\125\252'
+    } > "$BASE/table" # (a file: dd takes a pipe's first piece for the whole block)
+    [ "$(wc -c < "$BASE/table" | tr -d ' ')" = 512 ] && dd if="$BASE/table" of="$DEV/$dr" bs=512 count=1 conv=notrunc,fsync 2> /dev/null ||
+        die "the partition table could not be written"
+    rm -f "$BASE/table"
+    sync
+    # (that store is gone for good: a factory reset need not look for it any more)
+    [ -z "$oldstore" ] || "$RSTORE" forget "$oldstore"
+    "$PARTPROBE" "$DEV/$dr" 2> /dev/null
+    w=0
+    until [ "$(cat "$SYS_BLOCK/$dr/${dr}2/start" 2> /dev/null)" = $P2_START ] && [ "$(cat "$SYS_BLOCK/$dr/${dr}1/size" 2> /dev/null)" = $P1_SIZE ] && [ -e "$DEV/${dr}2" ]; do
+        [ $w -lt 10 ] || die "the kernel did not take the new partition table: restart the unit and run con-usb prepare again"
+        sleep 1
+        w=$((w + 1))
+    done
+    "$MODPROBE" ext4 2> /dev/null
+    say "making the file systems (a minute or two)..."
+    mke2fs -q -F -t ext4 -O "$FEATURES" -b 4096 -I 256 -i 65536 -m 0 -J size=8 -E nodiscard,lazy_itable_init=0 -L "$SYSLABEL" "$DEV/${dr}1" > /dev/null || die "${dr}1 could not be made"
+    mke2fs -q -F -t ext4 -O "$FEATURES" -b 4096 -I 256 -i 65536 -m 0 -J size=16 -E nodiscard,lazy_itable_init=0 -L "$LOGLABEL" "$DEV/${dr}2" > /dev/null || die "${dr}2 could not be made"
+    sync
+    mount_part "${dr}1" "$SYSM" && mount_part "${dr}2" "$LOGM" || die "the new file systems do not mount: $why"
+    chmod 0700 "$SYSM" && ( umask 077; mkdir -p "$IMAGES" "$COPIES" ) || die "the drive cannot be written"
+    : > "$BASE/up"
+    record "internal drive: prepared (everything on it was erased)"
+    say "the drive is con-ng's: port logs, settings copies, second image"
+    exec 9>&- # con-flash's own turn
+    "$CONFLASH" second 7>&- || say "there is no second image yet: con-flash second FILE puts one there"
+    umount "$LOGM" 2> /dev/null
+    umount "$SYSM" 2> /dev/null
+    rm -f "$BASE/up"
+    copies_unlock
+    start_service
+    say "Done: the port logs move to the drive and the settings are copied within a minute."
+}
+
+list_settings() {
+    case "$(cat "$SOURCE" 2> /dev/null)" in
+    flash) echo "in use:   the flash's settings" ;;
+    copy*) echo "in use:   copy $(cut -d' ' -f2 "$SOURCE"), in RAM (the flash's could not be used); changes are copied to the drive" ;;
+    stock) echo "in use:   settings in RAM (the flash holds none of con-ng's)" ;;
+    *) echo "in use:   settings in RAM" ;;
+    esac
+    if [ -d "$REFUSED" ]; then
+        echo "logins:   everyone's but root's are refused until it is decided: settings-to-flash or settings-drop"
+    elif [ -e "$REFUSED" ]; then
+        echo "logins:   refused until it is decided (settings-to-flash or settings-drop): $(tr '\n' ' ' < "$REFUSED")"
+    fi
+    [ ! -e "$REFUSED" ] || echo "root:     logs in with the password of the settings in use, which may be the one from before the change"
+    mounted "$SYSM" || { echo "copies:   the internal drive is not in use"; return 0; }
+    [ -n "$(copies)" ] || echo "copies:   none"
+    for c in $(copies | sort -r -t- -k2,2); do
+        case "$(part "$c" 3)" in
+        nor) case "$c" in kept-*) o="the flash's settings from before newer ones were taken" ;; *) o="of the flash's settings" ;; esac ;;
+        usb) o="changed while a copy was in use" ;;
+        *) o="of a copy in use (only its activity record had changed)" ;;
+        esac
+        ok=whole
+        whole "$c" || ok=DAMAGED
+        k=""
+        case "$c" in kept-*-usb-*) k="; WAITS: settings-to-flash or settings-drop" ;; esac
+        echo "copy $(seq_of "$c"):   $(stat -c %y "$COPIES/$c" 2> /dev/null | cut -c 1-16), $o, $ok$k"
+    done
+}
+
+status() {
+    dr=$(find_drive) || dr=""
+    if [ -z "$dr" ]; then
+        echo "drive:    none on the internal USB port"
+    elif ! prepared "$dr"; then
+        echo "drive:    $dr, $(($(cat "$SYS_BLOCK/$dr/size") / 2097152)) GiB, not prepared (con-usb prepare)"
+    else
+        echo "drive:    $dr, $(($(cat "$SYS_BLOCK/$dr/size") / 2097152)) GiB, con-ng's; $(cat "$RUN/usb-state" 2> /dev/null || echo "not in use")"
+    fi
+    if logs_mounted; then
+        echo "logs:     on the drive, at most $LOGS_MB MB, $(free_pct "$LOGM")% free"
+    else
+        echo "logs:     in RAM"
+    fi
+    offbox_line
+    list_settings
+}
+
+# offbox_line: whether the off-box backup goes on after a failover: its password and key in the copies or not, and why not.
+offbox_line() {
+    # shellcheck disable=SC2016
+    has=$(as_consoled 'cd "$1" && for f in "$2" "$3"; do [ ! -e "$f" ] || printf "%s " "$f"; done' "$STATE" "$OFFBOX_SECRET" "$OFFBOX_SEALED" 2> /dev/null)
+    case "$has" in
+    "") return 0 ;;
+    "$OFFBOX_SEALED ")
+        if key_usable; then echo "off-box:  its password and key are in the copies, encrypted with this unit's master key"
+        else echo "off-box:  its password and key are encrypted, in the copies too, and this unit's master key cannot be used (con-key status): enter them again if it stays so (Settings, Backup)"; fi
+        return 0 ;;
+    esac
+    case "$(key_word)" in
+    ok | weak) k="they are not encrypted yet" ;;
+    none | "") k="this unit has no master key to encrypt them with (con-key)" ;;
+    *) k="this unit's master key cannot be used (con-key status)" ;;
+    esac
+    echo "off-box:  its password and key are NOT in the copies: $k. After a failover enter them again (Settings, Backup)"
+}
+
+# own_by_id DIR: the copy in DIR is of the unit whose settings are in use, by their IDs. One that a person
+# chose: by the unit's (never another's here: unpack). One that was changed after a failover: by the
+# settings', as the unit's was left out of it then.
+own_by_id() {
+    if [ -n "${chosen:-}" ]; then
+        # shellcheck disable=SC2016
+        ( cd "$1/console" 2> /dev/null && as_consoled 'for f in "$1" "$2"; do [ -f "$f" ] && [ ! -L "$f" ] || exit 1; done; a=$(head -c 64 "$1"); [ ${#a} = 32 ] && [ "$a" = "$(head -c 64 "$2")" ]' "$SETTINGS/console/unit-id" unit-id )
+    else
+        grep -Eqx '[0-9a-f]{32}' "$SETTINGS/.settings-id" 2> /dev/null &&
+            [ "$(cat "$SETTINGS/.settings-id")" = "$(cat "$1/.settings-id" 2> /dev/null)" ]
+    fi
+}
+
+# unpack TAR DIR: a copy in DIR (root's alone, or below such a folder). Another unit's without its
+# link to a mothership (with that this unit would be the other one a second time, and the two would
+# take the link from each other), without its USB consoles and the rights to them, without the saved
+# passwords and private keys of its defined systems and its off-box backup, and without its unit-id (which its backups name:
+# the service makes one of this unit's own).
+# Whose it is: by the network address; if the unit's or the copy's is not known, by the IDs in the
+# settings in use. If there are none either (a start on a copy because the flash is damaged, and the address with
+# it), the copy counts as another unit's, with one exception: the link to the mothership stays. It opens no
+# device that the copy's own users do not open, and without it the unit could not be reached any more just
+# when its flash fails.
+unpack() {
+    tar -xf "$1" -C "$2" 2> /dev/null || return 1
+    copy_addr=$(cat "$2/.copy-unit" 2> /dev/null)
+    rm -f "$2/.copy-unit"
+    if [ -f "$2/console.tar" ]; then
+        folder_in "$2/console.tar" "$2/console" && rm -f "$2/console.tar" || return 1
+    fi
+    [ ! -d "$2/console" ] || ( cd "$2/console" && as_consoled "rm -f $MSHIP_OWN" ) || return 1
+    copy_of=here
+    own_addr=$(unit_addr)
+    if [ -z "$copy_addr" ] || [ -z "$own_addr" ]; then
+        ! own_by_id "$2" || return 0
+        copy_of=elsewhere
+        # shellcheck disable=SC2016
+        if [ -d "$2/console" ] && left=$(cd "$2/console" && as_consoled 'for f in $1; do [ ! -e "$f" ] || echo "$f"; done; rm -f unit-id $1' "$USB_OWN $SECRETS $OFFBOX_SECRET $OFFBOX_SEALED $OFFBOX_STATUS"); then
+            ups=""
+            # shellcheck disable=SC2016
+            [ -z "$(cd "$2/console" && as_consoled '[ -f ups.json ] && [ ! -L ups.json ] && grep "\"shutdown\":[[:space:]]*true" ups.json')" ] || ups=" A safe shutdown by its UPS is switched off: switch it on again if the UPS feeds this unit."
+            ( cd "$2/console" && as_consoled "$UPS_NOT_HERE" ) || return 1
+            [ -n "$left" ] || [ -z "$ups" ] || alert "it cannot be told whether the copy of the settings is this unit's own (no network address to know it by).$ups"
+            [ -z "$left" ] || alert "it cannot be told whether the copy of the settings is this unit's own (no network address to know it by): its USB consoles, the rights to them, and the saved passwords and private keys of its defined systems and of its off-box backup are left out: set them up again. Its link to a mothership, if it has one, stays: if the drive is from another unit, leave the mothership here.$ups"
+        elif [ -d "$2/console" ]; then
+            return 1
+        fi
+        return 0
+    fi
+    [ "$copy_addr" != "$own_addr" ] || return 0
+    copy_of=elsewhere
+    rm -rf "${2:?}/uplink" # (nobody else gets in here)
+    if [ -d "$2/console" ]; then
+        ( cd "$2/console" && as_consoled "rm -f mothership-joined mothership.json unit-id $USB_OWN $SECRETS $OFFBOX_SECRET $OFFBOX_SEALED $OFFBOX_STATUS" && as_consoled "$UPS_NOT_HERE" ) || return 1
+        alert "the copy of the settings is another unit's ($copy_addr): its link to a mothership is left out, and this unit's own ends if it had one. Join this unit by itself if it needs one. Its USB consoles, the rights to them, and the saved passwords and private keys of its defined systems and of its off-box backup are left out too, and a safe shutdown by its UPS is off"
+    fi
+}
+
+# carry FROM TO NAME: console/NAME of the settings FROM into the unpacked TO, by the account whose
+# folders they are; 1 if it failed. Nothing if there is no such file.
+carry() {
+    # shellcheck disable=SC2016
+    [ -d "$2/console" ] && as_consoled '[ -f "$1" ] && [ ! -L "$1" ]' "$1/console/$3" || return 0
+    # shellcheck disable=SC2016
+    ( umask 077; as_consoled 'cat "$1"' "$1/console/$3" | head -c 1048576 > "$BASE/carry" ) &&
+        ( cd "$2/console" && as_consoled 'umask 077; cat > "$1"' "$3" < "$BASE/carry" )
+    carried=$?
+    rm -f "$BASE/carry"
+    return $carried
+}
+
+# keep_own FROM TO: the defined systems and the USB consoles of FROM, the settings in use, stay with the
+# rights on them, in place of those of the unpacked copy in TO, but for what $choices names. What cannot
+# be read in FROM is taken from the copy if it is this unit's. (con-consoled settings-keep, in $BASE/notes
+# what it says of that; 1 with its reason in $why.)
+keep_own() {
+    [ -d "$2/console" ] || return 0
+    # shellcheck disable=SC2016
+    ( cd "$2/console" && as_consoled 'exec "$1" -state "$2" settings-keep . $3' "$CONSOLED" "$1/console" "$copy_of$choices" ) > "$BASE/notes" 2> "$BASE/notes.why" && kept=0 || kept=1
+    why=$(tail -n 1 "$BASE/notes.why" 2> /dev/null | sed 's/^con-consoled: //')
+    rm -f "$BASE/notes.why"
+    return $kept
+}
+
+# keep_offbox FROM TO: the same of the off-box backup, whose copies on the server the unit in use knows best;
+# its password and key too, in clear or sealed, if the copy in TO has none.
+keep_offbox() {
+    [ -d "$2/console" ] || return 0
+    # shellcheck disable=SC2016
+    if ! ( cd "$2/console" && as_consoled '[ -e "$1" ] || [ -e "$2" ]' "$OFFBOX_SECRET" "$OFFBOX_SEALED" ); then
+        carry "$1" "$2" "$OFFBOX_SECRET" && carry "$1" "$2" "$OFFBOX_SEALED" || return 1
+    fi
+    carry "$1" "$2" "$OFFBOX_STATUS"
+}
+
+# in_form DIR: the stored logins that a copy brought to DIR/console, in clear if that is the form now (key-form):
+# an older image, which can be started then, may be the next to read them. What does not open stays sealed.
+in_form() {
+    [ "$(sed -n 1p "$RUN/key/form" 2> /dev/null)" = clear ] && key_usable && [ -d "$1/console" ] || return 0
+    # shellcheck disable=SC2016
+    ( cd "$1/console" && as_consoled 'CON_NG_RUN=$2 exec "$1" -state . reform' "$CONSOLED" "$RUN" ) > /dev/null 2>&1 ||
+        tell "ALERT: stored logins in the settings taken from the copy stay encrypted: an older image on this unit cannot read them"
+}
+
+# in_new DIR NAME...: one of DIR/.new/console/NAME is there. (That account does not get through .new by path: it
+# starts in the folder.)
+# shellcheck disable=SC2016
+in_new() { ( cd "$1/.new/console" && shift && as_consoled 'for f; do [ ! -e "$f" ] || exit 0; done; exit 1' "$@" ); }
+
+# put_in_place DIR TAR [chosen]: a copy's settings in place of those in DIR, whole or not at all,
+# whenever the power goes: unpacked beside them (.new), then .take says so, and finish_put, now or at
+# the next start, puts them in place. (.new is root's alone: nobody gets at what is unpacked in it.)
+# Files of DIR's own that are never in a copy (LEFT_OUT) stay; and, chosen, its systems and USB consoles.
+# 1 with the reason in $why; DIR is as it was then, unless .take or .taken is there (half_put).
+put_in_place() {
+    rm -rf "${1:?}/.new"
+    why="the copy could not be unpacked there (is the flash's partition full?)"
+    ( umask 077; mkdir "$1/.new" ) && unpack "$2" "$1/.new" || { rm -rf "${1:?}/.new"; return 1; }
+    [ -z "${3:-}" ] || keep_own "$1" "$1/.new" || { rm -rf "${1:?}/.new"; return 1; }
+    why="the files that are in no copy could not be written (is the flash's partition full?)"
+    # (USB consoles that a copy does not have were left out of it: a unit that has forgotten all of its
+    # own has the file, with none in it)
+    own=""
+    [ -n "${3:-}" ] || [ ! -d "$1/.new/console" ] || in_new "$1" usb-consoles.json || own="$own $USB_OWN"
+    # (nor the systems' secrets, or it is an older release's: the unit's own stay, of which the service uses
+    # those alone whose system is the same)
+    [ ! -d "$1/.new/console" ] || in_new "$1" $SECRETS || own="$own $SECRETS"
+    # (the off-box backup's too: used for the server it was given for alone. What is on that server the unit
+    # itself knows better than a copy chosen by its number; the newer settings coming back from a copy in
+    # use, after a failover, are the unit's own word)
+    [ ! -d "$1/.new/console" ] || in_new "$1" "$OFFBOX_SECRET" "$OFFBOX_SEALED" || own="$own $OFFBOX_SECRET $OFFBOX_SEALED"
+    { [ -z "${3:-}" ] && [ -d "$1/.new/console" ] && in_new "$1" "$OFFBOX_STATUS"; } || own="$own $OFFBOX_STATUS"
+    for p in $own; do
+        carry "$1" "$1/.new" "$p" || { rm -rf "${1:?}/.new"; return 1; }
+    done
+    in_form "$1/.new"
+    mv "$1/.new" "$1/.take" && finish_put "$1" && return 0
+    half_put "$1" || rm -rf "${1:?}/.new"
+    return 1
+}
+half_put() { [ -e "$1/.take" ] || [ -e "$1/.taken" ]; }
+finish_put() {
+    rm -rf "${1:?}/.new"
+    if [ -d "$1/.take" ]; then
+        others=$(foreign "$1" | tr '\n' ' ')
+        for f in "$1"/* "$1"/.[!.]*; do
+            { [ -e "$f" ] || [ -L "$f" ]; } || continue
+            case " $LEFT_OUT $others " in *" ${f##*/} "*) continue ;; esac
+            rm -rf "$f"
+        done
+        mv "$1/.take" "$1/.taken" || return 1
+    fi
+    [ -d "$1/.taken" ] || return 0
+    if [ -d "$1/.taken/console" ]; then
+        if [ -d "$1/console" ]; then folder_empty "$1/console" && rmdir "$1/console" || return 1; fi
+        mv "$1/.taken/console" "$1/console" || return 1
+    fi
+    [ ! -d "$1/.taken/uplink" ] || put_uplink "$1/.taken" || return 1
+    for f in "$1"/.taken/* "$1"/.taken/.[!.]*; do
+        { [ -e "$f" ] || [ -L "$f" ]; } || continue
+        mv -f "$f" "$1/" || return 1
+    done
+    rmdir "$1/.taken"
+}
+
+# decided: nothing waits any more.
+decided() {
+    ! number "$(rec_field changed)" || "$SECOND" add V > /dev/null 2>&1
+    accept
+}
+
+# goes_on: the service, stopped by to_flash for nothing, starts again.
+goes_on() { [ -z "$chosen" ] || "$S70" start > /dev/null 2>&1 7>&-; }
+
+to_flash() {
+    num=$1
+    [ ! -e "$RUN/not-whole" ] || die "this system was not unpacked whole: it writes no settings. Write a good image first (con-flash)"
+    [ -n "$no_restart" ] || [ ! -e "$RUN/flash-unsure" ] || die "the flash holds no whole system (a write to it failed), and this restarts the unit, which would not start again: write a system first (con-flash update)"
+    chosen=${1:+yes} # (by a person, by its number; the changed copy that waits is the unit's own newer state)
+    mounted "$SYSM" rw || [ -n "$(on_flash || echo x)" ] || die "the internal drive is not in use"
+    if on_flash; then
+        if [ -z "$num" ]; then
+            c=$(waiting | tail -n 1)
+            [ -n "$c" ] || die "the flash's settings are in use and no changed copy waits: name a copy (con-usb settings)"
+            num=$(seq_of "$c")
+        fi
+        c=$(newest_whole "$num") || die "no whole copy $num"
+        confirm "This replaces the unit's settings (users, ports, network, keys) with copy $num, then restarts. The present ones are copied to the drive first." yes || { echo "Nothing was changed."; exit 1; }
+        copies_lock "$COPIES_WAIT" || die "nothing changed: $COPYBUSY"
+        : > "$NOCOPY"
+        copy_now || [ $? = 2 ] || { rm -f "$NOCOPY"; die "the present settings could not be copied ($why): nothing changed"; }
+        cp "$COPIES/$c" "$BASE/put.tar" && [ "$(sha "$BASE/put.tar")" = "$(part "$c" 5 | sed 's/\.tar$//')" ] || { rm -f "$NOCOPY" "$BASE/put.tar"; die "copy $num cannot be read: nothing changed"; }
+        "$S70" stop > /dev/null 2>&1 7>&-
+        "$S60" stop > /dev/null 2>&1 7>&-
+        # (no restart by force in the middle: the guard's lock, force-restart)
+        exec 8>> "$RUN/restart.lock"
+        flock 8
+        shield
+        if ! put_in_place "$SETTINGS" "$BASE/put.tar" "$chosen"; then
+            rm -f "$BASE/put.tar" "$BASE/notes"
+            # (begun, and finished at the next start)
+            ! half_put "$SETTINGS" || die "the settings are written only in part: restart the unit, which goes on with it, then con-usb settings"
+            unshield
+            exec 8>&-
+            rm -f "$NOCOPY"
+            copies_unlock
+            "$S70" start > /dev/null 2>&1
+            "$S60" start > /dev/null 2>&1
+            die "nothing changed, the services run again: ${why:-the copy could not be taken}"
+        fi
+        unshield
+        exec 8>&-
+        rm -f "$BASE/put.tar"
+        decided
+        rm -f "$SETTINGS/.settings-base"
+        for c in $(waiting); do wipe "$COPIES/$c"; done
+        rm -f "$COPIES/last"
+        sync
+    else
+        [ -f "$STATE/users.json" ] || [ -n "$num" ] || die "there are no settings in use to write"
+        "$CONFLASH" check-partition con-ng-settings > /dev/null 2>&1 || die "the flash's settings partition cannot be written"
+        t=$BASE/put.tar
+        base
+        [ -z "$num" ] || c=$(newest_whole "$num") || die "no whole copy $num"
+        what="the settings in use"
+        [ -z "$num" ] || what="copy $num"
+        confirm "This erases the flash's settings partition and writes $what there, then restarts the unit on them." yes || { echo "Nothing was changed."; exit 1; }
+        copies_lock "$COPIES_WAIT" || die "nothing changed: $COPYBUSY"
+        if [ -n "$num" ]; then
+            cp "$COPIES/$c" "$t" && [ "$(sha "$t")" = "$(part "$c" 5 | sed 's/\.tar$//')" ] || { rm -f "$t"; die "copy $num cannot be read: nothing changed"; }
+        else
+            pack "$t" all || { rm -f "$t"; die "the settings in use could not be read"; }
+        fi
+        # (with a number the systems and USB consoles in use are read: nothing changes them meanwhile)
+        [ -z "$chosen" ] || "$S70" stop > /dev/null 2>&1 7>&-
+        shield # (from here to the mark the flash has no whole settings)
+        "$CONFLASH" format-settings -y --unmarked > /dev/null || { rm -f "$t"; goes_on; die "the settings partition could not be made new; the settings in use and the copies are as they were"; }
+        # (below a folder of root's alone: nobody gets at what is unpacked there)
+        ( umask 077; mkdir -p "$BASE/put/nor" )
+        nor=$BASE/put/nor
+        # The mark last: until it is there, the partition does not count as con-ng's settings.
+        why=""
+        mount -t jffs2 mtd:con-ng-settings "$nor" && unpack "$t" "$nor" && { [ -z "$chosen" ] || { keep_own "$SETTINGS" "$nor" && keep_offbox "$SETTINGS" "$nor"; }; } && in_form "$nor" && mkdir -p "$nor/logs" && rm -f "$nor/.settings-base" &&
+            printf 'con-ng settings 1\nmade by con-usb settings-to-flash\n' > "$nor/$MARK" ||
+            { umount "$nor" 2> /dev/null; rm -f "$t"; goes_on; die "the settings were not written to the flash${why:+ ($why)}; the copies on the drive are as they were"; }
+        umount "$nor"
+        unshield
+        decided
+        rm -f "$t"
+        : > "$NOCOPY"
+        # Decided: what was changed on the copies is the flash's now.
+        for c in $(copies | grep -e '-usb-' -e '-usblog-'); do
+            mv -f "$COPIES/$c" "$COPIES/settings-$(part "$c" 2)-nor-$(part "$c" 4)-$(part "$c" 5)"
+        done
+        sync
+    fi
+    copies_unlock
+    what="the settings in use"
+    [ -z "$num" ] || what="copy $num"
+    record "settings: $what written to the flash (con-usb settings-to-flash)"
+    if [ -n "$chosen" ] && [ -s "$BASE/notes" ]; then
+        while read -r note; do echo "$note"; record "settings restored: $note"; done < "$BASE/notes"
+    fi
+    rm -f "$BASE/notes"
+    if [ -n "$no_restart" ]; then
+        echo "Done: restart the unit now; until then nothing more is copied."
+    else
+        echo "Done: restarting."
+        "$REBOOT"
+    fi
+}
+
+drop() {
+    c=$(waiting)
+    n=$(rec_field changed)
+    [ -n "$c" ] || number "$n" || die "no changed settings wait for a decision"
+    on_flash || die "the flash's settings are not in use: nothing to drop here"
+    what="the settings that were changed while a copy was in use (copy $(for x in $c; do seq_of "$x"; done | tr '\n' ' '))"
+    [ -n "$c" ] || what="the settings that were changed while a copy was in use, on the drive when it is seen again"
+    confirm "This erases $what; the unit's settings stay as they are, and all their accounts log in again." yes || { echo "Nothing was changed."; exit 1; }
+    copies_lock "$COPIES_WAIT" || die "nothing changed: $COPYBUSY"
+    me=$(cat "$SETTINGS/.settings-id" 2> /dev/null)
+    # The settings get a new ID, and every copy with the one until now is erased when the drive is
+    # seen (sort_out), as after a reset: whatever was changed on them, and whether it was noted.
+    if [ -n "$me" ]; then
+        ( umask 077; { cat "$SETTINGS/.reset-ids" 2> /dev/null; echo "$me"; } | sort -u > "$SETTINGS/.reset-ids.new" ) &&
+            mv -f "$SETTINGS/.reset-ids.new" "$SETTINGS/.reset-ids" && rm -f "$SETTINGS/.settings-id" && sync || die "the decision could not be written to the flash: run it again"
+        settings_id > /dev/null
+    fi
+    ! number "$n" || "$SECOND" add V > /dev/null 2>&1 || die "the decision could not be written to the flash: run it again"
+    for x in $c $(copies | grep -- "-usb-$me-"); do wipe "$COPIES/$x"; done
+    accept
+    record "settings: the changes made while the copy on the drive was in use were dropped (con-usb settings-drop)"
+    echo "Done."
+}
+
+# forget_settings: con-reset: every copy erased, and none made any more until the restart.
+forget_settings() {
+    mkdir -p "$RUN"
+    : > "$NOCOPY"
+    halt_service
+    dr=$(wait_drive 0) || { echo "no internal drive in use: copies of the settings on one that is away are erased when it is seen again"; return 0; }
+    base
+    # (a copy that a command was making when the reset began; one that never ends does not keep it up)
+    late=""
+    copies_lock $((COPIES_WAIT / 3)) || late=yes
+    mount_part "${dr}1" "$SYSM" || { echo "THE COPIES OF THE SETTINGS ON THE INTERNAL DRIVE WERE NOT ERASED: $why"; return 1; }
+    for f in "$COPIES"/* "$COPIES"/.[!.]*; do wipe "$f"; done
+    sync
+    fstrim "$SYSM" > /dev/null 2>&1
+    left=$(ls -A "$COPIES" 2> /dev/null)
+    umount "$SYSM"
+    [ -z "$left$late" ] || { echo "THE COPIES OF THE SETTINGS ON THE INTERNAL DRIVE WERE NOT ERASED"; return 1; }
+}
+
+usage() {
+    show_usage >&2
+    exit 2
+}
+show_usage() { sed -n '3,/^# The drive is known/p' "$0" | sed -e '/^# The drive is known/d' -e 's/^# \{0,1\}//'; }
+
+[ "${1:-}" = --lib ] && return 0 2> /dev/null
+cmd=${1:-}
+[ -n "$cmd" ] || usage
+case "$cmd" in help | -h | --help) show_usage; exit 0 ;; esac
+shift
+yes="" no_restart="" arg="" choices=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+    -y) yes=yes ;;
+    -n) no_restart=yes ;;
+    -*) usage ;;
+    systems-settings | systems-rights | usb-settings | usb-rights)
+        [ "$cmd" = settings-to-flash ] && [ -n "$arg" ] || usage
+        choices="$choices $1" ;;
+    *) [ -z "$arg" ] || usage; arg=$1 ;;
+    esac
+    shift
+done
+case "$arg" in *[!0-9]*) usage ;; esac
+if [ "$ROOT_ONLY" = yes ] && [ "$(id -u)" != 0 ]; then die "only root may run con-usb"; fi
+case "$cmd" in
+status) status ;;
+settings) list_settings ;;
+prepare) prepare ;;
+copy | copy-alone)
+    for locked in no yes; do # (looked at again: it may have been waited for)
+        mounted "$SYSM" rw || die "the internal drive is not in use"
+        copying || die "these settings are not copied (a recovery system's, or a reset is under way)"
+        [ $locked = yes ] || copies_lock "$COPIES_WAIT" || die "nothing done: $COPYBUSY"
+    done
+    if [ "$cmd" = copy-alone ]; then
+        copy_now || [ $? = 2 ] || die "not copied: $why"
+        last=$(copies | grep '^settings-' | tail -n 1)
+        [ -n "$last" ] && whole "$last" || die "the newest copy is not whole: nothing erased"
+        for x in $(copies | grep -v '^kept-[0-9]*-usb-'); do [ "$x" = "$last" ] || wipe "$COPIES/$x"; done
+        exit 0
+    fi
+    copy_now && echo "The settings were copied to the drive (copy $(seq_of "$(copies | tail -n 1)"))." || { rc=$?; [ $rc = 2 ] && echo "Nothing to do: $why." || die "not copied: $why"; } ;;
+settings-to-flash) to_flash "$arg" ;;
+settings-drop) drop ;;
+mount-early) mount_early "${arg:-20}" ;;
+system-dir) mounted "$SYSM" rw && [ -e "$BASE/up" ] && echo "$SYSM" ;;
+use-copy) use_copy "${arg:-20}" ;;
+settle) settle ;;
+run) run ;;
+stop) halt_service ;;
+start) start_service ;;
+forget-settings) forget_settings ;;
+*) usage ;;
+esac

@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# con-ng's RDP viewer: IronRDP's published library crates and the few lines that join them to a
+# page (src/). build.sh makes the WASM file; ironrdp-pdu is the published crate with one patch.
+[package]
+name = "con-ng-rdp"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.94"
+license = "GPL-2.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ironrdp-connector = "=0.14.0"
+ironrdp-core = "=0.3.1"
+ironrdp-dvc = "=0.11.0"
+ironrdp-egfx = "=0.6.0"
+ironrdp-graphics = "=0.12.0"
+ironrdp-input = "=0.10.0"
+ironrdp-pdu = "=0.12.0"
+ironrdp-session = "=0.15.0"
+wasm-bindgen = "=0.2.129"
+
+# IronRDP asks these for random numbers and the time; in a browser they need to be told where from.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom2 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom3 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+getrandom4 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+time = { version = "0.3", features = ["wasm-bindgen"] }
+
+[patch.crates-io]
+ironrdp-pdu = { path = "ironrdp-pdu" }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

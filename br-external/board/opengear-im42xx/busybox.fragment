@@ -1,0 +1,58 @@
+# con-ng changes on top of Buildroot's BusyBox configuration, for the Opengear.
+#
+# inetd starts the SSH server for each connection to a device port (ssh-gate, sshd -i), as
+# on the SLC; udhcpc is the network port's DHCP client. Both are in Buildroot's
+# configuration already: named here because the image depends on them.
+CONFIG_INETD=y
+CONFIG_UDHCPC=y
+# udhcpc checks the options a DHCP server sends before its script sees them (the script,
+# usr/lib/con-ng/dhcp-script, checks them again): also Buildroot's setting, named because the
+# image depends on it.
+CONFIG_FEATURE_UDHCPC_SANITIZEOPT=y
+# udhcpd: the emergency port's DHCP server (eth1, ruling R2; usr/lib/con-ng/net-apply runs it
+# on the conf con-consoled network-files makes, which names its lease file).
+CONFIG_UDHCPD=y
+# CONFIG_FEATURE_UDHCPD_BOOTP is not set
+# CONFIG_FEATURE_UDHCPD_BASE_IP_ON_MAC is not set
+# CONFIG_FEATURE_UDHCPD_WRITE_LEASES_EARLY is not set
+CONFIG_DHCPD_LEASES_FILE="/run/con-ng/udhcpd.leases"
+# ntpd: the clock from the time servers in the network settings or DHCP's (ruling R6), a
+# client only: no server, no configuration file.
+CONFIG_NTPD=y
+# CONFIG_FEATURE_NTPD_SERVER is not set
+# CONFIG_FEATURE_NTPD_CONF is not set
+# hwclock: S01rtc sets the clock from the RTC at boot, net-apply writes it back on ntpd's
+# events. Buildroot's setting, named because the image depends on it.
+CONFIG_HWCLOCK=y
+# watchdog: S99watchdog feeds the KS8695's hardware watchdog with it. Buildroot's setting,
+# named because the image depends on it.
+CONFIG_WATCHDOG=y
+# S70console skips a file of the console service's own directory that has more than one
+# name (stat -c %h, its link count) before it gives the file to the service's account.
+CONFIG_STAT=y
+CONFIG_FEATURE_STAT_FORMAT=y
+# setuidgid: root's scripts work in the console service's folders as its account
+# (usr/lib/con-ng/consoled-folder). Not with su, which logs each use; that stays on, for people.
+CONFIG_SETUIDGID=y
+# The NOR flash (con-flash, S10settings): flash_eraseall erases a partition (with -j it writes
+# the JFFS2 clean markers); dd writes it and reads it back. No flash_lock or flash_unlock: the
+# 28F128J3A has no per-block unlock (its "clear lock bits" clears every block's, U-Boot's among
+# them), and con-flash never needs it (only U-Boot's block is locked).
+CONFIG_FLASH_ERASEALL=y
+# CONFIG_FLASH_LOCK is not set
+# CONFIG_FLASH_UNLOCK is not set
+# con-flash's checks and fetches: cpio lists the image's root filesystem, od reads its words,
+# wget and tftp fetch an image. Buildroot's settings, named because con-flash depends on them.
+CONFIG_CPIO=y
+CONFIG_OD=y
+CONFIG_WGET=y
+CONFIG_TFTP=y
+CONFIG_FEATURE_TFTP_GET=y
+# modprobe reads the kernel modules, which are xz-compressed (post-build.d/25-modules.sh).
+CONFIG_FEATURE_SEAMLESS_XZ=y
+# login stays while the shell runs, to tell PAM of the logout (pam_con_console: the activity
+# record's "logout at the serial console").
+CONFIG_LOGIN_SESSION_AS_CHILD=y
+# The clock nobody sets, which udhcpd's leases go by (patch 0102; without this the patch does
+# nothing). Buildroot's setting, named because the image depends on it.
+CONFIG_MONOTONIC_SYSCALL=y

@@ -1,14 +1,27 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
 # Give the FPGA its design, once per start. The serial ports live in an FPGA that forgets
-# its design at power-off; the design is the stock firmware's own file. Each bank's system
-# carries its own copy (/usr/share/con-ng/fpga/multi1_rev1.jam, in the repository at the
-# owner's word, 2026-12-04; multi1_rev0.jam beside it on units whose boards take that
-# revision), used with nothing mounted: a bank needs nothing from the other.
-# The copy of the system in RAM (installs, rescue) has no room for it: it takes the copy on
-# the state partition (partition 2, fpga/multi1_rev1.jam, put there with the card), mounted
-# read-only for the length of the load and never written (ext2 without a journal: a
-# read-only mount writes nothing). Never another bank's partition.
+# its design at power-off; the design is the stock firmware's own file. It is looked for
+# in two places, in this order:
+#   1. the running system's own copy (/usr/share/con-ng/fpga/multi1_rev1.jam, in the
+#      repository at the owner's word, 2026-12-04; multi1_rev0.jam beside it for boards
+#      that take that revision), used with nothing mounted. A development build's image
+#      carries it; an image without it, and the copy of the system in RAM (installs,
+#      rescue), go on to:
+#   2. the copy on the settings (the state partition, partition 2 of the layout of
+#      2026-12-04: fpga/multi1_rev1.jam, and rev0, put there with the card). Where the
+#      state is mounted already it is read from there; else the partition is mounted
+#      read-only for the length of the load and nothing on it is written: not a file, and
+#      not the journal either (noload: the state is ext4 with a journal, and a plain
+#      read-only mount after a power cut would replay it; this runs before the settings
+#      are checked, and where the device itself is read-only that mount would fail).
+# Never another bank's partition.
+#
+# After a load that worked, the design file it used (and the other revision's, where it is
+# beside it) is kept in RAM, in /run/con-ng/fpga (root's alone): the only copy on the card
+# is on the settings, and con-reset, which makes settings that cannot be mounted again,
+# puts the file back from there. A copy that cannot be kept does not undo the load: the
+# line then ends "(design file not kept in RAM)".
 #
 # The serial ports are taken offline before the chip is touched and brought online once
 # the design is in; the kernel refuses to clear a chip whose ports are online. Once online
@@ -34,10 +47,11 @@ wait=${CON_NG_FPGA_WAIT:-10}
 errfile=${CON_NG_FPGA_TMP:-/run}/fpga-load.$$
 ttys=${CON_NG_FPGA_TTYS:-/dev/ttyM*}
 ttygroup=${CON_NG_FPGA_TTYGROUP:-dialout}
+keep=${CON_NG_FPGA_KEEP:-/run/con-ng/fpga}
 
-# Whatever happens, partition 1 does not stay mounted and nothing stays behind.
+# Whatever happens, the state partition does not stay mounted here and nothing stays behind.
 tidy() {
-    rm -f "$errfile"
+    rm -f "$errfile" "$keep"/.multi1_rev[01].jam.$$ 2>/dev/null
     umount "$mnt" 2>/dev/null
     rmdir "$mnt" 2>/dev/null
 }
@@ -52,6 +66,20 @@ if [ "$(dd if="$eeprom" bs=1 skip=9 count=1 2>/dev/null | wc -c)" = 1 ]; then
     [ "$(dd if="$eeprom" bs=1 skip=9 count=1 2>/dev/null)" = 1 ] || rev=0
 fi
 name=multi1_rev$rev.jam
+
+# keep_design DIR: the design files in DIR (rev1, rev0: those that are there and not empty)
+# into $keep, each under another name first and renamed once it is whole.
+keep_design() {
+    mkdir -p "${keep%/*}" 2>/dev/null
+    (umask 077 && mkdir -p "$keep") 2>/dev/null && chmod 700 "$keep" 2>/dev/null || return 1
+    for n in multi1_rev1.jam multi1_rev0.jam; do
+        [ -s "$1/$n" ] || continue
+        t=$keep/.$n.$$
+        (umask 077 && cat "$1/$n" > "$t") 2>/dev/null && chmod 600 "$t" 2>/dev/null &&
+            cmp -s "$1/$n" "$t" && mv -f "$t" "$keep/$n" 2>/dev/null || { rm -f "$t" 2>/dev/null; return 1; }
+    done
+    return 0
+}
 
 file=""
 [ -f "${local%/*}/$name" ] && file=${local%/*}/$name
@@ -79,14 +107,14 @@ if [ -z "$file" ]; then
     # A run that was killed outright may have left the partition mounted here.
     [ -d "$mnt" ] && umount "$mnt" 2>/dev/null
     mkdir -p "$mnt" 2>/dev/null
-    if ! mount -t ext2 -o ro,noexec,nodev,nosuid "$state" "$mnt" 2>/dev/null; then
+    if ! mount -t ext4 -o ro,noload,noexec,nodev,nosuid "$state" "$mnt" 2>/dev/null; then
         rmdir "$mnt" 2>/dev/null
         echo "fpga: FAILED cannot mount $state"
         exit 0
     fi
     file=$mnt/fpga/$name
 fi
-loaded=0
+loaded=0 notkept=""
 if [ -f "$file" ]; then
     "$bin" offline > /dev/null 2>&1	# nothing to take down on a first start: not an error
     # The loader's own words are its last line on stderr, after "slc-fpga: ".
@@ -100,6 +128,8 @@ if [ -f "$file" ]; then
         [ "$(val boards)" -gt 1 ] 2>/dev/null && line="$line boards=$(val boards)"
         [ "$rev" = 0 ] && line="$line design=rev0"
         loaded=1
+        # While the file can still be read (the partition is unmounted below).
+        keep_design "${file%/*}" || notkept=" (design file not kept in RAM)"
     else
         line="fpga: FAILED ${why:-slc-fpga exited $rc}"
     fi
@@ -115,6 +145,7 @@ if [ "$loaded" = 1 ]; then
         line="$line ports=online"
         # shellcheck disable=SC2086 # the pattern is meant to expand
         { chgrp "$ttygroup" $ttys && chmod 0660 $ttys; } 2>/dev/null || line="$line (but not given to $ttygroup)"
+        line="$line$notkept"
     else
         line="fpga: FAILED loaded, but the ports did not come online: $(printf '%s\n' "$why" | sed -n '$s/^slc-fpga: //p')"
     fi

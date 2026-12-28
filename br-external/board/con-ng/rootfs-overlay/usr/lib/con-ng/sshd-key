@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The one rule for the unit's SSH host key outside S50sshd, which chooses it: prints the path
+# of the key the unit's own SSH server (port 22) runs with, for "sshd -h". ssh-gate starts
+# the device ports' SSH servers with it, so that every port answers with the unit's one
+# identity; console-sync checks sshd's settings (sshd -t) with it. Only the path is passed
+# on: the key stays where it is, root's alone, and sshd itself refuses one others can read.
+#
+# S50sshd leaves that key's path in /run/con-ng/sshd-hostkey when it starts the server (one
+# absolute path without blanks, of a file that is there and not empty; anything else is not
+# believed). Without it, by S50sshd's rule as far as it shows from here: the system image's
+# own copy where it has one (an ext2 image); else the unit's key on the state (a SquashFS
+# image carries none); else the one made for this start. With none of them it prints
+# nothing and exits 1.
+# The surroundings come from variables so that the tests can replace them.
+hostkeyfile=${CON_NG_SSHD_HOSTKEY_FILE:-/run/con-ng/sshd-hostkey}
+imagekey=${CON_NG_SSHD_IMAGEKEY:-/etc/ssh/ssh_host_ed25519_key}
+statekey=${CON_NG_SSHD_STATEKEY:-/var/lib/con-ng/ssh/ssh_host_ed25519_key}
+runkey=${CON_NG_SSHD_RUNKEY:-/run/ssh/ssh_host_ed25519_key}
+
+used=$(cat "$hostkeyfile" 2> /dev/null)
+case "$used" in
+/*) case "$used" in *[!A-Za-z0-9/._-]*) used= ;; esac ;;
+*) used= ;;
+esac
+for key in "$used" "$imagekey" "$statekey" "$runkey"; do
+    if [ -n "$key" ] && [ -f "$key" ] && [ -r "$key" ] && [ -s "$key" ]; then
+        echo "$key"
+        exit 0
+    fi
+done
+exit 1

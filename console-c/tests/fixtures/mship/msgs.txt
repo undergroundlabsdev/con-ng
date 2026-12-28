@@ -1,0 +1,16 @@
+hello	{"id":0,"op":"hello","hello":{"link":1,"unit":{"model":"IM4248","model_id":0,"ports":48,"hardware_revision":0,"fpga":"","version":"abc1234","bank":0,"boot_id":"0f0e","name":"unit\u003c7\u003e\"é"},"can":["control","port","manage","db","events"],"policy":{"admin":"off","ports":"use","restore":"off","shell":"on","updates":"off"}}}
+hello-internet	{"id":0,"op":"hello","hello":{"link":1,"unit":{"model":"IM4248","model_id":0,"ports":48,"hardware_revision":0,"fpga":"","version":"abc1234","bank":0,"boot_id":"0f0e","name":"unit\u003c7\u003e\"é"},"can":["control","port","manage","db","events"],"policy":{"admin":"off","ports":"manage","restore":"off","shell":"off","updates":"off"},"internet":true,"db_hash":"aa55","tags_hash":"bb66"}}
+health	{"id":0,"op":"health","health":{"uptime":1234,"mem_available_kb":17000,"card":"mounted","log_card":"absent","bank":0,"links":[]}}
+health-links	{"id":0,"op":"health","health":{"uptime":1,"mem_available_kb":0,"card":"absent","log_card":"absent","bank":0,"links":[{"mothership":"b","address":"192.0.2.11:7022","connected":false,"since":"2027-01-15T08:00:00Z","error":"mothership closed the link"},{"mothership":"c","address":"192.0.2.12:7022","connected":true,"since":"2027-01-15T08:00:01Z","error":""}]}}
+policy	{"id":0,"op":"policy","policy":{"admin":"off","ports":"watch","restore":"off","shell":"on","updates":"off"}}
+renew	{"id":3,"op":"renew","csr":"cmVxdWVzdA=="}
+error	{"id":4,"op":"ports","error":"too many requests at once"}
+ports	{"id":5,"op":"ports","ok":true,"ports":[{"n":1}]}
+settings	{"id":6,"op":"port-settings","settings":{"name":"x"},"ok":true,"port_info":{"n":2}}
+set-tags	{"id":7,"op":"set-port-tags","user":"bob","port":5,"tags":[9,65535]}
+set-no-tags	{"id":8,"op":"set-port-tags","user":"bob","port":48}
+enrol	{"code":"ABCD","name":"unit-7","csr":"cmVxdWVzdA=="}
+sock-attach	{"op":"attach","user":"bob","level":"use","port":3}
+sock-set	{"op":"set","user":"bob","level":"manage","port":3,"id":9,"seen":2,"settings":{"name":"x"}}
+sock-events	{"op":"events","user":"","level":"","run":"0123456789abcdef","from":18446744073709551615}
+sock-event	{"op":"event","user":"","level":"","kind":"link","text":"link to \"a\" up"}

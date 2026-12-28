@@ -1,0 +1,12 @@
+The iLO 4 remote console, the unit's half.
+
+Where it comes from: an order of ours (handoff-ilo4) to another AI, which delivered this
+code on 2026-12-25 under GPL-2.0-only. It was written from ServerRemote's description of the
+protocol alone (docs/protocols/ilo4.md, commit 7c2079dd, MIT, copyright 2026 Rareș Nistor:
+LICENSE.ServerRemote), not from ServerRemote's code, nor from HP's program. The description
+says of itself that it was made by taking HP's console program apart.
+
+The first commit has the delivery as it came, without the built files. What was changed
+since is in the history. On 2026-12-26 a real iLO 4 (firmware 2.82) answered the same steps
+done by hand: login, settings, WebSocket, header, picture, logout. This code itself has not
+talked to one, and keys and the mouse are not proven.

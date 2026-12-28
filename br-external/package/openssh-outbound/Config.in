@@ -1,0 +1,14 @@
+config BR2_PACKAGE_OPENSSH_OUTBOUND
+	bool "openssh-outbound"
+	depends on BR2_USE_MMU # fork()
+	select BR2_PACKAGE_OPENSSL
+	help
+	  The OpenSSH client for con-ng's defined systems: ssh, and
+	  ssh-keygen for the keys the unit makes for them (no
+	  ssh-keyscan, no server), built with OpenSSL, so that the retired algorithms
+	  old devices need are there (diffie-hellman-group1-sha1, ssh-rsa,
+	  the CBC ciphers, hmac-md5...), and patched to accept RSA keys
+	  from 512 bits and group-exchange groups from 1024 bits. Outside
+	  the PATH, in /usr/libexec/con-ng: the console service runs it,
+	  with the algorithms chosen per system. The unit's own SSH
+	  server stays openssh-lean.

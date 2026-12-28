@@ -79,19 +79,18 @@ func (s *Server) manages(w http.ResponseWriter, r *http.Request, me, id string) 
 // branchForm is the edit form of a branch.
 type branchForm struct {
 	Name, Note, Color, Parent  string
-	Pinned                     bool
 	Admins, Operators, Viewers []string
 }
 
 func formOf(b store.Branch) branchForm {
-	return branchForm{Name: b.Name, Note: b.Note, Color: b.Color, Parent: b.Parent, Pinned: b.Pinned,
+	return branchForm{Name: b.Name, Note: b.Note, Color: b.Color, Parent: b.Parent,
 		Admins: b.Admins, Operators: b.Operators, Viewers: b.Viewers}
 }
 
 func postedForm(r *http.Request) branchForm {
 	return branchForm{Name: r.PostFormValue("name"), Note: r.PostFormValue("note"),
 		Color: r.PostFormValue("color"), Parent: r.PostFormValue("parent"),
-		Pinned: r.PostFormValue("pinned") != "", Admins: r.PostForm["admins"],
+		Admins:    r.PostForm["admins"],
 		Operators: r.PostForm["operators"], Viewers: r.PostForm["viewers"]}
 }
 
@@ -113,7 +112,8 @@ func saveBranch(db *store.DB, by, id string, f branchForm) error {
 				return err
 			}
 		}
-		b := store.Branch{ID: id, Name: f.Name, Note: f.Note, Color: f.Color, Pinned: f.Pinned}
+		// Pinned has no box: it does nothing now, and stays as it is stored.
+		b := store.Branch{ID: id, Name: f.Name, Note: f.Note, Color: f.Color, Pinned: old.Pinned}
 		var err error
 		if b.Admins, err = cleanGroups(&tx.View, f.Admins); err != nil {
 			return err
@@ -241,7 +241,7 @@ func (s *Server) editBranch(w http.ResponseWriter, r *http.Request, me string) {
 	err := form(w, r)
 	f := postedForm(r)
 	if err == nil {
-		err = saveBranch(s.DB, me, id, f)
+		err = saveBranch(s.saving(r), me, id, f)
 	}
 	s.changed(w, r, me, id, &f, err, "branch "+s.branchName(id)+" edited", "/b/"+id)
 }
@@ -260,7 +260,7 @@ func (s *Server) newBranch(w http.ResponseWriter, r *http.Request, me string) {
 				color = safeColor(p.Color)
 			}
 		})
-		_, err = rights.CreateBranch(s.DB, me, id, store.Branch{Name: name, Color: color})
+		_, err = rights.CreateBranch(s.saving(r), me, id, store.Branch{Name: name, Color: color})
 		err = refusal(err)
 	}
 	s.changed(w, r, me, id, nil, err, "branch "+name+" made in "+s.branchName(id), "/b/"+id)
@@ -281,10 +281,13 @@ func (s *Server) deleteBranch(w http.ResponseWriter, r *http.Request, me string)
 		err = badForm("Tick the box to confirm the deletion.")
 	}
 	if err == nil {
-		err = refusal(rights.DeleteBranch(s.DB, me, id))
+		err = refusal(rights.DeleteBranch(s.saving(r), me, id))
 	}
 	s.changed(w, r, me, id, nil, err, "branch "+name+" deleted", "/b/"+parent)
 }
+
+// JoinOpengear is said beside JoinCommand's line.
+const JoinOpengear = "On an Opengear: log in as root and leave out doas."
 
 // JoinCommand is the line a unit's administrator types to join it to mothership: the unit's
 // con-mothership, run as root, takes con-uplink's join arguments in this order.

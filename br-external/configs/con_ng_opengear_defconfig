@@ -1,0 +1,92 @@
+# con-ng for the Opengear IM42xx (IM4216, IM4248): Micrel KS8695P, an ARM922T core
+# (ARMv4T, EABI, no FPU: soft float), 64 MB of RAM. make opengear-config / opengear-build;
+# output under /srv/slc16/out-opengear (out-NAME-og for a tree src-NAME). make opengear-smoke runs its programs as an ARMv4T
+# under qemu-user and checks that no ELF file is built for a newer architecture.
+BR2_arm=y
+BR2_arm922t=y
+
+# Toolchain: built here, musl (its ARM code stays ARMv4T: atomics through the kernel's
+# helpers), GCC 14, the release that built and booted the board record's kernel. Kernel
+# headers from the kernel itself (5.3).
+BR2_TOOLCHAIN_BUILDROOT_MUSL=y
+BR2_GCC_VERSION_14_X=y
+BR2_KERNEL_HEADERS_AS_KERNEL=y
+BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_5_3=y
+BR2_CCACHE=y
+BR2_CCACHE_DIR="/srv/slc16/ccache"
+
+# Every download must match a known hash, including the kernel tarball
+# (board/opengear-im42xx/patches/*/*.hash; the kernel headers use the same tarball).
+BR2_DOWNLOAD_FORCE_CHECK_HASHES=y
+BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_CON_NG_PATH)/board/opengear-im42xx/patches"
+
+# System: console on the KS8695's UART (ttyAM0), at 115200 until the unit says otherwise.
+BR2_TARGET_GENERIC_HOSTNAME="con-ng"
+BR2_TARGET_GENERIC_ISSUE="con-ng"
+BR2_TARGET_GENERIC_GETTY_PORT="ttyAM0"
+BR2_TARGET_GENERIC_GETTY_BAUDRATE_115200=y
+# getty shows the login notice (console-sync's copy) before its prompt, in place of
+# /etc/issue, whose "con-ng" would only repeat the prompt's host name.
+BR2_TARGET_GENERIC_GETTY_OPTIONS="-f /run/con-ng/issue"
+BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_DEVTMPFS=y
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_CON_NG_PATH)/board/opengear-im42xx/rootfs-overlay"
+# post-build.sh writes /etc/con-ng-root, the marker of this project's root filesystem.
+BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_CON_NG_PATH)/board/opengear-im42xx/post-build.sh"
+# post-fakeroot.sh puts the account files in /etc/accounts, as on the SLC.
+BR2_ROOTFS_POST_FAKEROOT_SCRIPT="$(BR2_EXTERNAL_CON_NG_PATH)/board/opengear-im42xx/post-fakeroot.sh"
+# BusyBox: inetd (SSH to the device ports) and udhcpc (the network port's DHCP client).
+BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_CON_NG_PATH)/board/opengear-im42xx/busybox.fragment"
+
+# The SSH server: OpenSSH without OpenSSL (this tree's package/openssh-lean), with PAM;
+# pam_slc (this tree's package/con-ng-pam) asks the console service about passwords.
+BR2_PACKAGE_OPENSSH_LEAN=y
+BR2_PACKAGE_LINUX_PAM=y
+BR2_PACKAGE_CON_NG_PAM=y
+
+# The console service in C (this tree's console-c/, package/con-ng-console-c): con-consoled
+# and con-attach.
+BR2_PACKAGE_CON_NG_CONSOLE_C=y
+
+# The outbound SSH client for the defined systems (this tree's package/openssh-outbound), as
+# on the SLC: OpenSSH's ssh and ssh-keygen with OpenSSL's libcrypto (in the image already) and
+# the retired algorithms old devices need, in /usr/libexec/con-ng, out of the PATH: only
+# con-consoled runs them. About 1 MB of the RAM the root filesystem takes, 0.4 MB of flash.
+BR2_PACKAGE_OPENSSH_OUTBOUND=y
+
+# OpenSSL 3 (ML-KEM, ML-DSA) and its command line tool: the web UI's TLS and the certificates.
+BR2_PACKAGE_OPENSSL=y
+BR2_PACKAGE_LIBOPENSSL=y
+BR2_PACKAGE_LIBOPENSSL_BIN=y
+
+# The web server in front of con-consoled (board/opengear-im42xx/rootfs-overlay/etc/lighttpd,
+# S60lighttpd): HTTPS with OpenSSL, nothing else of lighttpd's optional parts (PAM, on by
+# default with Linux-PAM, is not wanted: con-consoled checks the web's passwords).
+BR2_PACKAGE_LIGHTTPD=y
+BR2_PACKAGE_LIGHTTPD_OPENSSL=y
+# BR2_PACKAGE_LIGHTTPD_PAM is not set
+
+# ext2/3/4 tools for the settings and log filesystems on the internal flash (phase 2).
+BR2_PACKAGE_E2FSPROGS=y
+# BR2_PACKAGE_E2FSPROGS_FSCK is not set
+BR2_PACKAGE_E2FSPROGS_RESIZE2FS=y
+
+# Kernel: SUSE's 5.3.18 (SLE 15 SP3), the last release with the KS8695, from its public
+# source RPM with our patches: make opengear-kernel-src makes the tarball, whose hash is
+# in board/opengear-im42xx/patches/linux/linux.hash.
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
+BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="file://$(BASE_DIR)/dl/linux-5.3.18-con-ng-og.tar.xz"
+BR2_LINUX_KERNEL_DEFCONFIG="ks8695"
+BR2_LINUX_KERNEL_XZ=y
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_CON_NG_PATH)/board/opengear-im42xx/linux.fragment"
+BR2_LINUX_KERNEL_ZIMAGE=y
+
+# Images: image.bin (board/opengear-im42xx/make-imagebin.sh), what the unit's U-Boot fetches
+# and boots in network recovery (Erase held at power-on): a header, the root filesystem
+# (rootfs.cpio as XZ, an initramfs) and the kernel (zImage, at most 2 MiB with the boot
+# stub: U-Boot's gofsk copies no more). The system runs from RAM; nothing is written to the
+# unit's flash. The root filesystem is no longer built into the kernel, which would then be
+# over 2 MiB.
+BR2_TARGET_ROOTFS_CPIO=y
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_CON_NG_PATH)/board/opengear-im42xx/make-imagebin.sh"
+# BR2_TARGET_ROOTFS_TAR is not set

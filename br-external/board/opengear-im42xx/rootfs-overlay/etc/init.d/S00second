@@ -1,0 +1,202 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The first script of a start: which image runs (docs/superpowers/specs/
+# 2026-12-23-opengear-usb-second-design.md).
+#
+# The unit's U-Boot always starts the system in the NOR flash; it cannot see the internal USB
+# drive, where the second image is. So the flash's system decides, here, before settings,
+# network and services, from the boot record in the flash (con-second, console-c/src/bootrec.h).
+# The watchdog is armed first of all (S99watchdog). Then:
+#   - three starts in a row that were not confirmed (usr/lib/con-ng/boot-confirm: sshd greets
+#     and the console service answers): the second image is started in its place, with kexec:
+#     read into memory, its SHA-256 checked there, and started just as a network recovery
+#     starts an image.bin. Healthy, it goes on at every start until an update or "con-flash
+#     use-flash". Two starts of it in a row that are not healthy: the flash's system again, and
+#     the second image only after every third further start of that (every one, if it was
+#     healthy before: two short power cuts must not cost a second image that works);
+#   - a trial asked for (con-flash update --trial, con-flash try-second): once;
+#   - else, or if the drive, the image or its checksum fail: the flash's system goes on, and
+#     its start is counted (4 bytes of an erased flash block; nothing is erased).
+# The try is written into the record before anything touches the drive, and all of it, the drive's
+# mount, the reading and the start, has one limit (SECOND_LIMIT) after which the unit restarts by
+# force. So a crash or a hang there costs one try, never the flash's system. A try that cannot
+# be recorded is not made. A drive that is just not there, or holds no whole image, costs none.
+# /run/con-ng/image-running says what runs: flash, failover, trial, net or usb.
+#
+# A start that does not reach its end (S98bootconfirm) within DEADLINE seconds is ended by a
+# restart (usr/lib/con-ng/force-restart, which never does so while con-flash writes), as long as
+# that can lead somewhere: to a second image that has not failed too.
+#
+# A system that was not unpacked whole (no room in "/", a damaged flash) is known by its last file,
+# which is missing, or by the kernel's own word. It is not worked with if there is a better one:
+#   - the second image: the unit restarts at once, into the flash's system (its try is
+#     recorded already, so this ends as every failed try of it does);
+#   - the flash's system: the second image is started at once, without waiting for three failed
+#     starts, as long as con-second says that it has not failed too (restart_helps);
+#   - else (that failed too, no drive, a recovery system) it goes on with what is there, and
+#     says so; /run/con-ng/not-whole keeps boot-confirm from confirming it.
+# The files this needs are the first in the image (imagebin/order-cpio.py).
+#
+# Not covered: a flash image that does not read, or whose kernel hangs before this script. Then
+# U-Boot's network recovery (Erase held at power-on) or an image.bin on a stick in the
+# external port is the way.
+# The surroundings come from variables so that tests can replace them.
+CMDLINE=${CON_NG_CMDLINE:-/proc/cmdline}
+RUN=${CON_NG_RUN:-/run/con-ng}
+SECOND=${CON_NG_SECOND:-/usr/sbin/con-second}
+CONUSB=${CON_NG_CON_USB:-/usr/sbin/con-usb}
+HELD=${CON_NG_IMAGE_SYSFS:-/sys/firmware/con-ng}
+S99=${CON_NG_S99:-/etc/init.d/S99watchdog}
+FORCE=${CON_NG_FORCE_RESTART:-/usr/lib/con-ng/force-restart}
+DEADLINE=${CON_NG_BOOT_DEADLINE:-600}
+DRIVE_WAIT=${CON_NG_DRIVE_WAIT:-20}
+SECOND_LIMIT=${CON_NG_SECOND_LIMIT:-180}
+RESTART_WAIT=${CON_NG_RESTART_WAIT:-120} # (longer than force-restart takes in all)
+END_MARK=${CON_NG_END_MARK:-/var/zz-end-of-image}
+ROOT_MARK=${CON_NG_ROOT_MARK:-/etc/con-ng-root}
+DMESG=${CON_NG_DMESG:-dmesg}
+REBOOT=${CON_NG_REBOOT:-reboot}
+
+say() {
+    ( echo "boot: $*" >> "${CON_NG_CONSOLE:-/dev/console}" ) 2> /dev/null
+    # (syslogd does not run yet: S98bootconfirm logs these)
+    echo "$*" >> "$RUN/boot-notes"
+}
+
+# take MARK: makes the file MARK; fails if it is there already (of two at the same moment, one gets it).
+take() { ( set -C; : > "$RUN/$1" ) 2> /dev/null; }
+
+# ends_at SECONDS MARK WORDS ARGS...: a restart by force in SECONDS, unless the file MARK is there
+# by then; it makes MARK itself when it goes ahead. In the background.
+ends_at() {
+    (
+        sleep "$1"
+        take "$2" || [ ! -e "$RUN/$2" ] || exit 0 # (no room for it: restart)
+        ( echo "boot: $3 in $1 s: restarting" >> "${CON_NG_CONSOLE:-/dev/console}" ) 2> /dev/null
+        shift 3
+        exec "$FORCE" "$@"
+    ) > /dev/null 2>&1 < /dev/null &
+}
+
+# start_second MODE NAME...: the first of the drive's images NAME.bin that is whole started;
+# returns only if none could be.
+start_second() {
+    mode=$1
+    shift
+    arg=0
+    [ "$mode" = failover ] || arg=1
+    if ! why=$("$SECOND" add F $arg 2>&1); then
+        say "the internal USB drive's image is not started: the try cannot be recorded ($why)"
+        return
+    fi
+    ends_at "$SECOND_LIMIT" second-over "the internal USB drive's image was not started"
+    from_drive "$@"
+    if take second-over; then
+        "$SECOND" add X > /dev/null 2>&1 # (not started at all: this was no try)
+        return
+    fi
+    # The limit was first, and the unit restarts within seconds: the try stays counted, and this
+    # start is not, or a drive that always answers this late would restart the unit without an end.
+    sleep "$RESTART_WAIT"
+    say "that restart did not come about: the flash's system goes on"
+}
+
+from_drive() {
+    dir=$("$CONUSB" mount-early "$DRIVE_WAIT" 2>&1) || {
+        say "the internal USB drive's image was not started: $dir"
+        return
+    }
+    for n; do
+        [ -f "$dir/images/$n.bin" ] || continue
+        sum=$(head -c 64 "$dir/images/$n.sha256" 2> /dev/null)
+        if ! v=$("$SECOND" load "$dir/images/$n.bin" "$sum" "$mode" 2>&1); then
+            say "the drive's image $n was not started: $v"
+            continue
+        fi
+        umount "$dir" 2> /dev/null
+        say "starting the image $n of the internal USB drive ($v), $mode"
+        why=$("$SECOND" exec 2>&1)
+        say "$why"
+        return
+    done
+    say "the internal USB drive holds no whole image to start ($*)"
+}
+
+# not_whole: this system was not unpacked whole; the reason in $why.
+not_whole() {
+    why=$("$DMESG" 2> /dev/null | sed -n 's/^.*Initramfs unpacking failed: /the kernel says: /p' | tail -n 1)
+    [ -n "$why" ] && return 0
+    why="its last file is not there"
+    mark=$(cat "$END_MARK" 2> /dev/null)
+    [ -z "$mark" ] || [ "$mark" != "$(cat "$ROOT_MARK" 2> /dev/null)" ]
+}
+
+field() { echo "$rec" | sed -n "s/^$1=//p"; }
+
+start() {
+    mkdir -p "$RUN"
+    "$S99" start
+    words=$(tr ' ' '\n' < "$CMDLINE" 2> /dev/null)
+    boot=$(echo "$words" | sed -n 's/^con-ng\.boot=\([a-z]*\)$/\1/p' | tail -n 1)
+    second=$(echo "$words" | sed -n 's/^con-ng\.second=\([a-z]*\)$/\1/p' | tail -n 1)
+    guard=no
+    broken=no
+    if not_whole; then
+        broken=yes
+        echo "$why" > "$RUN/not-whole"
+        say "ALERT this system was not unpacked whole ($why)"
+    fi
+    if [ -n "$second" ]; then
+        # Started by the lines above, in the flash's system. The image it came from is held in
+        # RAM as after a network recovery: 7 MB nobody needs here.
+        [ -e "$HELD/release" ] && echo 1 > "$HELD/release" 2> /dev/null
+        echo "$second" > "$RUN/image-running"
+        say "this is the internal USB drive's image ($second)"
+        if [ $broken = yes ]; then
+            say "back to the flash's system: restarting"
+            "$FORCE" 2> /dev/null
+            "$REBOOT" -n -f # (should that script be missing)
+        fi
+        guard=yes
+    elif [ "$boot" = flash ]; then
+        do=$("$SECOND" decide 2>&1) || { say "no boot record: $do"; do=flash; }
+        if [ "$do $broken" = "flash yes" ]; then
+            rec=$("$SECOND" show 2> /dev/null)
+            if [ "$(field restart_helps)" = yes ]; then do=broken
+            else say "the second image is not started: it failed too, or there is no boot record"; fi
+        fi
+        case "$do" in
+        broken)
+            say "the second image is started in its place"
+            start_second failover second previous ;;
+        "trial next") start_second trial next ;;
+        "trial second") start_second trial second previous ;;
+        second)
+            say "the flash's system was not healthy in its last starts (or the second image has taken over): the second image is started"
+            rec=$("$SECOND" show 2> /dev/null)
+            set -- second previous
+            # Both tries of "second" failed and it never was healthy: every other time the one
+            # before it.
+            fails=$(field second_fails)
+            [ "$(field prefer)" = yes ] || [ "${fails:-0}" -lt 2 ] || [ $((fails % 2)) != 0 ] || set -- previous second
+            start_second failover "$@" ;;
+        esac
+        echo flash > "$RUN/image-running"
+        "$SECOND" add S > /dev/null 2>&1 || say "this start could not be counted"
+        rec=$("$SECOND" show 2> /dev/null)
+        [ "$(field restart_helps)" != yes ] || guard=yes
+    else
+        echo "${boot:-unknown}" > "$RUN/image-running"
+    fi
+    [ $broken = no ] || say "ALERT it goes on with the files that are there: do not rely on it; write a good image to the flash (con-flash)"
+    [ "$guard" = yes ] || return 0
+    : > "$RUN/boot-guard"
+    ends_at "$DEADLINE" boot-done "this start did not reach its end" -g
+}
+
+case "${1:-}" in
+start) start ;;
+stop | restart | reload) ;;
+*) echo "Usage: $0 {start|stop}"; exit 1 ;;
+esac
+exit 0

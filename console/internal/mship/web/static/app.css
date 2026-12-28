@@ -37,6 +37,7 @@ header form { margin: 0; }
 main { padding: 1.2rem; max-width: 70rem; margin: 0 auto; }
 button, .button { font: inherit; display: inline-block; padding: .35rem .9rem; border-radius: 6px; cursor: pointer;
   border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); text-decoration: none; }
+button:disabled { opacity: .45; cursor: default; }
 button.plain { background: none; color: var(--accent); border-color: var(--line); }
 button:focus-visible, .button:focus-visible, input:focus-visible { outline: 3px solid #9cc0f5; outline-offset: 1px; }
 select, textarea, input { background: var(--input-bg); color: var(--ink); }
@@ -57,6 +58,10 @@ body.login { display: grid; place-items: center; background: #1b2230; }
 body.login main { width: 20rem; padding: 2rem; background: var(--panel); border: 1px solid #2c3546; border-radius: 10px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, .45); text-align: center; }
 body.login form { margin: 0 auto; }
+/* Where Root's administrators write the login notice. */
+body.admin textarea.notice { display: block; width: min(46rem, 100%); margin-top: .3rem; padding: .6rem .7rem;
+  font: .9rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 body.login .logo { display: block; margin: 0 auto .4rem; }
 body.login h1 { margin: 0 0 1.2rem; letter-spacing: .06em; }
 body.login label { display: block; margin-bottom: .9rem; color: var(--dim); font-size: .9rem; }
@@ -69,9 +74,9 @@ body.login button { width: 100%; padding: .55rem; }
 a.plain { color: var(--accent); margin-right: .4rem; }
 body.login .note { margin: 0 0 1rem; color: var(--ink); }
 /* The login notice (legal text): wrapped to the box, the form under it. */
-body.login main:has(.notice) { width: min(38rem, 94vw); }
+body.login main:has(.notice) { width: fit-content; min-width: min(20rem, 94vw); max-width: 94vw; } /* the box follows the notice: as wide as its longest line, never past the screen */
 body.login main:has(.notice) form { max-width: 20rem; margin: 0 auto; }
-body.login .notice { margin: 0 0 1.4rem; padding: .7rem .8rem; white-space: pre-wrap; font-size: .8rem; text-align: left;
+body.login .notice { margin: 0 0 1.4rem; padding: .7rem .8rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; text-align: left;
   color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 body.login .back { margin: 1rem 0 0; text-align: center; font-size: .9rem; }
 

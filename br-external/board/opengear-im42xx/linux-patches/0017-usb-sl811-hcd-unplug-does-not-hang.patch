@@ -1,0 +1,148 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] usb: sl811-hcd: pulling a device in use does not hang USB
+
+When a device is pulled, the interrupt handler gives the transfer under
+way back, switches the start of frames and the DONE interrupts off, and
+then, as the port still counts as enabled, starts the next queued one.
+Nothing ever ends that. If the URB is unlinked within the next 20 ms,
+sl811h_urb_dequeue waits for its interrupt, usb_kill_urb waits for the
+URB, and the hub's worker with it: no device on that port is seen again
+until a restart.
+
+It takes more than one URB to be queued. An open serial adapter has its
+reads (the hub is polled every 250 ms: about one unplug in twelve). A
+USB stick that is read or written has one URB for each segment of the
+request, and there the unlinking comes at once: the completion of the
+failed one (sg_complete) unlinks all others, while active_a still names
+the transfer that is over. So the second waits for an interrupt that
+never comes.
+
+- The port is no longer enabled once its device is gone, as on any hub:
+  no transfer is started, none is taken.
+- active_a is cleared before the callback, so that what the callback
+  unlinks is given back at once. This matters without an unplugging too,
+  when the last failed packet and the unplugging come in one interrupt.
+  No transfer is started until the callback is back (giving_back), as
+  before.
+- finish_request goes by the endpoint's type. Now that a callback can
+  empty the queue, the endpoint may be off the schedule when it is back;
+  a bulk endpoint was then taken for a periodic one with period 0, and
+  the loop over its branches never ended, in the interrupt handler.
+- A transfer that is active on a disabled port is given back at once
+  when it is unlinked (the hub's code can disable a port as well).
+
+---
+--- a/drivers/usb/host/sl811-hcd.c
++++ b/drivers/usb/host/sl811-hcd.c
+@@ -403,6 +403,11 @@
+ {
+ 	if (sl811->port1 & USB_PORT_STAT_SUSPEND)
+ 		return;
++	/* a queue must not go on before the completion callback for its
++	 * failed urb is back (see sg_complete); sl811h_irq starts the next
++	 */
++	if (sl811->giving_back)
++		return;
+ 	if (sl811->active_a == NULL) {
+ 		sl811->active_a = start(sl811, SL811_EP_A(SL811_HOST_BUF));
+ 		if (sl811->active_a != NULL)
+@@ -438,13 +443,19 @@
+ 	if (!list_empty(&ep->hep->urb_list))
+ 		return;
+ 
+-	/* async deschedule? */
+-	if (!list_empty(&ep->schedule)) {
+-		list_del_init(&ep->schedule);
+-		if (ep == sl811->next_async)
+-			sl811->next_async = NULL;
++	/* async deschedule?  the callback may have unlinked the rest of the
++	 * queue, and so done this already
++	 */
++	if (!ep->period) {
++		if (!list_empty(&ep->schedule)) {
++			list_del_init(&ep->schedule);
++			if (ep == sl811->next_async)
++				sl811->next_async = NULL;
++		}
+ 		return;
+ 	}
++	if (ep->branch >= PERIODIC_SIZE)
++		return;
+ 
+ 	/* periodic deschedule */
+ 	dev_dbg(sl811_to_hcd(sl811)->self.controller,
+@@ -620,6 +631,7 @@
+ static irqreturn_t sl811h_irq(struct usb_hcd *hcd)
+ {
+ 	struct sl811	*sl811 = hcd_to_sl811(hcd);
++	struct sl811h_ep *ep;
+ 	u8		irqstat;
+ 	irqreturn_t	ret = IRQ_NONE;
+ 	unsigned	retries = 5;
+@@ -646,8 +658,12 @@
+ 	 * issued ... that's fine if they're different endpoints.
+ 	 */
+ 	if (irqstat & SL11H_INTMASK_DONE_A) {
+-		done(sl811, sl811->active_a, SL811_EP_A(SL811_HOST_BUF));
++		/* over before the callback: what it unlinks is not waited for */
++		ep = sl811->active_a;
+ 		sl811->active_a = NULL;
++		sl811->giving_back = 1;
++		done(sl811, ep, SL811_EP_A(SL811_HOST_BUF));
++		sl811->giving_back = 0;
+ 		sl811->stat_a++;
+ 	}
+ #ifdef USE_B
+@@ -692,15 +708,20 @@
+ 		sl811->irq_enable = SL11H_INTMASK_INSRMV;
+ 		sl811_write(sl811, SL11H_IRQ_ENABLE, sl811->irq_enable);
+ 
++		/* no SOFs and no DONE irqs from here on: a transfer started
++		 * now would never end
++		 */
++		sl811->port1 &= ~USB_PORT_STAT_ENABLE;
++
+ 		/* usbcore nukes other pending transactions on disconnect */
+-		if (sl811->active_a) {
++		ep = sl811->active_a;
++		if (ep) {
++			sl811->active_a = NULL;
+ 			sl811_write(sl811, SL811_EP_A(SL11H_HOSTCTLREG), 0);
+-			finish_request(sl811, sl811->active_a,
+-				container_of(sl811->active_a
+-						->hep->urb_list.next,
++			finish_request(sl811, ep,
++				container_of(ep->hep->urb_list.next,
+ 					struct urb, urb_list),
+ 				-ESHUTDOWN);
+-			sl811->active_a = NULL;
+ 		}
+ #ifdef	USE_B
+ 		if (sl811->active_b) {
+@@ -977,9 +998,12 @@
+ 		if (ep->hep->urb_list.next != &urb->urb_list) {
+ 			/* not front of queue?  never active */
+ 
+-		/* for active transfers, we expect an IRQ */
++		/* for active transfers, we expect an IRQ; none will come once
++		 * the port is disabled
++		 */
+ 		} else if (sl811->active_a == ep) {
+-			if (time_before_eq(sl811->jiffies_a, jiffies)) {
++			if (!(sl811->port1 & USB_PORT_STAT_ENABLE)
++					|| time_before_eq(sl811->jiffies_a, jiffies)) {
+ 				/* happens a lot with lowspeed?? */
+ 				dev_dbg(hcd->self.controller,
+ 					"giveup on DONE_A: ctrl %02x sts %02x\n",
+--- a/drivers/usb/host/sl811.h
++++ b/drivers/usb/host/sl811.h
+@@ -139,6 +139,7 @@
+ 	struct sl811h_ep	*next_async;
+ 
+ 	struct sl811h_ep	*active_a;
++	unsigned		giving_back:1;	/* start nothing yet */
+ 	unsigned long		jiffies_a;
+ 	struct sl811h_ep	*active_b;
+ 	unsigned long		jiffies_b;

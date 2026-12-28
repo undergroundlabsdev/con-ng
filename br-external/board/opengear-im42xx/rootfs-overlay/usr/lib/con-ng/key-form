@@ -1,0 +1,285 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Whether the logins con-ng stores for other devices are kept encrypted with the unit's master
+# key (con-key), or in clear. As root. The SLC's (board/con-ng) with this unit's images; the rule
+# (docs/superpowers/specs/2026-12-24-master-key-design.md, section 6):
+#
+#   a con-ng image that cannot read encrypted logins can be started only while they are in clear.
+#
+# The images that can start: the flash's, and on the internal USB drive the second one, the one
+# before it ("previous": S00second takes it when the second fails too) and the one staged for an
+# update or a trial ("next"). So the logins are encrypted once
+# all of these read them, and put back in clear before an older one is made startable. The
+# service's own account changes the files (con-consoled reform), whether or not the service runs.
+#
+#   key-form look           at the start, after con-key create, and once a start is confirmed: looks at
+#                           the images and has the logins put in the form that follows
+#   key-form incoming FILE  for con-flash, before it makes the image FILE startable
+#   key-form encrypt        for con-key encrypt: look, and what came of it. If only the "previous" image
+#                           is in the way, it is erased, once "yes" is typed (not while it may be the only
+#                           image that is known to work: con-flash drive-needed)
+#   key-form created        after con-key create: the same, without that question
+#
+# incoming says why not, and ends with 1: nothing may be made startable then.
+#
+# One lock, RUN/con-key.lock, covers a look, a change of form and the whole of a con-flash that
+# writes an image, which holds it already (CON_NG_KEY_LOCKED). What is left here for others, in RUN/key:
+#   form     "sealed" or "clear", then why it is clear. The service asks at each write.
+#   unread   the stored logins that the master key does not open, a line each (root's alone)
+# An image that can read them says so in its boot stub: the last four bytes of the version's place
+# (make-imagebin.sh), which were 0 before.
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+RUN=${CON_NG_RUN:-/run/con-ng}
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+CONUSB=${CON_NG_CON_USB:-/usr/sbin/con-usb}
+CONFLASH=${CON_NG_CON_FLASH:-/usr/sbin/con-flash}
+SYS_MTD=${CON_NG_SYS_MTD:-/sys/class/mtd}
+DEV=${CON_NG_DEV:-/dev}
+FOLDER_LIB=${CON_NG_FOLDER_LIB:-/usr/lib/con-ng/consoled-folder}
+[ -r "$FOLDER_LIB" ] || FOLDER_LIB=${0%/*}/consoled-folder # (run from the source tree)
+# shellcheck source=/dev/null
+. "$FOLDER_LIB" || exit 1 # as_consoled
+KEY=$RUN/key
+KEYWAIT=${CON_NG_KEY_WAIT:-60} # for the lock, seconds
+CRAMFS=684539205         # 45 3d cd 28
+STUB_MAGIC=1112755779    # "CNSB"
+READS_SEALED=67305985    # 01 02 03 04
+
+say() { echo "$*"; logger -t con-key "$*" 2> /dev/null; }
+u32() { od -An -tu4 -j "$2" -N4 "$1" 2> /dev/null | tr -d ' \n'; }
+
+# image FILE: reads (yes, no, none: no con-ng image, unknown: it cannot be looked at) and its version.
+image() {
+    reads=unknown version=
+    magic=$(u32 "$1" 0)
+    [ -n "$magic" ] || return
+    reads=none
+    [ "$magic" = $CRAMFS ] || return
+    h=$(u32 "$1" 4)
+    [ "${#h}" -le 8 ] && [ "$(u32 "$1" $((h + 4)))" = $STUB_MAGIC ] || return
+    reads=no
+    [ "$(u32 "$1" $((h + 144)))" != $READS_SEALED ] || reads=yes
+    version=$(dd if="$1" bs=1 skip=$((h + 84)) count=60 2> /dev/null | tr -cd ' -~')
+}
+
+# others: what holds the logins in clear, in $holds; $all: yes, no (one could not read them), unknown.
+others() {
+    all=yes holds= old=
+    f=
+    for d in "$SYS_MTD"/mtd*; do
+        case "${d##*/}" in mtd*ro) continue ;; esac
+        [ "$(cat "$d/name" 2> /dev/null)" != con-ng-image ] || f=$DEV/${d##*/}
+    done
+    weigh "the flash" "$f"
+    if d=$("$CONUSB" system-dir 2> /dev/null) && [ -d "$d" ]; then
+        for k in second next previous; do
+            [ ! -e "$d/images/$k.bin" ] || weigh "the internal USB drive's $k image" "$d/images/$k.bin"
+        done
+    else
+        [ "$all" = no ] || { all=unknown; holds="the internal USB drive is not in use, so it cannot be told whether the second image could read them"; }
+    fi
+}
+weigh() {
+    image "${2:-/nonexistent}"
+    case "$reads" in
+    no)
+        old="$old ${2##*/}"
+        [ "$all" = no ] || { all=no; holds="$1 is ${version:-an older con-ng}, which could not read them"; } ;;
+    unknown) [ "$all" != yes ] || { all=unknown; holds="it cannot be told whether $1 could read them"; } ;;
+    esac
+}
+
+key_word() { sed -n '1s/ .*//p' "$KEY/state" 2> /dev/null; }
+form() { sed -n 1p "$KEY/form" 2> /dev/null; }
+# unread_do: what to do about logins that cannot be read. The key is not lost because the chip could not be read once.
+unread_do() {
+    case "$(key_word)" in
+    unusable) echo "The master key cannot be read now, and may be again after a restart (con-key status)" ;;
+    *) echo "Enter them again, or remove them" ;;
+    esac
+}
+
+# put_form WORD WHY: the form wanted from now on, and every stored login put in it. 0: they are; 3: but for
+# those that the key does not open (RUN/key/unread); 1: not all, with the reason.
+put_form() {
+    mkdir -p "$KEY" && ( umask 022; printf '%s\n%s\n' "$1" "$2" > "$KEY/form.new" ) && mv -f "$KEY/form.new" "$KEY/form" ||
+        { echo "the form of the stored logins could not be set"; return 1; }
+    # No key, and nothing encrypted: nothing to change (and a start that does not wait for it).
+    if [ "$(key_word)" = none ] || [ ! -d "$STATE" ]; then rm -f "$KEY/unread"; return 0; fi
+    # shellcheck disable=SC2016
+    out=$(as_consoled 'CON_NG_RUN=$3 exec "$1" -state "$2" reform' "$BIN" "$STATE" "$RUN" 2> "$KEY/reform.err" 8>&-)
+    rc=$?
+    ( umask 077; printf '%s' "${out:+$out
+}" > "$KEY/unread.new" ) && mv -f "$KEY/unread.new" "$KEY/unread"
+    case $rc in
+    0 | 3) ;;
+    *) echo "the stored logins could not all be written again: $(tail -n 1 "$KEY/reform.err")"; rc=1 ;;
+    esac
+    rm -f "$KEY/reform.err"
+    return $rc
+}
+
+# in_clear WHY: the logins in clear, or the reason and 1.
+in_clear() {
+    why=$(put_form clear "$1")
+    case $? in
+    0) return 0 ;;
+    3) why="these stored logins cannot be read, so they cannot be put back in clear for it: $(tr '\n' ';' < "$KEY/unread" | sed 's/;$//; s/;/; /g'). $(unread_do), and then try again" ;;
+    esac
+    echo "$why"
+    return 1
+}
+
+look() {
+    was=$(form)
+    # Encrypted now? At the first look after a start by what con-key load found; later that is old.
+    held=no
+    [ "$was" != sealed ] && { [ -n "$was" ] || [ ! -s "$KEY/stored" ]; } || held=yes
+    all=
+    case "$(key_word)" in
+    ok | weak)
+        others
+        case "$all" in
+        yes) want=sealed why= ;;
+        no) want=clear why=$holds ;;
+        *) # it stays as it is
+            want=clear why=$holds
+            [ $held = no ] || want=sealed why= ;;
+        esac ;;
+    none | "") want=clear why="this unit has no master key (con-key create makes one)" ;;
+    lost) want=clear why="this unit's master key is lost (con-key create makes a new one)" ;;
+    *) want=clear why="this unit's master key cannot be used (con-key status)" ;;
+    esac
+    first=no
+    [ "$want" != sealed ] || [ $held = yes ] || first=yes
+    err=$(put_form "$want" "$why")
+    case $? in
+    1) say "ALERT: $err" ;;
+    *)
+        if [ "$first" = yes ]; then
+            say "the stored logins for other devices are encrypted with this unit's master key from now on"
+            # The settings copies on the drive from before hold them in clear.
+            "$CONUSB" copy-alone > /dev/null 2>&1 8>&- ||
+                say "ALERT: the copies of the settings on the internal USB drive still hold stored logins in clear (con-usb copy-alone makes a new one and erases them)"
+        fi ;;
+    esac
+    [ ! -s "$KEY/unread" ] || say "ALERT: stored logins that cannot be read: $(tr '\n' ';' < "$KEY/unread" | sed 's/;$//; s/;/; /g'). $(unread_do)"
+    return 0
+}
+
+# may_erase: whether the previous image may go: not while it may be the only one that is known to work, which
+# con-flash decides for an update and for con-usb prepare too; else why not.
+may_erase() {
+    needed=$("$CONFLASH" drive-needed 2> /dev/null 8>&-)
+    case $? in
+    1) return 0 ;;
+    0) echo "Nothing was erased: $needed." ;;
+    *) echo "Nothing was erased: con-flash does not say whether the image is needed." ;;
+    esac
+    return 1
+}
+only_previous() { [ "$all" = no ] && [ "$old" = " previous.bin" ]; }
+encrypt() {
+    look > /dev/null
+    if [ "$1" = ask ] && only_previous && ! may_erase; then
+        : # (said)
+    elif [ "$1" = ask ] && only_previous; then
+        flock -u 8 # a question that nobody answers holds nobody up
+        echo "Only the image before the second one, on the internal USB drive, is in the way: $holds."
+        echo "The unit starts it only if the flash's and the second image both fail."
+        printf 'Type yes to erase it: '
+        read -r answer || answer=
+        if [ "$answer" = yes ]; then
+            # (looked at again: another image may be there by now)
+            lock || return 1
+            look > /dev/null
+            if only_previous && may_erase; then
+                rm -f "$d/images/previous.sha256" "$d/images/previous.bin" && sync
+                look > /dev/null
+            fi
+        else
+            echo "Nothing was erased."
+        fi
+    fi
+    if [ "$(form)" = sealed ]; then
+        echo "The stored logins are encrypted with the unit's master key."
+    else
+        echo "The stored logins are not encrypted: $(sed -n 2p "$KEY/form")."
+        [ "$all" != no ] || [ "$old" = " previous.bin" ] || echo "Put an image of this version or later there (con-flash update, or con-flash second), and they will be."
+        return 1
+    fi
+}
+
+incoming() {
+    image "$1"
+    [ "$reads" != yes ] || return 0
+    [ "$(key_word)" != none ] || return 0 # (no word: con-key load did not end; not known is not "none")
+    was=$(form)
+    in_clear "an image that could not read them can be started: ${version:-of an older con-ng}" || return 1
+    # The settings copies on the drive too: the second image may start on them. (The con-usb service
+    # makes one in any case, once it sees the change.)
+    if [ "$was" != clear ] && "$CONUSB" system-dir > /dev/null 2>&1; then
+        said=$("$CONUSB" copy 2>&1) ||
+            say "ALERT: the settings on the internal USB drive could not be copied again, with the stored logins in clear (${said:-no reason given}). If the second image starts and has to use that copy, it cannot read them. Run con-usb copy"
+    fi
+    echo "note: ${version:-that image} cannot read encrypted logins: this unit's stored logins are kept in clear as long as it can be started"
+}
+
+# files_sealed: whether something is stored encrypted, by the files themselves (masterkey.SealedFiles), with
+# nothing but BusyBox: 0 yes, 1 no, 2 it cannot be told (settings that are not the unit's own, a file that does
+# not read).
+files_sealed() {
+    case "$(cat "$RUN/settings-source" 2> /dev/null)" in flash | copy* | stock) ;; *) return 2 ;; esac
+    [ -d "$STATE" ] && ls "$STATE" > /dev/null 2>&1 || return 2
+    for f in systems-sealed.json offbox-backup-sealed.json snmp-sealed.json aaa.json aaa-client.pem aaa-key.new.pem; do
+        [ -e "$STATE/$f" ] || continue
+        grep -q 'con-ng:1:' "$STATE/$f" 2> /dev/null
+        case $? in 0) return 0 ;; 1) ;; *) return 2 ;; esac
+    done
+    return 1
+}
+
+# A system that was not unpacked whole (S00second) changes no form: files that this needs may be missing.
+if [ -e "$RUN/not-whole" ]; then
+    case "${1:-}/$#" in
+    look/1) exit 0 ;;
+    incoming/2)
+        image "$2"
+        [ "$reads" != yes ] || exit 0
+        cannot="so the stored logins cannot be put back in clear for"
+        case "$(key_word)" in
+        none) exit 0 ;;
+        "")
+            files_sealed
+            case $? in 1) exit 0 ;; 2) cannot="and it cannot be told whether the stored logins are encrypted, which could not be read by" ;; esac ;;
+        esac
+        echo "this system was not unpacked whole, $cannot ${version:-an older con-ng}. Write an image that reads encrypted logins first" ;;
+    *) echo "This system was not unpacked whole: the stored logins stay as they are. Write a good image first (con-flash)." ;;
+    esac
+    exit 1
+fi
+
+# lock: RUN/con-key.lock, waited for at most KEYWAIT: nothing that has it is to hold a start or a reset up
+# for ever. Whoever has it (an update, con-key create) has the form looked at again when it ends.
+lock() {
+    n=0
+    until flock -n 8; do
+        [ $n -lt "$KEYWAIT" ] || { say "con-key, or an update, is at work: the form of the stored logins was not looked at" >&2; return 1; }
+        n=$((n + 1))
+        sleep 1
+    done
+}
+
+if [ -z "${CON_NG_KEY_LOCKED:-}" ]; then
+    mkdir -p "$RUN"
+    ( umask 077; : >> "$RUN/con-key.lock" ) 2> /dev/null || { echo "key-form: no lock in $RUN" >&2; exit 1; }
+    exec 8>> "$RUN/con-key.lock"
+    lock || exit 1
+fi
+case "${1:-}/$#" in
+look/1) look ;;
+encrypt/1) encrypt ask ;;
+created/1) encrypt ""; exit 0 ;; # (con-key create: the key is there, whatever came of this)
+incoming/2) incoming "$2" ;;
+*) echo "usage: key-form look | encrypt | incoming FILE" >&2; exit 2 ;;
+esac

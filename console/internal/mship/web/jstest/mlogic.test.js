@@ -12,6 +12,23 @@ test("mlogic: portLabel is Device – Port name (N), port N without a name", () 
   assert.equal(M.portLabel("slc16", undefined, 3), "slc16 – port 3 (3)");
 });
 
+// A defined system is called NET-A to NET-P (101 to 116), as on the unit's page: the table
+// is the unit's logic.js portLabel's, case for case; a serial port keeps its number.
+test("mlogic: portNumberLabel: the sixteen systems' labels, as the unit's page has them", () => {
+  const L = require("../../../webterm/term/logic.js");
+  const want = ["NET-A", "NET-B", "NET-C", "NET-D", "NET-E", "NET-F", "NET-G", "NET-H",
+    "NET-I", "NET-J", "NET-K", "NET-L", "NET-M", "NET-N", "NET-O", "NET-P"];
+  for (let i = 0; i < 16; i++) {
+    assert.equal(M.portNumberLabel(101 + i, "system"), want[i]);
+    assert.equal(M.portNumberLabel(101 + i), want[i]);
+    assert.equal(M.portNumberLabel(101 + i, "system"), L.portLabel(101 + i, "system"));
+  }
+  for (const [n, kind] of [[1, "serial"], [48, undefined], [100, undefined], [117, "system"], [101, "serial"], ["101", undefined], ["d1:1", undefined], [0, undefined]]) {
+    assert.equal(M.portNumberLabel(n, kind), L.portLabel(n, kind), String(n) + " " + kind);
+  }
+  assert.equal(M.portNumberLabel(3, "serial"), "3");
+});
+
 // The same cases as the server's portLabel (TestPortLabelCases reads this file too).
 test("mlogic: portLabel agrees with the server's cases", () => {
   require("./portlabels.json").forEach(function (c) {
@@ -149,4 +166,25 @@ test("alerts: several → \"and N more\"", () => {
 test("alerts: the keys are the user's own", () => {
   assert.deepEqual(M.alertKeys("u1"), { on: "ms.alerts.on.u1", last: "ms.alerts.last.u1" });
   assert.notDeepEqual(M.alertKeys("u1"), M.alertKeys("u2"));
+});
+
+test("mlogic: a defined system is port 101 to 116; its window's key is ID:N as a serial port's", () => {
+  for (const n of [101, 108, 116]) assert.equal(M.isSystem(n), true, String(n));
+  for (const n of [0, 1, 48, 49, 100, 117, "101", null]) assert.equal(M.isSystem(n), false, String(n));
+  assert.deepEqual(M.parseWinKey("d1:101"), { device: "d1", port: 101, key: "d1:101" });
+  assert.deepEqual(M.parseWinKey("d1:116"), { device: "d1", port: 116, key: "d1:116" });
+  for (const bad of ["d1:100", "d1:117", "d1:0101", "d1:999", "d1:49"]) assert.equal(M.parseWinKey(bad), null, bad);
+});
+
+test("mlogic: a USB console is named by its id, never by its number", () => {
+  const id = "0123456789abcdef0123456789abcdef";
+  assert.equal(M.portRef(201, id), "usb-" + id);
+  assert.equal(M.portRef(3, undefined), 3);
+  assert.equal(M.refOf("3"), 3);
+  assert.equal(M.refOf("usb-" + id), "usb-" + id);
+  assert.deepEqual(M.parseWinKey("d1:usb-" + id), { device: "d1", port: "usb-" + id, key: "d1:usb-" + id });
+  for (const bad of ["d1:201", "d1:usb-", "d1:usb-" + id + "0", "d1:usb-" + id.toUpperCase()]) assert.equal(M.parseWinKey(bad), null, bad);
+  assert.equal(M.portNumberLabel(201), "USB-1");
+  assert.equal(M.portNumberLabel(216, "usb"), "USB-16");
+  assert.ok(M.isUSB("usb-" + id) && !M.isUSB(201));
 });

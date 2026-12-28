@@ -19,6 +19,14 @@
 // port streams on them, go on. A change of the setting "over the Internet" makes the links
 // again, with a new hello.
 //
+// The unit's setting systems (mpolicy.SystemsFile: how far mothership may go on its defined
+// systems, none by default) is read with the policy, but told only to a mothership that
+// says it knows systems (link.CanSystems in its control stream's line): its hello then has
+// the setting in force (none at least), a change of it alone goes in a policy message,
+// and its ports requests and port streams reach the console service with "systems", which
+// alone lets the service offer a system. Any other mothership hears nothing of systems, and
+// is offered none.
+//
 // Mothership's port streams (design 4.2) and its port requests on the control stream are
 // relayed to the console service's mothership socket (package msock), which caps each by
 // the policy and records it in the unit's audit log: a port stream is answered as the
@@ -54,6 +62,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -68,6 +77,7 @@ import (
 	"con-ng/console/internal/mship/ca"
 	"con-ng/console/internal/mship/link"
 	"con-ng/console/internal/mship/tlsprofile"
+	"con-ng/console/internal/portlabel"
 	"con-ng/console/internal/refusal"
 	"con-ng/console/internal/safefile"
 	"con-ng/console/internal/unixsock"
@@ -82,6 +92,10 @@ const (
 	certFile   = "mothership-cert.pem"
 	dbFile     = "mothership-db.json"
 	tagsFile   = "mothership-tags.json"
+	// beforeFile is the certificate before a renewed one, from the renewal until a link with
+	// the renewed one is up: mothership may have forgotten that one meanwhile (another system
+	// on this unit asked for a third, say). It is con-uplink's alone, in no copy.
+	beforeFile = "mothership-cert-before.pem"
 )
 
 const (
@@ -115,11 +129,11 @@ const (
 	linkEventQueue = 8
 	// linkEventTimeout bounds the console service's answer to a link event.
 	linkEventTimeout = 3 * time.Second
-	// endFrameWait bounds each end frame con-uplink sends itself: best effort, as the
-	// stream closes after it anyway.
+	// endFrameWait bounds the end frames con-uplink sends itself, a frame under way before
+	// them included: best effort, as the stream closes after them anyway.
 	endFrameWait = 2 * time.Second
 	// replacedWait bounds the wait for a person's older stream on a port to end before
-	// the newer one is answered.
+	// the newer one is answered: longer than any ending takes.
 	replacedWait = endFrameWait + 500*time.Millisecond
 	// anotherTab is why a person's port stream ends when a newer one for the same port comes.
 	anotherTab = "opened in another tab"
@@ -369,8 +383,8 @@ func Join(dir, address, name, code, fingerprint string, internet bool, now time.
 			return err
 		}
 	}
-	// the databases left from an earlier enrolment are not this one's
-	for _, f := range []string{dbFile, tagsFile} {
+	// the databases and the certificate left from an earlier enrolment are not this one's
+	for _, f := range []string{dbFile, tagsFile, beforeFile} {
 		if err := os.Remove(filepath.Join(dir, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -482,7 +496,7 @@ func checkMothership(leaf, caCert *x509.Certificate, host, pinnedID string, now 
 // within 10 s.
 func Leave(dir string) error {
 	found := false
-	for _, f := range []string{joinedFile, keyFile, certFile, caFile, dbFile, tagsFile} {
+	for _, f := range []string{joinedFile, keyFile, certFile, beforeFile, caFile, dbFile, tagsFile} {
 		err := os.Remove(filepath.Join(dir, f))
 		if err == nil {
 			found = true
@@ -622,8 +636,12 @@ type enrolment struct {
 	caCert *x509.Certificate
 	key    *mldsa.PrivateKey
 	leaf   *x509.Certificate // the unit's certificate; replaced on renewal
+	prev   *x509.Certificate // the one before, presented until the console service has a copy of leaf; nil: leaf is
+	last   *x509.Certificate // the one before too (beforeFile), until mothership has taken leaf; nil: none
+	back   bool              // it has refused leaf: last is presented, once more
 	db     *link.UnitDB      // the database kept, without its ports' tags (checkDB); nil before any
 	tags   *link.TagDB       // the tag database kept, without its tags (checkTags); nil before any
+	told   bool              // that prev is still presented (present)
 }
 
 // enrolFiles are the enrolment's files as read: mothership.json, the CA's and the key's.
@@ -696,6 +714,11 @@ func load(dir string, f *enrolFiles) (*enrolment, error) {
 	if !en.key.PublicKey().Equal(en.leaf.PublicKey) {
 		return nil, fmt.Errorf("%s is not for the key in %s", certFile, keyFile)
 	}
+	if b, err := safefile.Read(filepath.Join(dir, beforeFile)); err == nil {
+		if c, err := parseCertPEM(b); err == nil && en.earlier(c) {
+			en.last = c
+		}
+	}
 	if s, err := loadDB(filepath.Join(dir, dbFile)); err == nil {
 		en.db, _ = checkDB(en.caCert, unitID(en.leaf), &s)
 	}
@@ -703,6 +726,24 @@ func load(dir string, f *enrolFiles) (*enrolment, error) {
 		en.tags, _ = checkTags(en.caCert, &s)
 	}
 	return en, nil
+}
+
+// earlier says whether c is another certificate of this enrolment, by its key, its CA and
+// its unit id, that does not end after the one on file.
+func (en *enrolment) earlier(c *x509.Certificate) bool {
+	return !bytes.Equal(c.Raw, en.leaf.Raw) && checkIssued(c, en.caCert, en.key) == nil &&
+		unitID(c) == unitID(en.leaf) && !c.NotAfter.After(en.leaf.NotAfter)
+}
+
+// shown is the certificate to present.
+func (en *enrolment) shown() *x509.Certificate {
+	switch {
+	case en.prev != nil:
+		return en.prev
+	case en.back:
+		return en.last
+	}
+	return en.leaf
 }
 
 // loadDB reads a document stored by storeDB as a db stream's line is read (link.ReadDB:
@@ -814,6 +855,15 @@ func LocalStatus(dir string) (Status, error) {
 
 // ---- Run ----
 
+// presentAfter is Run's config.presentAfter; policyRetry how soon the console service is
+// asked again for the policy while it has not said it.
+const (
+	presentAfter = 30 * time.Second
+	// presentLeft: a certificate with less left than this is not held on to.
+	presentLeft = 14 * 24 * time.Hour
+	policyRetry = 2 * time.Second
+)
+
 // config holds Run's clock, so that tests can make the long waits short. after is asked
 // for every wait of a kind: "poll" (10 s), "health" (60 s), "backoff".
 type config struct {
@@ -836,6 +886,18 @@ type config struct {
 	askWait time.Duration
 	self    func() uint32
 	peerUID func(net.Conn) (uint32, error)
+	// askPolicy: the unit's policy and its setting systems are the console service's to
+	// say (its socket): their files are not this account's to read. Else from the state
+	// directory (tests). Until the service has said it once, no link is made.
+	askPolicy bool
+	// presentAfter is how long a link goes on after a renewed certificate is stored, before
+	// it ends to present it (0: at once): the console service copies the enrolment
+	// meanwhile (package enrolment), and mothership forgets the certificate before it only
+	// once the renewed one is presented. Without the copy (the service says which certificate
+	// is in it) the one before is presented for as long as it is good for (presentLeft): the
+	// way back to an older system in the other bank is worth more than a sooner change, and
+	// renewal begins long before the end.
+	presentAfter time.Duration
 }
 
 func defaultConfig() config {
@@ -855,10 +917,12 @@ func defaultConfig() config {
 // Events go to logf. The status file statusPath is rewritten at every change. Port streams
 // and port requests go to the console service's mothership socket at socket ("": refused);
 // the service's requests to the primary come on the uplink socket made at listen ("":
-// none; one that cannot be made is logged, and the links run without it).
-func Run(ctx context.Context, dir, statusPath, socket, listen string, unit func() link.Unit, health func() link.Health, logf func(string, ...any)) error {
+// none; one that cannot be made is logged, and the links run without it). service is the
+// console service's account, the one let in there (nil: the account this runs as).
+func Run(ctx context.Context, dir, statusPath, socket, listen string, service func() uint32, unit func() link.Unit, health func() link.Health, logf func(string, ...any)) error {
 	cfg := defaultConfig()
-	cfg.socket, cfg.listen = socket, listen
+	cfg.socket, cfg.listen, cfg.self = socket, listen, service
+	cfg.askPolicy, cfg.presentAfter = socket != "", presentAfter
 	return run(ctx, dir, statusPath, unit, health, logf, cfg)
 }
 
@@ -873,21 +937,42 @@ type uplink struct {
 	statusLast []byte     // what it holds, not written again
 	statusErr  string     // the last failure to write it, logged once
 
-	dbMu      sync.Mutex    // one database offer at a time
-	pinMu     sync.Mutex    // one mothership ID pinned at a time (pinID)
-	dbRead    chan struct{} // one database taken from a db stream at a time, over all links
-	linkEvs   chan string   // link events waiting to be given to the console service (notify)
-	loadErr   string        // the last failure to load the enrolment, logged once
-	policyErr string        // the last failure to read the policy, logged once
+	dbMu       sync.Mutex    // one database offer at a time
+	pinMu      sync.Mutex    // one mothership ID pinned at a time (pinID)
+	dbRead     chan struct{} // one database taken from a db stream at a time, over all links
+	usersRead  chan struct{} // the same for a list of users, whose check may take longer
+	linkEvs    chan string   // link events waiting to be given to the console service (notify)
+	loadErr    string        // the last failure to load the enrolment, logged once
+	policyErr  string        // the last failure to read the policy, logged once
+	systemsErr string        // the last failure to read the setting systems, logged once
+
+	// with config.askPolicy: what the console service said last (told: it has), read and
+	// written by check alone
+	told       bool
+	toldPolicy mpolicy.Policy
+	toldSystem string
+	toldErr    [2]string // its word on a file it cannot read: the policy, systems
+	toldWords  []string  // the words of the switches that are on
+	toldUsers  string    // the mark of what it says of the users ("": it knows none)
+	usersMark  string    // the one the links were last woken for
+	askErr     string    // the last failure to ask, logged once
 
 	mu        sync.Mutex
+	hasCopy   bool   // the service keeps a copy of the enrolment
+	kept      []byte // the certificate in it
 	en        *enrolment
 	links     map[string]*linkRun // by address
 	lastRenew time.Time
 	policy    mpolicy.Policy // in force, as the hellos carry it: the file's, with the defaults filled in
+	systems   string         // the setting systems in force (none, watch or use), for motherships that know it
+	takes     string         // the family of con-ng images that the unit starts
+	update    *link.Update   // where it is with the update it holds, nil for none
+	words     []string       // the words of can for the switches that are on (link.CanRestart, link.CanUSB)
 
 	changed chan struct{} // a database was accepted: the links may change
 	wg      sync.WaitGroup
+
+	image atomic.Bool // an image of an update is coming, over whatever link
 
 	portStreams atomic.Int32 // port streams open, over all links
 
@@ -955,6 +1040,11 @@ type linkRun struct {
 	asks chan primaryAsk
 	// events is set while an events stream of this link is open: one at a time
 	events atomic.Bool
+	shown  *x509.Certificate // what its last session presented (runLink's alone)
+	// users wakes the link to ask what the service says of the users (tellUsers); usersAnswered: a
+	// list was answered since it did
+	users         chan struct{}
+	usersAnswered atomic.Bool
 }
 
 // primaryAsk is a request of the console service's to a mothership; its answer, or a
@@ -969,7 +1059,7 @@ func run(ctx context.Context, dir, statusPath string, unit func() link.Unit, hea
 		logf = func(string, ...any) {}
 	}
 	u := &uplink{dir: dir, statusPath: statusPath, cfg: cfg, unit: unit, health: health, logf: logf,
-		links: map[string]*linkRun{}, changed: make(chan struct{}, 1), dbRead: make(chan struct{}, 1),
+		links: map[string]*linkRun{}, changed: make(chan struct{}, 1), dbRead: make(chan struct{}, 1), usersRead: make(chan struct{}, 1),
 		linkEvs: make(chan string, linkEventQueue)}
 	// at the end: every link closed, then a status without them, of the enrolment still on
 	// file (the unit may have left since the last look: con-mothership leave restarts this
@@ -979,8 +1069,14 @@ func run(ctx context.Context, dir, statusPath string, unit func() link.Unit, hea
 	defer u.wg.Wait()
 	defer u.stopLinks()
 	if cfg.listen != "" {
-		// made before any link runs: the socket's mode is set with the process's umask
-		if ln, err := unixsock.Listen(cfg.listen, 0o600); err != nil {
+		// made before any link runs. The socket's mode is set before it has its name, whatever
+		// the process's umask (0666 with another account to let in: the directory says who gets at it, and
+		// ownAccount)
+		mode := os.FileMode(0o600)
+		if cfg.self != nil {
+			mode = 0o666
+		}
+		if ln, err := unixsock.Listen(cfg.listen, mode); err != nil {
 			logf("the uplink socket: %v: tag changes made on the unit cannot reach mothership", err)
 		} else {
 			defer ln.Close() // first: a request waiting ends with ctx
@@ -998,11 +1094,16 @@ func run(ctx context.Context, dir, statusPath string, unit func() link.Unit, hea
 	}()
 	u.writeStatus()
 	for {
-		u.check(ctx)
+		next := pollEvery
+		if u.cfg.askPolicy && !u.askPolicy(ctx) {
+			next = policyRetry
+		} else {
+			u.check(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-u.cfg.after("poll", pollEvery):
+		case <-u.cfg.after("poll", next):
 		case <-u.changed:
 		}
 	}
@@ -1040,6 +1141,16 @@ func (u *uplink) check(ctx context.Context) {
 			u.logf("policy for mothership: %s: sent to mothership", pol)
 			u.tellPolicy()
 		}
+		if sys, changed := u.takeSystems(); changed && !internet {
+			u.logf("setting systems for mothership: %s: sent to the motherships that know systems", sys)
+			u.tellPolicy()
+		}
+		if u.takeWords() && !internet {
+			u.tellPolicy()
+		}
+		if u.takeUsersMark() {
+			u.tellUsersAll()
+		}
 		u.reconcile(ctx)
 		return
 	}
@@ -1060,18 +1171,104 @@ func (u *uplink) check(ctx context.Context) {
 		return
 	}
 	u.loadErr = ""
+	if en.prev = u.before(en); en.prev != nil {
+		if en.last != nil && !en.prev.NotAfter.After(en.last.NotAfter) {
+			// the one on file was presented last: a copy older still failed long ago, and
+			// mothership has forgotten that one
+			en.prev = en.last
+		} else {
+			en.last = en.prev
+			u.keepBefore(en.last)
+		}
+	}
 	u.logf("joined to mothership at %s as %s (CA %s, certificate valid until %s)",
 		en.joined.Address, en.joined.Name, ca.Fingerprint(en.caCert), en.leaf.NotAfter.UTC().Format(time.RFC3339))
 	u.setEnrolment(en)
 	pol, _ := u.takePolicy(en.joined.Internet)
+	u.takeSystems()
+	u.takeWords()
 	u.logf("policy for mothership: %s", pol)
 	u.reconcile(ctx)
 }
 
-// readPolicy is the unit's policy as on file (nothing set without one); a file that cannot
-// be read gives the closed policy, and is logged once.
+// askPolicy asks the console service for the unit's policy and its setting systems, which
+// readPolicy and takeSystems then take. When it does not answer, what it said last holds: the
+// service applies the policy itself to all that is asked of it. It says whether there is one.
+func (u *uplink) askPolicy(ctx context.Context) bool {
+	c, _, r, err := u.ask(ctx, socketRequest{Op: "policy"}, offersTimeout)
+	if err == nil {
+		c.Close()
+		if !r.OK {
+			err = fmt.Errorf("the console service: %s", refusal.Clip(r.Error))
+		} else if err = r.Policy.Validate(); err == nil {
+			err = mpolicy.ValidSystems(r.SystemsSet)
+		}
+	}
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	} else {
+		u.told, u.toldPolicy, u.toldSystem, u.toldErr = true, r.Policy, r.SystemsSet, [2]string{r.Error, r.SystemsError}
+		u.toldWords = nil
+		if r.Restart {
+			u.toldWords = append(u.toldWords, link.CanRestart)
+		}
+		if r.USB {
+			u.toldWords = append(u.toldWords, link.CanUSB)
+		}
+		if r.TakeUpdates {
+			u.toldWords = append(u.toldWords, link.CanUpdate)
+		}
+		if u.toldUsers = r.UsersMark; r.UsersMark != "" { // it knows them, whether the switch is on or off
+			u.toldWords = append(u.toldWords, link.CanUsers)
+		}
+		u.mu.Lock()
+		u.hasCopy, u.kept = r.HasCopy, r.Kept
+		u.takes = refusal.Clip(r.Takes)
+		news := !reflect.DeepEqual(u.update, r.Update)
+		u.update = r.Update
+		defer func() {
+			if news {
+				u.tellPolicy()
+			}
+		}()
+		u.mu.Unlock()
+	}
+	if msg != u.askErr && ctx.Err() == nil {
+		u.askErr = msg
+		if err != nil {
+			u.logf("the policy for mothership cannot be asked: %v", err)
+		}
+	}
+	return u.told
+}
+
+// loadPolicy is the unit's policy, with the error of a file that cannot be read.
+func (u *uplink) loadPolicy() (mpolicy.Policy, error) {
+	if !u.cfg.askPolicy {
+		return mpolicy.Load(filepath.Join(u.dir, mpolicy.File))
+	}
+	if u.toldErr[0] != "" {
+		return mpolicy.Closed(), errors.New(refusal.Clip(u.toldErr[0]))
+	}
+	return u.toldPolicy, nil
+}
+
+// loadSystems is loadPolicy for the setting systems.
+func (u *uplink) loadSystems() (string, error) {
+	if !u.cfg.askPolicy {
+		return mpolicy.LoadSystems(filepath.Join(u.dir, mpolicy.SystemsFile))
+	}
+	if u.toldErr[1] != "" {
+		return "none", errors.New(refusal.Clip(u.toldErr[1]))
+	}
+	return u.toldSystem, nil
+}
+
+// readPolicy is the unit's policy as set (nothing set without one); one that cannot be read
+// gives the closed policy, and is logged once.
 func (u *uplink) readPolicy() mpolicy.Policy {
-	p, err := mpolicy.Load(filepath.Join(u.dir, mpolicy.File))
+	p, err := u.loadPolicy()
 	msg := ""
 	if err != nil {
 		msg = err.Error()
@@ -1096,6 +1293,75 @@ func (u *uplink) takePolicy(internet bool) (mpolicy.Policy, bool) {
 	}
 	u.policy = p
 	return p, true
+}
+
+// takeSystems takes the setting systems on file as the one in force (a file that cannot be
+// read gives none, logged once); it gives it, and says whether it changed.
+func (u *uplink) takeSystems() (string, bool) {
+	v, err := u.loadSystems()
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	if msg != u.systemsErr {
+		u.systemsErr = msg
+		if err != nil {
+			u.logf("the setting systems for mothership cannot be read (%v): no system is offered until it is set again", err)
+		}
+	}
+	v = mpolicy.EffectiveSystems(v)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if v == u.systems {
+		return v, false
+	}
+	u.systems = v
+	return v, true
+}
+
+// takeWords takes the words of the switches that are on, and says whether they changed.
+func (u *uplink) takeWords() bool {
+	now := u.toldWords
+	if !u.cfg.askPolicy {
+		now = nil
+		if on, _ := mpolicy.Restart.Load(u.dir); on {
+			now = append(now, link.CanRestart)
+		}
+		if on, _ := mpolicy.USB.Load(u.dir); on {
+			now = append(now, link.CanUSB)
+		}
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	same := slices.Equal(now, u.words)
+	u.words = now
+	return !same
+}
+
+// can is all this unit's words, as they are now.
+func (u *uplink) can() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]string{"control", "port", "manage", "db", "events"}, u.words...)
+}
+
+// updateNow is the family of images that the unit takes and where it is with the update it holds,
+// as the console service said last.
+func (u *uplink) updateNow() (takes string, at *link.Update) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.takes, u.update
+}
+
+// systemsInForce is the setting systems in force, as the links tell the motherships that
+// know systems.
+func (u *uplink) systemsInForce() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.systems == "" {
+		return "none"
+	}
+	return u.systems
 }
 
 // policyInForce is the policy in force, as the links tell mothership.
@@ -1229,7 +1495,7 @@ func (u *uplink) reconcile(ctx context.Context) {
 			continue
 		}
 		lctx, cancel := context.WithCancel(ctx)
-		l := &linkRun{addr: addr, entry: e, cancel: cancel, policyChanged: make(chan struct{}, 1), asks: make(chan primaryAsk),
+		l := &linkRun{addr: addr, entry: e, cancel: cancel, policyChanged: make(chan struct{}, 1), asks: make(chan primaryAsk), users: make(chan struct{}, 1),
 			state: link.LinkState{Mothership: e.Name, Address: addr, Since: u.cfg.now()}}
 		u.links[addr] = l
 		u.wg.Add(1)
@@ -1268,14 +1534,11 @@ func (u *uplink) runLink(ctx context.Context, l *linkRun) {
 			u.logf("link to %s (%s): made again with the renewed certificate", name, l.addr)
 			continue
 		}
-		u.mu.Lock()
-		var leaf *x509.Certificate
-		if u.en != nil {
-			leaf = u.en.leaf
-		}
-		u.mu.Unlock()
 		now := u.cfg.now()
-		msg, removed := explain(err, leaf, now)
+		msg, removed := explain(err, l.shown, now)
+		if (removed || saysExpired(err)) && u.refused(l, removed) {
+			removed = false
+		}
 		u.setState(l, false, msg)
 		switch {
 		case removed:
@@ -1383,6 +1646,24 @@ func explain(err error, leaf *x509.Certificate, now time.Time) (string, bool) {
 	return err.Error(), false
 }
 
+// unproved is the handshake's error err; an alert among them is told as nobody's in particular.
+// Mothership judges this unit's certificate only after its own half of the handshake, so its
+// refusal is read once the handshake is done (recConn), under its keys. An alert before that
+// needs no key: anybody on the path can send it, and it says nothing of the certificate.
+func unproved(err error) error {
+	var oe *net.OpError
+	if errors.As(err, &oe) && oe.Op == "remote error" && oe.Err != nil {
+		return fmt.Errorf("refused before mothership had proved who it is: %s", strings.TrimPrefix(oe.Err.Error(), "tls: "))
+	}
+	return err
+}
+
+// saysExpired: mothership finds the certificate presented out of date.
+func saysExpired(err error) bool {
+	var oe *net.OpError
+	return errors.As(err, &oe) && oe.Op == "remote error" && oe.Err != nil && strings.HasSuffix(oe.Err.Error(), "expired certificate")
+}
+
 // creds is what one connection needs of the enrolment (en itself, for its CA and the ID
 // pinned), with its setting "over the Internet" and the policy in force for the hello.
 func (u *uplink) creds() (cert tls.Certificate, en *enrolment, internet bool, pol mpolicy.Policy, ok bool) {
@@ -1391,7 +1672,157 @@ func (u *uplink) creds() (cert tls.Certificate, en *enrolment, internet bool, po
 	if u.en == nil {
 		return tls.Certificate{}, nil, false, mpolicy.Policy{}, false
 	}
-	return tls.Certificate{Certificate: [][]byte{u.en.leaf.Raw}, PrivateKey: u.en.key, Leaf: u.en.leaf}, u.en, u.en.joined.Internet, u.policy, true
+	leaf := u.en.shown()
+	return tls.Certificate{Certificate: [][]byte{leaf.Raw}, PrivateKey: u.en.key, Leaf: leaf}, u.en, u.en.joined.Internet, u.policy, true
+}
+
+// inCopyLocked says whether the console service's copy has c, or the service keeps none.
+func (u *uplink) inCopyLocked(c *x509.Certificate) bool {
+	return !u.hasCopy || bytes.Equal(u.kept, c.Raw)
+}
+
+// before is the certificate to present before en's own, nil for none: the one in the console
+// service's copy, which con-uplink's directory has no more after a renewal. It is this
+// enrolment's, by its key, its CA and its unit id.
+func (u *uplink) before(en *enrolment) *x509.Certificate {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.inCopyLocked(en.leaf) {
+		return nil
+	}
+	c, err := x509.ParseCertificate(u.kept)
+	if err != nil || !en.earlier(c) {
+		return nil
+	}
+	return c
+}
+
+// keepBefore writes the certificate before the one on file, best effort: it is held in any case.
+func (u *uplink) keepBefore(c *x509.Certificate) {
+	if err := safefile.Write(filepath.Join(u.dir, beforeFile), certPEM(c.Raw), 0o600); err != nil {
+		u.logf("the certificate before the renewed one is not stored: %v", err)
+	}
+}
+
+func (u *uplink) dropBefore() {
+	if err := os.Remove(filepath.Join(u.dir, beforeFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		u.logf("the certificate before the renewed one is not removed: %v", err)
+	}
+}
+
+// refused is mothership's refusal of the certificate that l, a primary's link, presented:
+// removed, or else out of date. It says whether another is to be tried. Each is given up for
+// good but the one on file, so this ends:
+//   - the one before a renewed one that waits: mothership was shown the renewed one already, or
+//     the unit's clock is behind. The renewed one is next.
+//   - the renewed one, removed: the one before, if there is one still. taken makes it the unit's.
+//   - that one too: the unit is removed.
+func (u *uplink) refused(l *linkRun, removed bool) bool {
+	u.mu.Lock()
+	en := u.en
+	if en == nil || l.entry.Role != "primary" || l.shown != en.shown() {
+		u.mu.Unlock()
+		return false
+	}
+	waited, back := en.prev != nil, en.back
+	switch {
+	case waited, back:
+		en.prev, en.told, en.last, en.back = nil, false, nil, false
+	case removed && en.last != nil:
+		en.back = true
+	default:
+		u.mu.Unlock()
+		return false
+	}
+	u.mu.Unlock()
+	switch {
+	case waited:
+		u.dropBefore()
+		u.notify("ALERT: mothership does not take the certificate before the renewed one: the renewed one is presented. An older system in the other bank could not link any more")
+	case back:
+		u.dropBefore()
+		return false
+	default:
+		u.notify("ALERT: mothership does not take the renewed certificate: the one before it is presented again")
+	}
+	return true
+}
+
+// taken is mothership's word that it takes the certificate l presented, en's, if it is a
+// primary: the one before a renewed one is done with, or is the unit's again.
+func (u *uplink) taken(l *linkRun, en *enrolment) {
+	u.mu.Lock()
+	if u.en != en || l.entry.Role != "primary" || en.last == nil || en.prev != nil || l.shown != en.shown() {
+		u.mu.Unlock()
+		return
+	}
+	back, last := en.back, en.last
+	u.mu.Unlock()
+	if !u.stillCurrent(en) {
+		return
+	}
+	if back {
+		if err := safefile.Write(filepath.Join(u.dir, certFile), certPEM(last.Raw), 0o600); err != nil {
+			u.logf("the certificate before the renewed one, in use again, is not stored: %v", err)
+			return // the next link tries again
+		}
+	}
+	u.mu.Lock()
+	if en.last, en.back = nil, false; back {
+		en.leaf, u.lastRenew = last, time.Time{} // it is due for a renewal still
+	}
+	u.mu.Unlock()
+	u.dropBefore()
+	if back {
+		u.logf("the certificate before the renewed one is the unit's again, valid until %s", last.NotAfter.UTC().Format(time.RFC3339))
+		u.writeStatus()
+	}
+}
+
+// waiting says whether a renewed certificate waits to be presented, which is the primary's link's.
+func (u *uplink) waiting(l *linkRun) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.en != nil && u.en.prev != nil && l.entry.Role == "primary"
+}
+
+// presentLate gives up the certificate before a renewed one when it ends soon, link or none.
+func (u *uplink) presentLate() {
+	u.mu.Lock()
+	late := u.en != nil && u.en.prev != nil && u.en.prev.NotAfter.Sub(u.cfg.now()) < presentLeft
+	u.mu.Unlock()
+	if late {
+		u.present()
+	}
+}
+
+// present lets the renewed certificate be presented from now on, or says no: the console
+// service has no copy of it yet, which is said once.
+func (u *uplink) present() bool {
+	u.mu.Lock()
+	en := u.en
+	if en == nil || en.prev == nil {
+		u.mu.Unlock()
+		return en != nil
+	}
+	in, left := u.inCopyLocked(en.leaf), en.prev.NotAfter.Sub(u.cfg.now())
+	told := en.told
+	if in || left < presentLeft {
+		en.prev, en.told = nil, false
+	} else {
+		en.told = true
+	}
+	u.mu.Unlock()
+	switch {
+	case in:
+		return true
+	case left < presentLeft:
+		u.notify("ALERT: the renewed certificate is presented though the console service has no copy of it: the one before it ends soon. An older system in the other bank could not link any more")
+		return true
+	case !told:
+		u.notify("ALERT: the renewed certificate is not presented yet: the console service has no copy of it, which an older system in the other bank would need (see the unit's log). The one before it is used, until 14 days before its end")
+	}
+	return false
 }
 
 // pinnedID is the mothership ID pinned in en ("" for none).
@@ -1464,10 +1895,12 @@ func (u *uplink) pinID(en *enrolment, id string) error {
 // session is one connection to the mothership of l, until it fails or ctx ends; upSince
 // is when it got as far as the hello (zero if it did not).
 func (u *uplink) session(ctx context.Context, l *linkRun) (upSince time.Time, err error) {
+	u.presentLate()
 	cert, en, internet, pol, ok := u.creds()
 	if !ok {
 		return time.Time{}, errors.New("not joined")
 	}
+	l.shown = cert.Leaf
 	dctx, cancel := context.WithTimeout(ctx, u.cfg.dialTimeout)
 	defer cancel()
 	var d net.Dialer
@@ -1506,7 +1939,7 @@ func (u *uplink) session(ctx context.Context, l *linkRun) (upSince time.Time, er
 	}
 	tc := tls.Client(nc, conf)
 	if err := tc.HandshakeContext(dctx); err != nil {
-		return time.Time{}, err
+		return time.Time{}, unproved(err)
 	}
 	cs := tc.ConnectionState()
 	if err := tlsprofile.Check(cs); err != nil {
@@ -1538,14 +1971,20 @@ func (u *uplink) session(ctx context.Context, l *linkRun) (upSince time.Time, er
 	}()
 	// What this link's mothership asks that is refused is logged sparingly (refusalLog).
 	refused := u.refusalLog()
-	ctl, err := u.acceptStreams(lctx, l, sess, &work, refused)
+	ctl, ctlHeader, err := u.acceptStreams(lctx, l, sess, &work, refused)
 	if err != nil {
 		return time.Time{}, rc.cause(err)
 	}
+	// A mothership that knows systems said so in its control stream's line: to it alone are
+	// they told and offered. The setting is told only if the console service offers its
+	// systems to a mothership at all (tellSystems); else the hello has an older unit's shape.
+	kn := knownBy(ctlHeader)
+	tellSystems := kn.systems && u.offersSystems(lctx)
 	defer ctl.Close()
 	if err := link.Answer(ctl, ""); err != nil {
 		return time.Time{}, rc.cause(err)
 	}
+	u.taken(l, en)
 	// Messages are written one at a time: the answers to port requests come from their own
 	// goroutines.
 	var sendMu sync.Mutex
@@ -1560,9 +1999,26 @@ func (u *uplink) session(ctx context.Context, l *linkRun) (upSince time.Time, er
 		un = u.unit()
 	}
 	dbHash, tagsHash := u.heldHashes()
-	hello := &link.Hello{Link: link.Version, Unit: un, Can: []string{"control", "port", "manage", "db", "events"}, Policy: pol.Map(), Internet: internet,
+	hello := &link.Hello{Link: link.Version, Unit: un, Can: u.can(), Policy: pol.Map(), Internet: internet,
 		DBHash: dbHash, TagsHash: tagsHash}
+	toldSystems := u.systemsInForce() // the setting systems mothership has (if it is told it)
+	if tellSystems {
+		hello.Systems = toldSystems // the hello's can stays as it was
+	}
+	takes, update := u.updateNow()
+	hello.Takes = takes
 	if err := send(link.Msg{Op: "hello", Hello: hello}); err != nil {
+		return time.Time{}, rc.cause(err)
+	}
+	var toldUpdate *link.Update // where the unit is with an update, as mothership was told on this link
+	tellUpdate := func(at *link.Update) error {
+		if at == nil || toldUpdate != nil && reflect.DeepEqual(*at, *toldUpdate) {
+			return nil
+		}
+		toldUpdate = at
+		return send(link.Msg{Op: "update-state", Update: at}) // an older mothership ignores it
+	}
+	if err := tellUpdate(update); err != nil {
 		return time.Time{}, rc.cause(err)
 	}
 	u.setState(l, true, "")
@@ -1601,6 +2057,14 @@ func (u *uplink) session(ctx context.Context, l *linkRun) (upSince time.Time, er
 		}
 	}
 
+	if kn.users {
+		work.Add(1)
+		go func() {
+			defer work.Done()
+			u.tellUsers(lctx, l, answer)
+		}()
+	}
+
 	renewID, lastID := 0, 0
 	// The console service's request awaiting this mothership's answer: one at a time (the
 	// socket takes one at a time); one the service gave up waiting for is replaced by the
@@ -1611,7 +2075,14 @@ func (u *uplink) session(ctx context.Context, l *linkRun) (upSince time.Time, er
 			askReply <- link.Msg{}
 		}
 	}()
+	var present <-chan time.Time // set once a renewed certificate waits to be presented
+	if u.waiting(l) {            // of a link before this one
+		present = u.cfg.after("present", u.cfg.presentAfter)
+	}
 	renew := func(asked bool) error {
+		if present != nil {
+			return nil // one at a time: mothership keeps one certificate beside the last
+		}
 		csr, due := u.renewDue(l, asked)
 		if !due {
 			return nil
@@ -1624,17 +2095,34 @@ func (u *uplink) session(ctx context.Context, l *linkRun) (upSince time.Time, er
 		return upSince, rc.cause(err)
 	}
 	healthC := u.cfg.after("health", healthEvery)
-	told := pol // the policy mothership has: the hello's, then the last sent
+	told, toldCan := pol, hello.Can // the policy and the words mothership has: the hello's, then the last sent
 	for {
 		select {
 		case <-ctx.Done():
 			return upSince, ctx.Err()
 		case <-l.policyChanged:
-			if now := u.policyInForce(); now != told {
+			now, nowSystems := u.policyInForce(), u.systemsInForce()
+			switch {
+			case tellSystems && (now != told || nowSystems != toldSystems):
+				if err := send(link.Msg{Op: "policy", Policy: now.Map(), Systems: nowSystems}); err != nil {
+					return upSince, rc.cause(err)
+				}
+				told, toldSystems = now, nowSystems
+			case !tellSystems && now != told:
 				if err := send(link.Msg{Op: "policy", Policy: now.Map()}); err != nil {
 					return upSince, rc.cause(err)
 				}
 				told = now
+			}
+			if can := u.can(); !slices.Equal(can, toldCan) { // an older mothership ignores it
+				if err := send(link.Msg{Op: "can", Can: can}); err != nil {
+					return upSince, rc.cause(err)
+				}
+				toldCan = can
+			}
+			_, at := u.updateNow()
+			if err := tellUpdate(at); err != nil {
+				return upSince, rc.cause(err)
 			}
 		case err := <-rerr:
 			return upSince, rc.cause(err)
@@ -1658,7 +2146,7 @@ func (u *uplink) session(ctx context.Context, l *linkRun) (upSince time.Time, er
 					go func() {
 						defer work.Done()
 						defer func() { <-requests }()
-						answer(u.portRequest(lctx, m, refused))
+						answer(u.portRequest(lctx, m, refused, kn))
 					}()
 				default:
 					refused("a %s request for %q refused: %d awaiting the console service already", m.Op, refusal.Clip(m.User), maxRequests)
@@ -1687,10 +2175,18 @@ func (u *uplink) session(ctx context.Context, l *linkRun) (upSince time.Time, er
 				if renewID != 0 && m.ID == renewID {
 					renewID = 0
 					if u.renewed(l, m) {
-						return upSince, errRenewed
+						if u.cfg.presentAfter <= 0 {
+							return upSince, errRenewed
+						}
+						present = u.cfg.after("present", u.cfg.presentAfter)
 					}
 				}
 			}
+		case <-present:
+			if u.present() {
+				return upSince, errRenewed
+			}
+			present = u.cfg.after("present", u.cfg.presentAfter)
 		case <-healthC:
 			if err := send(link.Msg{Op: "health", Health: u.healthFor(l)}); err != nil {
 				return upSince, rc.cause(err)
@@ -1705,22 +2201,31 @@ func (u *uplink) session(ctx context.Context, l *linkRun) (upSince time.Time, er
 	}
 }
 
+// knows is what a link's mothership says it knows, in its control stream's line: to no other are
+// these told and offered.
+type knows struct{ systems, usb, users bool }
+
+func knownBy(h link.Header) knows {
+	return knows{systems: link.Can(h.Can, link.CanSystems), usb: link.Can(h.Can, link.CanUSB), users: link.Can(h.Can, link.CanUsers)}
+}
+
 // acceptStreams accepts the streams mothership opens on sess, l's link, until the session
 // ends, and gives the control stream once it is opened: a second control stream, and any
 // stream of an unknown type, is refused, as an unknown type must be; each port stream is
 // relayed, and each db stream taken (one at a time on the unit, over all links: another
 // meanwhile is refused as link.Busy, and mothership sends it again later), in a goroutine
 // of its own, counted in work, ending with ctx.
-func (u *uplink) acceptStreams(ctx context.Context, l *linkRun, sess *yamux.Session, work *sync.WaitGroup, refused logFunc) (net.Conn, error) {
+func (u *uplink) acceptStreams(ctx context.Context, l *linkRun, sess *yamux.Session, work *sync.WaitGroup, refused logFunc) (net.Conn, link.Header, error) {
 	type res struct {
 		c   net.Conn
+		h   link.Header
 		err error
 	}
 	got := make(chan res, 1)
 	work.Add(1)
 	go func() {
 		defer work.Done()
-		have := false
+		have, kn := false, knows{}
 		for {
 			c, h, err := link.Accept(sess)
 			if err != nil {
@@ -1731,13 +2236,25 @@ func (u *uplink) acceptStreams(ctx context.Context, l *linkRun, sess *yamux.Sess
 			}
 			switch {
 			case h.Type == "control" && !have:
-				have = true
-				got <- res{c: c}
+				have, kn = true, knownBy(h)
+				got <- res{c: c, h: h}
 			case h.Type == "port":
+				work.Add(1)
+				go func(kn knows) {
+					defer work.Done()
+					u.portStream(ctx, c, h.PortHeader, refused, kn)
+				}(kn)
+			case h.Type == "db" && h.Kind == link.DBKindUsers && kn.users:
+				select {
+				case u.usersRead <- struct{}{}: // released by usersStream
+				default:
+					link.Answer(c, link.Busy)
+					continue
+				}
 				work.Add(1)
 				go func() {
 					defer work.Done()
-					u.portStream(ctx, c, h.PortHeader, refused)
+					u.usersStream(ctx, c, l)
 				}()
 			case h.Type == "db" && h.Kind != "" && h.Kind != link.DBKindUnit && h.Kind != link.DBKindTags:
 				link.Answer(c, "unknown database kind")
@@ -1753,17 +2270,28 @@ func (u *uplink) acceptStreams(ctx context.Context, l *linkRun, sess *yamux.Sess
 					defer work.Done()
 					u.dbStream(c, l, h.Kind)
 				}()
-			case h.Type == "events":
-				if !l.events.CompareAndSwap(false, true) { // released by eventsStream
+			case h.Type == "image":
+				if !u.image.CompareAndSwap(false, true) { // released below
 					link.Answer(c, link.Busy)
 					continue
 				}
 				work.Add(1)
 				go func() {
 					defer work.Done()
-					defer l.events.Store(false)
-					u.eventsStream(ctx, c, h)
+					defer u.image.Store(false)
+					u.imageStream(ctx, c, h, refused)
 				}()
+			case h.Type == "events":
+				if !l.events.CompareAndSwap(false, true) { // released by eventsStream
+					link.Answer(c, link.Busy)
+					continue
+				}
+				work.Add(1)
+				go func(kn knows) {
+					defer work.Done()
+					defer l.events.Store(false)
+					u.eventsStream(ctx, c, h, kn)
+				}(kn)
 			default:
 				link.Answer(c, "unknown stream type")
 			}
@@ -1771,11 +2299,11 @@ func (u *uplink) acceptStreams(ctx context.Context, l *linkRun, sess *yamux.Sess
 	}()
 	select {
 	case r := <-got:
-		return r.c, r.err
+		return r.c, r.h, r.err
 	case <-time.After(u.cfg.controlWait):
-		return nil, errors.New("mothership opened no control stream")
+		return nil, link.Header{}, errors.New("mothership opened no control stream")
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, link.Header{}, ctx.Err()
 	}
 }
 
@@ -2012,6 +2540,14 @@ func (u *uplink) offerDB(l *linkRun, s *link.SignedDB) error {
 	}
 	u.mu.Lock()
 	en.db = db
+	// the links that stay have the new roles at once, not only when reconcile comes to it: what
+	// the same mothership sends next is judged by them
+	for addr, e := range u.targetsLocked() {
+		if l, ok := u.links[addr]; ok {
+			l.entry = e
+			l.state.Mothership = e.Name
+		}
+	}
 	u.mu.Unlock()
 	u.logf("database generation %d, version %d accepted from %s", db.Generation, db.Version, name)
 	select {
@@ -2070,7 +2606,7 @@ func (u *uplink) renewed(l *linkRun, m link.Msg) bool {
 		err = checkIssued(c, en.caCert, en.key)
 	}
 	u.mu.Lock()
-	old := en.leaf
+	old := en.shown()
 	u.mu.Unlock()
 	if err == nil && unitID(c) != unitID(old) {
 		err = errors.New("the certificate is for another unit")
@@ -2084,15 +2620,22 @@ func (u *uplink) renewed(l *linkRun, m link.Msg) bool {
 		return false
 	}
 	// A certificate that cannot be stored is not used: the unit carries on with the one
-	// it has, which mothership accepts until it is presented with the new one.
-	if err := safefile.Write(filepath.Join(u.dir, certFile), certPEM(c.Raw), 0o600); err != nil {
+	// it has, which mothership accepts until it is presented with the new one. Nor is one
+	// without the one before on file.
+	err = safefile.Write(filepath.Join(u.dir, beforeFile), certPEM(old.Raw), 0o600)
+	if err == nil {
+		err = safefile.Write(filepath.Join(u.dir, certFile), certPEM(c.Raw), 0o600)
+	}
+	if err != nil {
 		u.logf("RENEWED CERTIFICATE NOT STORED, the old one is kept (valid until %s): %v",
 			old.NotAfter.UTC().Format(time.RFC3339), err)
 		return false
 	}
 	u.notify("certificate renewed by %s, valid until %s", name, c.NotAfter.UTC().Format(time.RFC3339))
 	u.mu.Lock()
-	en.leaf = c
+	if en.leaf, en.last, en.back = c, old, false; u.cfg.presentAfter > 0 {
+		en.prev = old
+	}
 	u.mu.Unlock()
 	u.writeStatus()
 	return true
@@ -2145,6 +2688,11 @@ var socketOps = map[string]string{
 	"disconnect":    "disconnect",
 	"findspeed":     "findspeed",
 	"ack":           "ack",
+	"restart":       "restart",
+	"update":        "update",
+	"update-start":  "update-start",
+	"update-drop":   "update-drop",
+	"update-ask":    "update-ask",
 }
 
 // socketRequest is a request line to the console service's mothership socket (msock.Request:
@@ -2161,6 +2709,10 @@ type socketRequest struct {
 	From     uint64          `json:"from,omitempty"`
 	Kind     string          `json:"kind,omitempty"`
 	Text     string          `json:"text,omitempty"`
+	Systems  bool            `json:"systems,omitempty"` // ports, attach: the mothership knows systems
+	USBOK    bool            `json:"usb_ok,omitempty"`  // the mothership knows USB consoles
+	USB      string          `json:"usb,omitempty"`     // the id of the one that port is to be
+	Update   *link.Update    `json:"update,omitempty"`
 }
 
 // socketReply is the service's answer line (msock.Reply), its payloads kept as they are.
@@ -2171,6 +2723,21 @@ type socketReply struct {
 	Port     json.RawMessage `json:"port"`
 	Settings json.RawMessage `json:"settings"`
 	Found    json.RawMessage `json:"found"`
+	USBKnown *[]string       `json:"usb_known"` // ports: the ids of all the USB consoles; nil: not said
+	Systems  bool            `json:"systems"`   // offers: the service offers its defined systems to a mothership
+	// policy: as set, and the setting systems; the errors of files that cannot be read
+	Policy       mpolicy.Policy `json:"policy"`
+	SystemsSet   string         `json:"systems_set"`
+	SystemsError string         `json:"systems_error"`
+	Restart      bool           `json:"restart"` // policy: the switch is on
+	USB          bool           `json:"usb"`     // policy: the switch for the USB consoles is on
+	Takes        string         `json:"takes"`   // policy: these three as msock.Reply's
+	TakeUpdates  bool           `json:"take_updates"`
+	Update       *link.Update   `json:"update"`   // the answers to update-ask and update-drop have it too
+	HasCopy      bool           `json:"has_copy"` // policy: msock.Reply's, as is
+	Kept         []byte         `json:"kept"`
+	UsersMark    string         `json:"users_mark"` // policy, users-state: changes with users_key
+	UsersKey     *link.Msg      `json:"users_key"`  // users-state: the message for mothership
 }
 
 // notAnswering is what mothership is told when the console service cannot be asked; the
@@ -2194,6 +2761,12 @@ func badPerson(user, level string) string {
 // given). The connection is closed when ctx ends; it is never half-closed, as the service
 // gives up a request whose connection ends.
 func (u *uplink) ask(ctx context.Context, req socketRequest, timeout time.Duration) (net.Conn, *bufio.Reader, socketReply, error) {
+	return u.askWith(ctx, req, nil, timeout)
+}
+
+// askWith is ask for a request with a second line. The service may answer, and close, before it has
+// read all of that: its answer is read then too.
+func (u *uplink) askWith(ctx context.Context, req socketRequest, second []byte, timeout time.Duration) (net.Conn, *bufio.Reader, socketReply, error) {
 	if u.cfg.socket == "" {
 		return nil, nil, socketReply{}, errors.New("the console service: no mothership socket")
 	}
@@ -2222,6 +2795,7 @@ func (u *uplink) ask(ctx context.Context, req socketRequest, timeout time.Durati
 	if _, err := c.Write(append(b, '\n')); err != nil {
 		return fail(err)
 	}
+	c.Write(second) //nolint:errcheck // the answer says it
 	br := bufio.NewReaderSize(c, relayBuffer)
 	var line []byte
 	for {
@@ -2248,6 +2822,28 @@ func (u *uplink) ask(ctx context.Context, req socketRequest, timeout time.Durati
 	return c, br, r, nil
 }
 
+// restartTimeout is how long the console service has for a restart: con-power's answer, which it
+// waits for 30 s, and a busy card.
+const restartTimeout = time.Minute
+
+// stepTimeout is how long it has for an update's step; mothership waits 5 minutes.
+const stepTimeout = 4*time.Minute + 30*time.Second
+
+// offersTimeout is how long the console service has to say whether it offers its systems.
+const offersTimeout = 5 * time.Second
+
+// offersSystems asks the console service whether it offers its defined systems to a
+// mothership (its mothership socket has them); false if it does not, or cannot be asked (an
+// older service, or none): the setting systems is then told to no mothership.
+func (u *uplink) offersSystems(ctx context.Context) bool {
+	c, _, r, err := u.ask(ctx, socketRequest{Op: "offers"}, offersTimeout)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return r.OK && r.Systems
+}
+
 // logFunc logs a line, as logf does.
 type logFunc func(format string, args ...any)
 
@@ -2266,15 +2862,29 @@ func (u *uplink) refusalLog() logFunc {
 
 // portRequest answers a port request of mothership's from the console service; its
 // refusals are logged with refused.
-func (u *uplink) portRequest(ctx context.Context, m link.Msg, refused logFunc) link.Msg {
+// kn.systems: its ports request may list the systems.
+func (u *uplink) portRequest(ctx context.Context, m link.Msg, refused logFunc, kn knows) link.Msg {
 	ans := link.Msg{ID: m.ID, Op: m.Op}
-	if why := badPerson(m.User, m.Level); why != "" {
+	if why := badPerson(m.User, m.Level); why != "" && m.Op != "update-ask" { // (which nobody asks for)
 		refused("a %s request for %q (level %q) refused: %s", m.Op, refusal.Clip(m.User), refusal.Clip(m.Level), why)
 		ans.Error = why
 		return ans
 	}
-	c, _, r, err := u.ask(ctx, socketRequest{Op: socketOps[m.Op], User: m.User, Level: m.Level, Port: m.Port,
-		ID: m.Session, Seen: m.Seen, Settings: m.Settings}, requestTimeout)
+	req, wait := socketRequest{Op: socketOps[m.Op], User: m.User, Level: m.Level, Port: m.Port,
+		ID: m.Session, Seen: m.Seen, Settings: m.Settings, Systems: kn.systems && m.Op == "ports", USBOK: kn.usb, USB: m.USB}, requestTimeout
+	if m.Op == "restart" { // whatever else mothership put in it
+		req, wait = socketRequest{Op: req.Op, User: m.User, Level: m.Level}, restartTimeout
+	}
+	if strings.HasPrefix(m.Op, "update") {
+		req = socketRequest{Op: req.Op, User: m.User, Level: m.Level, Update: m.Update}
+		switch m.Op {
+		case "update-ask":
+			req.User, req.Level = "", ""
+		case "update-start":
+			wait = stepTimeout
+		}
+	}
+	c, _, r, err := u.ask(ctx, req, wait)
 	if err != nil {
 		refused("a %s request for %s refused: %v", m.Op, m.User, err)
 		ans.Error = notAnswering
@@ -2289,6 +2899,10 @@ func (u *uplink) portRequest(ctx context.Context, m link.Msg, refused logFunc) l
 		return ans
 	}
 	ans.OK, ans.Ports, ans.PortInfo, ans.Settings, ans.Found = true, r.Ports, r.Port, r.Settings, r.Found
+	if m.Op == "ports" {
+		ans.USBKnown = r.USBKnown
+	}
+	ans.Update = r.Update
 	// an answer the link cannot carry would end it: the reason goes instead
 	if b, err := json.Marshal(ans); err != nil || len(b) >= link.MaxLine {
 		return link.Msg{ID: m.ID, Op: m.Op, Error: "the answer is too long for the link"}
@@ -2300,10 +2914,10 @@ func (u *uplink) portRequest(ctx context.Context, m link.Msg, refused logFunc) l
 // it until either side ends it. A person has one stream on a port: a newer one ends the
 // older first, with an end frame both ways saying why, so that no mothership takes all of
 // the unit's streams or all the places on a port for one person. Its refusals are logged
-// with refused.
-func (u *uplink) portStream(ctx context.Context, s net.Conn, h link.PortHeader, refused logFunc) {
+// with refused. kn: what of the unit's it may open besides the serial ports.
+func (u *uplink) portStream(ctx context.Context, s net.Conn, h link.PortHeader, refused logFunc, kn knows) {
 	if why := badPerson(h.User, h.Access); why != "" {
-		refused("a port stream for %q (port %d, access %q) refused: %s", refusal.Clip(h.User), h.Port, refusal.Clip(h.Access), why)
+		refused("a port stream for %q (%s, access %q) refused: %s", refusal.Clip(h.User), portlabel.Called(h.Port), refusal.Clip(h.Access), why)
 		link.Answer(s, why)
 		return
 	}
@@ -2328,9 +2942,9 @@ func (u *uplink) portStream(ctx context.Context, s net.Conn, h link.PortHeader, 
 		return
 	}
 	defer u.portStreams.Add(-1)
-	c, br, r, err := u.ask(ctx, socketRequest{Op: "attach", User: h.User, Level: h.Access, Port: h.Port}, attachTimeout)
+	c, br, r, err := u.ask(ctx, socketRequest{Op: "attach", User: h.User, Level: h.Access, Port: h.Port, Systems: kn.systems, USBOK: kn.usb, USB: h.USB}, attachTimeout)
 	if err != nil {
-		refused("a port stream for %s (port %d) refused: %v", h.User, h.Port, err)
+		refused("a port stream for %s (%s) refused: %v", h.User, portlabel.Called(h.Port), err)
 		link.Answer(s, notAnswering)
 		return
 	}
@@ -2355,7 +2969,7 @@ func (u *uplink) portStream(ctx context.Context, s net.Conn, h link.PortHeader, 
 		return
 	}
 	if why := relay(ctx, s, c, br, run.replaced); why != "" {
-		u.logf("%s's port stream on port %d ended: %s", h.User, h.Port, why)
+		u.logf("%s's port stream on %s ended: %s", h.User, portlabel.Called(h.Port), why) // "port 3", "NET-A"
 	}
 }
 
@@ -2386,8 +3000,8 @@ func relay(ctx context.Context, s, c net.Conn, br *bufio.Reader, replaced <-chan
 			ending.Store(true)
 			endedBy = tell
 			if tell != "" {
-				// Best effort, both ways at once: a write held up is cut short first (the
-				// deadline is the connection's), then the end frame gets as long.
+				// Best effort, both ways at once: one limit for a write held up and the end
+				// frame after it (which means nothing after a frame cut short).
 				var wg sync.WaitGroup
 				for _, w := range []struct {
 					conn net.Conn
@@ -2397,7 +3011,6 @@ func relay(ctx context.Context, s, c net.Conn, br *bufio.Reader, replaced <-chan
 						w.conn.SetWriteDeadline(time.Now().Add(endFrameWait))
 						w.mu.Lock()
 						defer w.mu.Unlock()
-						w.conn.SetWriteDeadline(time.Now().Add(endFrameWait))
 						link.WriteFrame(w.conn, link.Frame{Kind: link.FrameEnd, Data: []byte(tell)})
 					})
 				}
@@ -2426,6 +3039,9 @@ func relay(ctx context.Context, s, c net.Conn, br *bufio.Reader, replaced <-chan
 		for {
 			if stall > 0 {
 				dst.SetWriteDeadline(time.Now().Add(stall))
+				if ending.Load() { // the ending's limit, which this one may have replaced
+					dst.SetWriteDeadline(time.Now().Add(endFrameWait))
+				}
 			}
 			n, err := dst.Write(b)
 			b = b[n:]
@@ -2483,6 +3099,7 @@ func relay(ctx context.Context, s, c net.Conn, br *bufio.Reader, replaced <-chan
 		end("")
 	})
 	<-done
+	end("") // both ways can stop while an ending is under way: this waits for it
 	return endedBy
 }
 
@@ -2551,7 +3168,8 @@ func (u *uplink) serveSocket(ctx context.Context, ln net.Listener) {
 	}
 }
 
-// ownAccount says whether the peer is the service's own account (the one this runs as).
+// ownAccount says whether the peer is the console service's account (config.self; nil: the one
+// this runs as).
 func (u *uplink) ownAccount(c net.Conn) bool {
 	peer := u.cfg.peerUID
 	if peer == nil {
@@ -2709,9 +3327,10 @@ func (u *uplink) askPrimary(ctx context.Context, m link.Msg) (link.Msg, error) {
 // request, then copies the service's lines (the first line, the events) to mothership
 // until either side ends; then both end. Mothership writes nothing on it. The service
 // never waits for mothership: this copy does, and eventWriteStall cuts a mothership that
-// takes nothing.
-func (u *uplink) eventsStream(ctx context.Context, s net.Conn, h link.Header) {
-	c, br, r, err := u.ask(ctx, socketRequest{Op: "events", Run: h.Run, From: h.From}, attachTimeout)
+// takes nothing. kn: what the service may give it the events about, as the unit's settings
+// allow.
+func (u *uplink) eventsStream(ctx context.Context, s net.Conn, h link.Header, kn knows) {
+	c, br, r, err := u.ask(ctx, socketRequest{Op: "events", Run: h.Run, From: h.From, Systems: kn.systems, USBOK: kn.usb}, attachTimeout)
 	if err != nil {
 		u.logf("an events stream refused: %v", err)
 		link.Answer(s, notAnswering)

@@ -17,19 +17,34 @@
 # confirmed, the good ones are applied again and written back as the wanted ones. With no
 # good settings yet, the good ones are the image's defaults. "console-sync boot" applies the
 # good settings once at start and drops a change that was never confirmed.
+# eth1's DHCP server, when the settings have one, is part of them: started, stopped and undone
+# with them (see dhcpd). So are the static routes (see routes), and what is listened for and sent by LLDP and CDP (see neighbours).
 # The link to mothership: con-uplink runs while the unit is enrolled (mothership.json in the
 # service's state). A join or a leave from the web UI is the service's, which cannot start
 # or stop it: when the enrolment comes or goes (and once at the loop's start), S70console's
 # uplink makes con-uplink match it, as it does after con-mothership join or leave.
+# eth0 and eth1 joined (failover or LACP): net-join does it, beside the loop, for it takes up to a
+# minute; while it is at work the round leaves the network alone (see join_free).
 # The links: a socket that takes DHCP and gets its link back after it was down asks for its
 # address again at once (see links).
+# What has ended without being stopped is started again: syslogd, klogd, sshd (port 22) and inetd (SSH
+# to the device ports), each not more often than every 30 s (see others_alive). A syslogd
+# that hangs is ended and another started (usr/lib/con-ng/syslogd-watch).
 # The log card: pulled without con-logcard eject, it is let go within a round (the service
 # stopped, the mount dropped, the service started again without it, and logged once); a ready
 # card put in while none is mounted is mounted by the service's start (see logcard).
+# The recovery store: while it is on (the service's recovery.json, read through con-consoled
+# recovery-env) and a log card is mounted, an ext4 image on the card (con-ng-recovery.img, its
+# size the store's cap) is loop-mounted at $CARD/recovery; TFTP (con-consoled tftp-serve) runs
+# on the chosen sockets and the device account's sshd lines are opened there (see recovery).
+# "console-sync recovery-stop" lets all of it go: S70console stop and con-logcard eject.
+# TRIM (fstrim; never mount -o discard): the store after files go from it and once a day, the
+# log card's file system and the settings partition once a week (see trim).
 # A refused write-out is logged once (tag console) and tried again at the next change.
 # The surroundings come from variables so that tests/test_console_sync.sh can replace them;
 # CON_NG_SYNC_ONCE does one round.
 BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+POWER=${CON_NG_POWER:-/usr/sbin/con-power} # con-power asked: power_request
 STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
 RUN=${CON_NG_RUN:-/run/con-ng}
 PORTS=${CON_NG_PORTS:-/dev/ttyM%d}
@@ -39,45 +54,167 @@ seenp=$RUN/console-sync.ports # the port settings as last made into listeners
 seenn=$RUN/console-sync.net   # the wanted network settings as last looked at
 NET=$RUN/net                  # the files the network runs on now
 TRIAL=$RUN/net-trial
+TAKEN=$RUN/net-taken # the last change dealt with (its trial id): applied and on trial, refused, or dropped at a start (con-net confirm looks there)
 GOOD=${CON_NG_NET_GOOD:-/var/lib/con-ng/network.good.json}
 V6CONF=${CON_NG_IPV6_CONF:-/proc/sys/net/ipv6/conf}
 IMAGE_NET=${CON_NG_NET_IMAGE:-/etc/network/interfaces}
 RESOLV=${CON_NG_RESOLV:-/run/resolv.conf}
 SSHD_PID=${CON_NG_SSHD_PID:-/var/run/sshd.pid}
 SSHD=${CON_NG_SSHD:-/usr/sbin/sshd}
-SSHD_RUNKEY=${CON_NG_SSHD_RUNKEY:-/run/ssh/ssh_host_ed25519_key}
+S50SSHD=${CON_NG_S50SSHD:-/etc/init.d/S50sshd}
+SYSLOGD_PID=${CON_NG_SYSLOGD_PID:-/var/run/syslogd.pid}
+KLOGD_PID=${CON_NG_KLOGD_PID:-/var/run/klogd.pid}
+S02KLOGD=${CON_NG_S02KLOGD:-/etc/init.d/S02klogd}
+INETD=${CON_NG_INETD:-inetd}
+PIDOF=${CON_NG_PIDOF:-pidof}
+SSHD_KEY=${CON_NG_SSHD_KEY:-/usr/lib/con-ng/sshd-key} # says which host key sshd runs with
 PROC=${CON_NG_PROC:-/proc}
 KILL=${CON_NG_KILL:-kill}
+NETROUTES=${CON_NG_NET_ROUTES:-/usr/lib/con-ng/net-routes}
+NETADDR=${CON_NG_NET_ADDR:-/usr/lib/con-ng/net-addr}
+NETJOIN=${CON_NG_NET_JOIN:-/usr/lib/con-ng/net-join}
+[ -x "$NETADDR" ] || NETADDR=${0%/*}/net-addr # (run from the source tree)
+NEIGH=${CON_NG_NEIGHBOURS:-/usr/libexec/con-ng/con-neighbours}
+DEVTLS=${CON_NG_DEVTLS:-/usr/libexec/con-ng/con-devtls}
+X15=${CON_NG_X15:-/sys/firmware/x15}           # the product block: model and ports
+ROOTMARK=${CON_NG_ROOT_MARK:-/etc/con-ng-root} # the commit the system was built from
 SYSNET=${CON_NG_SYSNET:-/sys/class/net}
 DHCP_PIDS=${CON_NG_DHCP_PIDS:-/var/run} # udhcpc.IFACE.pid, as ifup starts it
 CARD=${CON_NG_CARD_MNT:-/mnt}            # the log card, when mounted (con-logcard)
 SETTLE=${CON_NG_SETTLE:-60}              # seconds the settings rest before they are copied
 S70CONSOLE=${CON_NG_S70CONSOLE:-/etc/init.d/S70console}
+UPSTATE=${CON_NG_UPLINK_DIR:-/var/lib/con-ng/uplink}            # con-uplink's own directory
+FILES=${CON_NG_UPLINK_FILES:-/usr/lib/con-ng/uplink-files}      # works in it, as its account
 LOGCARD=${CON_NG_LOGCARD:-/usr/sbin/con-logcard}
 MOUNTS=${CON_NG_MOUNTS:-/proc/mounts}
 SYSBLOCK=${CON_NG_SYSBLOCK:-/sys/block}
 seenc=$RUN/console-sync.card # the card last acted on: "gone DEVICE" or "tried DEVICE"
+again=$RUN/console-sync.again # the card tried again once, its check having been killed
 seenu=$RUN/console-sync.uplink # "enrolled" or "not", as con-uplink was last made to match
+STATEMNT=${CON_NG_STATE_MNT:-/var/lib/con-ng} # the settings partition (usr/lib/con-ng/console-state)
+TRIMWAIT=${CON_NG_TRIM_WAIT:-10}              # seconds stop, eject and reboot wait for an fstrim
+SMNT=$CARD/recovery                     # the recovery store, when mounted
+SIMG=$CARD/con-ng-recovery.img          # its image on the log card
+RSHELL=${CON_NG_RECOVERY_SHELL:-/usr/libexec/con-ng/con-recovery-shell} # copied into the store's bin/
+RGATE=$RUN/recovery.ssh-gate            # the network sockets it may come in by, for pam_slc
+RCONF=$RUN/sshd-recovery.conf           # the device account's Match block (sshd_config's last Include)
+RUID=1990                               # the device account (recovery), its group 1990 too
+# The most the port logs may take on the log card, in MiB: S70console's (the service's
+# -logs-max), which it passes to this loop. The store is made or grown only with room beside it
+# for the logs to grow to it; without it (not started by S70console), never.
+LOGS_MAX=${CON_NG_LOGS_MAX:-}
+# The closed block, as S50sshd writes it when there is none: no way for the device account to
+# log in, and no session. Under the open block it holds on every address that block does not
+# name (sshd takes a keyword's first value from the Match blocks that apply).
+RCLOSED="Match Group recovery
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    PubkeyAuthentication no
+    MaxSessions 0"
 # now: seconds on the uptime clock, which stepping the wall clock (NTP) cannot move: the
 # network trial's deadline is kept on it.
 now() { if [ -n "${CON_NG_NOW:-}" ]; then echo "$CON_NG_NOW"; else cut -d. -f1 /proc/uptime; fi; }
+
+# num FILE: NUM, the number in FILE; 0, and false, when there is none (no file, one that a full
+# /run left empty, anything else in it). For what goes into $(( )): ash ends the whole script,
+# and with it the accounts' writing out and the network's rollback, on what is no number.
+num() {
+    NUM=$(head -c 24 "$1" 2> /dev/null)
+    case "$NUM" in '' | *[!0-9]* | 0?* | ???????????*) NUM=0; return 1 ;; esac
+}
+
+# A syslogd that hangs: log_watch; syslogd_pid and syslogd_end, for whoever stops one.
+SLLIB=${CON_NG_SYSLOGD_WATCH:-/usr/lib/con-ng/syslogd-watch}
+[ -r "$SLLIB" ] || SLLIB=${0%/*}/syslogd-watch # (run from the source tree)
+log_watch() { :; }
+syslogd_pid() { :; }
+syslogd_end() { sleep 0.2 2> /dev/null; }
+# shellcheck source=/dev/null
+[ ! -r "$SLLIB" ] || . "$SLLIB"
+
+# USB serial adapters: usb_serial, which loads their drivers and gives their ttys to the service.
+USBLIB=${CON_NG_USB_LIB:-/usr/lib/con-ng/usb-serial}
+[ -r "$USBLIB" ] || USBLIB=${0%/*}/usb-serial # (run from the source tree)
+usb_serial() { :; }
+# shellcheck source=/dev/null
+[ ! -r "$USBLIB" ] || . "$USBLIB"
+
+# The systems reached through a port of this unit: proxies, which keeps their two programs running.
+PROXYLIB=${CON_NG_PROXY_LIB:-/usr/lib/con-ng/proxies}
+[ -r "$PROXYLIB" ] || PROXYLIB=${0%/*}/proxies # (run from the source tree)
+proxies() { :; }
+proxies_due() { :; }
+proxies_stop() { :; }
+# shellcheck source=/dev/null
+[ ! -r "$PROXYLIB" ] || . "$PROXYLIB"
 
 # plain FILE: a plain file, not a link. Every file of the service's directory is checked so
 # before root reads it: a pipe or a link to something that blocks must not stop this loop.
 plain() { [ -f "$1" ] && [ ! -L "$1" ]; }
 
+# What can wait some seconds is done every fifth round (turn): each program started costs this CPU 10 ms.
+turn=0
 round() {
+    others_alive
+    log_watch
     users
+    proxies_due
     port22
     ssh_crypto
+    proxies_due
     login_notice
-    settings_copy
+    [ $((turn % 5)) != 0 ] || settings_copy
+    proxies_due
     listeners
-    network
-    links
+    proxies_due
+    if join_free; then
+        network
+        proxies_due
+    fi
+    if join_free; then # (it may have begun just now)
+        dhcpd
+        neighbours
+        proxies_due
+        links
+        router_word
+        [ $((turn % 5)) != 0 ] || { routes; join_watch; }
+    fi
+    proxies
+    screens
+    proxies_due
     ntp
     uplink
+    proxies_due
+    [ $((turn % 5)) != 0 ] || uplink_room
+    turn=$((turn + 1))
     logcard
+    proxies_due
+    recovery
+    [ $((turn % 5)) != 1 ] || trim # (turn has gone up)
+    proxies_due
+    update_helper
+    power_request
+    proxies_due
+    usb_serial
+}
+
+# update_helper: the web UI (the service, not root) asks to write the bank not running, or to
+# restart into it, by making a file in its own run-time folder: root's helper (con-consoled
+# update-helper) is started for that one thing, apart from this loop. It takes the request
+# from a socket, says itself which bank is written, and runs con-update.
+update_helper() {
+    [ -f "$RUN/console/update.request" ] || return 0
+    rm -f "$RUN/console/update.request"
+    "$BIN" update-helper 2>&1 < /dev/null | logger -t console &
+}
+
+# power_request: the web UI (the service, not root) asks for a restart or a shutdown, by a file
+# in its own run-time folder: out of that folder first, where nobody can change it any more, then
+# con-power looks at it, does it or refuses, and answers.
+power_request() {
+    plain "$RUN/console/power.request" || return 0
+    mv -f "$RUN/console/power.request" "$RUN/power.asked" 2> /dev/null || return 0
+    "$POWER" asked > /dev/null 2>&1 < /dev/null &
 }
 
 # logcard_cycle: the service stopped (it writes to the card and holds its files open), the
@@ -102,6 +239,14 @@ logcard_cycle() {
     fi
 }
 
+# card_checking: S70console's con-logcard mount, which runs beside this loop, has not ended
+# (the card may be mounted by now, its folders not yet as they should be).
+card_checking() {
+    [ "$(cat "$RUN/logcard.state" 2> /dev/null)" = checking ] || return 1
+    p=$(cat "$RUN/logcard.pid" 2> /dev/null)
+    [ -n "$p" ] && kill -0 "$p" 2> /dev/null
+}
+
 # logcard: a log card pulled without con-logcard eject stays mounted, the kernel complains of
 # I/O errors every few seconds and the port logs stop until a restart: when the mounted card's
 # device is gone (its block device or its /dev node), the card is let go and that is logged
@@ -111,11 +256,16 @@ logcard_cycle() {
 # remembered ($seenc) until it is gone or the other way, so that a card that cannot be
 # unmounted or mounted is not tried every 2 s.
 logcard() {
+    # The start's own check and mount go on: whatever card is in is theirs.
+    if card_checking; then
+        echo starting > "$seenc"
+        return 0
+    fi
     if mountpoint -q "$CARD" 2> /dev/null; then
         dev=$(awk -v m="$CARD" '$2 == m { d = $1 } END { print d }' "$MOUNTS" 2> /dev/null)
         case "$dev" in /*) ;; *) return 0 ;; esac
         if [ -e "$dev" ] && [ -e "$SYSBLOCK/${dev##*/}" ]; then
-            rm -f "$seenc"
+            rm -f "$seenc" "$again"
             return 0
         fi
         [ "$(cat "$seenc" 2> /dev/null)" = "gone $dev" ] && return 0
@@ -126,10 +276,22 @@ logcard() {
     fi
     dev=$("$LOGCARD" ready 2> /dev/null < /dev/null)
     if [ -z "$dev" ]; then
-        rm -f "$seenc"
+        rm -f "$seenc" "$again"
         return 0
     fi
-    [ "$(cat "$seenc" 2> /dev/null)" = "tried $dev" ] && return 0
+    case "$(cat "$seenc" 2> /dev/null)" in
+    "tried $dev") return 0 ;;
+    starting)
+        # The start tried it, and could not; one it did not try is new. A con-logcard that was
+        # killed outright (out of memory, say) said nothing of the card: it leaves its
+        # logcard.check, and the card is tried once more.
+        if [ "$dev" = "$(cat "$RUN/logcard.tried" 2> /dev/null)" ] &&
+            { [ ! -e "$RUN/logcard.check" ] || [ "$dev" = "$(cat "$again" 2> /dev/null)" ]; }; then
+            echo "tried $dev" > "$seenc"
+            return 0
+        fi ;;
+    esac
+    [ -e "$RUN/logcard.check" ] && echo "$dev" > "$again"
     echo "tried $dev" > "$seenc"
     logger -t console "a ready card $dev is in: the console service starts again to log to it"
     logcard_cycle mount
@@ -141,9 +303,54 @@ logcard() {
 uplink() {
     e=not
     [ -f "$STATE/mothership.json" ] && e=enrolled
-    [ "$e" = "$(cat "$seenu" 2> /dev/null)" ] && return 0
+    # an administrator has the unit leave (the web UI's mark, con-mothership's)
+    if [ -e "$RUN/mothership/leaving" ] || [ -e "$RUN/uplink.leaving" ]; then e=leaving; fi
+    [ "$e" != leaving ] && [ "$e" = "$(cat "$seenu" 2> /dev/null)" ] && return 0
     echo "$e" > "$seenu"
     "$S70CONSOLE" uplink > /dev/null 2>&1 < /dev/null
+    return 0
+}
+
+# uplink_room: con-uplink's directory is on the settings' partition. What con-uplink keeps
+# there is under 3 MiB in 6 files (and one more while it writes one); its account may be
+# taken over, and has no other limit there than a file's size. Over 8 MiB, or 40 names, or
+# when it could not be looked at three times in a row (FILES does that, as that account; once may
+# be a busy card, and the link may be the way to this unit), or with the partition nearly full,
+# S70console uplink-clean ends it; not again while the link is held down for it.
+uplink_room() {
+    [ -d "$UPSTATE" ] && [ ! -e "$RUN/uplink.held" ] || return 0
+    had=$("$FILES" -limit 3 look "$UPSTATE" 2> /dev/null)
+    case $? in
+    0) rm -f "$RUN/uplink.looks" ;;
+    1 | 3)
+        num "$RUN/uplink.looks"
+        looks=$((NUM + 1))
+        if [ $looks -lt 3 ]; then
+            echo $looks > "$RUN/uplink.looks"
+        else
+            rm -f "$RUN/uplink.looks"
+            "$S70CONSOLE" uplink-clean "it could not be looked at, 3 times in a row" > /dev/null 2>&1 < /dev/null
+        fi
+        return 0 ;;
+    *) return 0 ;; # it could not be begun: no memory, no program
+    esac
+    free=$(df -k "$UPSTATE" 2> /dev/null | awk 'NR > 1 && NF > 2 { v = $(NF - 2) } END { print v }')
+    if [ "${had%% *}" -gt 8192 ]; then
+        "$S70CONSOLE" uplink-clean "${had%% *} KiB in it" > /dev/null 2>&1 < /dev/null
+    elif [ "${had##* }" -gt 40 ]; then
+        "$S70CONSOLE" uplink-clean "more than 40 files in it" > /dev/null 2>&1 < /dev/null
+    else
+        case "$free" in
+        "" | *[!0-9]*) ;;
+        *)
+            if [ "$free" -lt 2048 ]; then
+                "$S70CONSOLE" uplink-clean > /dev/null 2>&1 < /dev/null
+            elif [ "$free" -ge 2560 ]; then
+                rm -f "$RUN/uplink.room"
+            fi
+            ;;
+        esac
+    fi
     return 0
 }
 
@@ -155,10 +362,13 @@ ntp() {
     servers=$(cat "$NET/ntp" 2> /dev/null)
     [ -n "$servers" ] || servers=$(cat "$RUN"/ntp-dhcp.* 2> /dev/null)
     servers=$(echo $servers)
-    pid=$(cat "$RUN/ntpd.pid" 2> /dev/null)
+    pid=$(head -c 16 "$RUN/ntpd.pid" 2> /dev/null)
+    case "$pid" in *[!0-9]*) pid="" ;; esac
+    # (one that has ended: its number may be another program's by now)
+    [ -z "$pid" ] || [ "$(cat "$PROC/$pid/comm" 2> /dev/null)" = ntpd ] || pid=""
     if [ "$servers" = "$(cat "$RUN/ntp.servers" 2> /dev/null)" ]; then
         [ -z "$servers" ] && return 0
-        [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null && return 0
+        [ -n "$pid" ] && return 0
     fi
     [ -n "$pid" ] && kill "$pid" 2> /dev/null
     rm -f "$RUN/ntpd.pid"
@@ -171,12 +381,94 @@ ntp() {
     echo $! > "$RUN/ntpd.pid"
 }
 
+# gone PIDFILE NAME: the pid file names a process that is no running NAME. A program stopped on
+# purpose has no pid file; sshd has none either while it reads its configuration again (sshd_lost). No
+# program is started for this look.
+gone() {
+    p=""
+    c=""
+    { read -r p < "$1"; } 2> /dev/null
+    [ -n "$p" ] || return 1
+    { read -r c < "$PROC/$p/comm"; } 2> /dev/null
+    [ "$c" != "$2" ]
+}
+
+# rested NAME: NAME was not started again in the last 30 s. started NAME: it is now ($RUN/NAME.again;
+# with /run full at least this process waits). tried NAME: the same, without the word in the log.
+alive_hold=0
+rested() {
+    t=$(now)
+    [ "$t" -ge "$alive_hold" ] || return 1
+    ! num "$RUN/$1.again" || [ $((t - NUM)) -ge 30 ]
+}
+tried() {
+    now 2> /dev/null > "$RUN/$1.again"
+    num "$RUN/$1.again" || alive_hold=$(($(now) + 30))
+}
+started() {
+    tried "$1"
+    logger -t console "$1 had ended: started again"
+}
+
+# ended PIDFILE NAME: NAME has ended without being stopped, now and a second later (one just
+# started may not have its name yet), and may be started again.
+ended() { gone "$1" "$2" && rested "$2" && sleep "${CON_NG_LOOK_AGAIN:-1}" && gone "$1" "$2"; }
+
+# sshd_lost: S50sshd started sshd ($RUN/sshd.started, which its stop takes away), and there has been
+# no pid file for 5 s, seen in two rounds or more. sshd takes it away while it reads its settings
+# again (HUP), and is gone for good if that fails.
+sshd_since=""
+sshd_lost() {
+    if [ ! -f "$RUN/sshd.started" ] || [ -s "$SSHD_PID" ]; then sshd_since=""; return 1; fi
+    [ -n "$sshd_since" ] || { sshd_since=$(now); return 1; }
+    [ $(($(now) - sshd_since)) -ge 5 ] && rested sshd
+}
+
+# others_alive: syslogd, klogd, sshd (port 22) and inetd (the device ports' SSH), as the Opengear's
+# console-sync. One that was stopped stays so: S01syslogd's, S02klogd's and S50sshd's stop leave no pid file, and
+# inetd is wanted while S70console has it started ($RUN/inetd.started). inetd has no pid file:
+# its pid is looked for once and then looked at.
+syslogd_again() { syslog_apply "$NET/syslog" again; }
+inetd_pid=""
+others_alive() {
+    if ended "$SYSLOGD_PID" syslogd; then
+        syslogd_again
+        started syslogd
+    fi
+    if ended "$KLOGD_PID" klogd; then
+        started klogd
+        "$S02KLOGD" start > /dev/null 2>&1 < /dev/null
+    fi
+    if ended "$SSHD_PID" sshd || sshd_lost; then
+        tried sshd # (S50sshd says why it starts none)
+        ! "$S50SSHD" again > /dev/null 2>&1 < /dev/null || logger -t console "sshd had ended: started again"
+    fi
+    [ -f "$RUN/inetd.started" ] || return 0
+    c=""
+    [ -z "$inetd_pid" ] || { read -r c < "$PROC/$inetd_pid/comm"; } 2> /dev/null
+    [ "$c" != inetd ] || return 0
+    inetd_pid=$("$PIDOF" inetd 2> /dev/null)
+    inetd_pid=${inetd_pid%% *}
+    [ -z "$inetd_pid" ] && rested inetd || return 0
+    started inetd
+    "$INETD" -R 600 "$RUN/inetd.conf" > /dev/null 2>&1 < /dev/null
+}
+
 # stanza FILE IFACE: a socket's lines in an interfaces file (nothing if it is not there).
 stanza() { awk -v i="$2" '/^(auto|iface) / { on = ($2 == i) } on && NF' "$1" 2> /dev/null; }
 
-# net_apply SETTINGS: make the files from the settings (checked whole) and, for each socket
+# net_runs: the interfaces file the network runs on now. $RUN/net.up is there after net-join had
+# the sockets (net-addr), if that is not what $NET says: joining failed, and eth0 is used alone.
+net_runs() {
+    cur=$RUN/net.up
+    [ -f "$cur" ] || cur=$NET/interfaces
+    [ -f "$cur" ] || cur=$IMAGE_NET
+}
+
+# net_apply SETTINGS [start]: make the files from the settings (checked whole) and, for each socket
 # whose lines changed, take it down as it runs now and bring it up as set. A socket whose
-# settings did not change is not touched (a new host name alone restarts nothing).
+# settings did not change is not touched (a new host name alone restarts nothing). Sockets that are to
+# be joined, or taken apart, are net-join's: it is begun here and goes on beside the loop.
 net_apply() {
     rm -rf "$RUN/net.new"
     mkdir -p "$RUN/net.new"
@@ -184,96 +476,461 @@ net_apply() {
         logger -t console "the network settings were not applied: $why"
         return 1
     fi
-    cur=$NET/interfaces
-    [ -f "$cur" ] || cur=$IMAGE_NET
+    net_runs
     rm -rf "$RUN/net.old"
     cp "$cur" "$RUN/net.old.interfaces"
     changed=""
-    for i in eth0 eth1; do
+    join=$(cat "$RUN/net.new/joined" 2> /dev/null)
+    devs="eth0 eth1 bond0"
+    if [ "$join" != "$(cat "$NET/joined" 2> /dev/null)" ]; then
+        join_start "$join" "${2:-}"
+        return 0
+    elif [ -n "$join" ] && [ ! -e "$SYSNET/bond0" ]; then # they could not be joined
+        if ! cmp -s "$NET/settings.json" "$RUN/net.new/settings.json"; then
+            join_start "$join" "${2:-}"
+            return 0
+        fi
+        devs="" # not tried again until the next change, or start of the unit
+    fi
+    # eth1's DHCP server: stopped before anything changes under it, if it or its socket will.
+    if [ "$(cat "$NET/udhcpd-eth1.conf" 2> /dev/null)" != "$(cat "$RUN/net.new/udhcpd-eth1.conf" 2> /dev/null)" ] ||
+        [ "$(stanza "$RUN/net.old.interfaces" eth1)" != "$(stanza "$RUN/net.new/interfaces" eth1)" ]; then
+        dhcpd_stop
+    fi
+    for i in $devs; do
         [ "$(stanza "$RUN/net.old.interfaces" $i)" = "$(stanza "$RUN/net.new/interfaces" $i)" ] && continue
         changed="$changed $i"
+        [ -n "$(stanza "$RUN/net.new/interfaces" $i)" ] || neighbours_leave $i # switched off: its farewell first
         [ -n "$(stanza "$RUN/net.old.interfaces" $i)" ] && ifdown -i "$RUN/net.old.interfaces" $i
     done
     rm -rf "$NET"
     mv "$RUN/net.new" "$NET"
     # IPv6 on or off before the sockets come up: an address cannot be added while it is off.
-    ipv6_apply "$NET/ipv6"
+    "$NETADDR" ipv6 "$NET/ipv6"
     for i in $changed; do
         [ -n "$(stanza "$NET/interfaces" $i)" ] && ifup -i "$NET/interfaces" $i
     done
+    [ -z "$devs" ] || rm -f "$RUN/net.up" # it runs on $NET's
     hostname -F "$NET/hostname"
     # Made only when no socket takes DHCP (the DHCP client writes it then); empty is copied too.
     [ -f "$NET/resolv.conf" ] && cp "$NET/resolv.conf" "$RESOLV"
-    ipv6_apply "$NET/ipv6" # again: autoconf off after ifup, so no SLAAC address slips in
+    "$NETADDR" ipv6 "$NET/ipv6" # again: autoconf off after ifup, so no SLAAC address slips in
+    "$NETROUTES" "$NET/routes"
     syslog_apply "$NET/syslog"
+    dhcpd
     return 0
 }
 
-# syslog_apply FILE: syslogd sends the log to the server in FILE too ("host:port"; empty:
-# none). It is started again, as S01syslogd starts it, only when that changes.
-syslog_apply() {
-    target=$(cat "$1" 2> /dev/null)
-    [ "$target" = "$(cat "$RUN/syslog.target" 2> /dev/null)" ] && return 0 # none recorded: S01syslogd started it plainly
-    echo "$target" > "$RUN/syslog.target"
-    start-stop-daemon --stop --pidfile /var/run/syslogd.pid --exec /sbin/syslogd > /dev/null 2>&1
-    sleep 0.2 2> /dev/null
-    if [ -n "$target" ]; then
-        start-stop-daemon --start --background --make-pidfile --pidfile /var/run/syslogd.pid --exec /sbin/syslogd -- -n -L -R "$target"
-    else
-        start-stop-daemon --start --background --make-pidfile --pidfile /var/run/syslogd.pid --exec /sbin/syslogd -- -n
+# join_start failover|lacp|"" [start]: the new files ($RUN/net.new) taken, and net-join begun to join
+# the sockets, or to take them apart. What sends or serves on them ends first: until both are in,
+# not one frame may leave by the second. At a start of the unit it is waited for (a few seconds);
+# else it goes on beside the loop: $RUN/join.job names it ("PID WHAT TRIAL"), and join_free sees its end.
+join_start() {
+    dhcpd_stop
+    for i in eth0 eth1; do neighbours_leave $i; done
+    cp "$cur" "$RUN/net.up" # what net-addr takes down
+    rm -rf "$NET"
+    mv "$RUN/net.new" "$NET"
+    hostname -F "$NET/hostname"
+    syslog_apply "$NET/syslog"
+    rm -f "$RUN/net-join.state"
+    if [ "${2:-}" = start ]; then
+        join_do "$1" start
+        join_done
+        return 0
+    fi
+    join_do "$1" > /dev/null 2>&1 < /dev/null &
+    echo "$! change" > "$RUN/join.job"
+}
+join_do() { if [ -n "$1" ]; then exec_join up "$@"; else exec_join down; fi; }
+exec_join() { "$NETJOIN" "$@" > /dev/null 2>&1 < /dev/null; }
+
+# join_done: net-join has ended. What $NET says beside the addresses is done now; if that is not what
+# runs (net_runs), it is because the sockets could not be joined, and eth0 has bond0's settings.
+join_done() {
+    [ -s "$NET/joined" ] && [ ! -e "$SYSNET/bond0" ] || rm -f "$RUN/net.up"
+    rm -f "$RUN"/link.*
+    [ -f "$NET/resolv.conf" ] && cp "$NET/resolv.conf" "$RESOLV"
+    "$NETADDR" ipv6 "$NET/ipv6"
+    "$NETROUTES" "$NET/routes"
+    dhcpd
+}
+
+# join_free: the network's sockets are free: net-join is not at work. Once it has ended, what
+# follows is done: the time to confirm a change begins now, and the gateway is asked for (in
+# failover by each socket), beside the loop again.
+join_free() {
+    [ -e "$RUN/join.job" ] || [ -e "$RUN/net-join.busy" ] || return 0
+    [ ! -e "$RUN/net-join.busy" ] || "$NETJOIN" check || return 1
+    [ -e "$RUN/join.job" ] || return 0
+    job="" what=""
+    read -r job what < "$RUN/join.job"
+    c=""
+    { read -r c < "/proc/$job/stat"; } 2> /dev/null
+    case "$c" in "$job ("*") Z "*) ;; "$job (console-sync) "* | "$job (sh) "*) return 1 ;; esac
+    rm -f "$RUN/join.job"
+    [ "$what" = change ] || return 0
+    join_done
+    if [ -f "$TRIAL" ]; then
+        read -r id deadline < "$TRIAL"
+        echo "$id $(($(now) + $(cat "$RUN/join.minutes" 2> /dev/null || echo 4) * 60))" > "$TRIAL.new" && mv "$TRIAL.new" "$TRIAL" # (whole: a confirmation reads it at any moment)
+    fi
+    if [ -s "$NET/joined" ] && [ -e "$SYSNET/bond0" ]; then
+        exec_join test &
+        echo "$! test" > "$RUN/join.job"
+        return 1
     fi
 }
 
-# ipv6_apply LIST: each socket's IPv6 mode ("eth0 auto", "eth0 static [ra]", "eth0 off")
-# set in the kernel: off disables it; auto takes addresses and routes from router
-# advertisements; static keeps the fixed address only, and routes from advertisements
-# only when no gateway is set (ra).
-ipv6_apply() {
-    [ -f "$1" ] || return 0
-    while read -r i mode ra; do
-        d=$V6CONF/$i
-        [ -d "$d" ] || continue
-        case "$mode" in
-        off) echo 1 > "$d/disable_ipv6" ;;
-        auto) echo 0 > "$d/disable_ipv6"; echo 1 > "$d/autoconf"; echo 1 > "$d/accept_ra" ;;
-        static)
-            echo 0 > "$d/disable_ipv6"; echo 0 > "$d/autoconf"
-            if [ "$ra" = ra ]; then echo 1 > "$d/accept_ra"; else echo 0 > "$d/accept_ra"; fi ;;
+# join_watch: every 10 s while they are joined: net-join looks whether the gateway answers.
+join_watch() {
+    if [ -e "$RUN/net-join.undone" ]; then # (LACP without a switch that answers: taken apart)
+        rm -f "$RUN/net-join.undone"
+        join_done
+    fi
+    [ -s "$NET/joined" ] && [ -e "$SYSNET/bond0" ] || return 0
+    exec_join watch &
+}
+
+# router_word: a person has said that the device shown at the gateway's address is the router now ("IP MAC
+# SOCKET", from con-net or the page): net-join looks whether it still is, and learns it.
+router_word() {
+    f=$STATE/network.router
+    [ -e "$f" ] || [ -L "$f" ] || return 0
+    word=""
+    ! plain "$f" || word=$(head -c 100 "$f" | head -n 1 | tr -cd '0-9a-z:. ')
+    rm -f "$f"
+    [ -n "$word" ] && [ -s "$NET/joined" ] && [ -e "$SYSNET/bond0" ] || return 0
+    # shellcheck disable=SC2086
+    exec_join learn $word &
+}
+
+# join_known: a change was confirmed: the gateway that answers by eth0 now is the known one.
+join_known() {
+    if [ -s "$NET/joined" ]; then exec_join known & else rm -f "$(dirname "$GOOD")/network.gateway"; fi
+}
+
+# routes: the static routes ($NET/routes) looked at again, while there are any: net-routes says why.
+routes() {
+    [ -s "$NET/routes" ] || [ -s "$RUN/net-routes.added" ] || return 0
+    "$NETROUTES" "$NET/routes"
+}
+
+# dhcpd_pid: the pid of eth1's DHCP server, if its pid file names a running udhcpd.
+dhcpd_pid() {
+    p=$(head -c 16 "$RUN/udhcpd-eth1.pid" 2> /dev/null)
+    case "$p" in '' | *[!0-9]*) return 1 ;; esac
+    [ "$(cat "$PROC/$p/comm" 2> /dev/null)" = udhcpd ] || return 1
+    echo "$p"
+}
+
+# dhcpd_stop: eth1's DHCP server stopped, if it runs.
+dhcpd_stop() {
+    p=$(dhcpd_pid) && "$KILL" "$p" 2> /dev/null
+    rm -f "$RUN/udhcpd-eth1.pid" "$RUN/udhcpd.started"
+}
+
+# dhcpd: eth1's DHCP server (BusyBox udhcpd), for an emergency management port: it runs while
+# the settings in force have one (udhcpd-eth1.conf, which con-consoled network-files makes;
+# never for eth0). Looked at every round: one that ended is started again, not more often
+# than every 30 s. A stop of the console service leaves it, as it leaves the network.
+dhcpd() {
+    if [ ! -f "$NET/udhcpd-eth1.conf" ]; then
+        [ -e "$RUN/udhcpd-eth1.pid" ] && dhcpd_stop
+        return 0
+    fi
+    dhcpd_pid > /dev/null && return 0
+    ended=""
+    if [ -e "$RUN/udhcpd.started" ]; then
+        num "$RUN/udhcpd.started" && [ $(($(now) - NUM)) -lt 30 ] && return 0
+        ended=yes
+    fi
+    now > "$RUN/udhcpd.started"
+    num "$RUN/udhcpd.started" || return 0 # /run is full: nor could its pid be kept
+    [ -z "$ended" ] || logger -t console "eth1's DHCP server had ended: started again"
+    udhcpd -f -S "$NET/udhcpd-eth1.conf" > /dev/null 2>&1 < /dev/null &
+    echo $! > "$RUN/udhcpd-eth1.pid"
+}
+
+# neighbours_pid: con-neighbours' pid, if its pid file names one that runs.
+neighbours_pid() {
+    p=$(head -c 16 "$RUN/neighbours.pid" 2> /dev/null)
+    case "$p" in '' | *[!0-9]*) return 1 ;; esac
+    [ "$(cat "$PROC/$p/comm" 2> /dev/null)" = con-neighbours ] || return 1
+    echo "$p"
+}
+
+# neighbours_model: the model the neighbours are told, in "model".
+neighbours_model() {
+    # The SLB models' numbers are the stock firmware's (handoff 007, its customize_web.sh).
+    model="Lantronix SLC"
+    case "$(cat "$X15/model" 2> /dev/null)" in
+    1[3-6] | 29 | 3[0-2] | 4[5-8] | 6[1-4] | 7[7-9] | 80 | 9[3-7]) model="Lantronix SLB" ;;
+    *) case "$(cat "$X15/nports" 2> /dev/null)" in 8) model="${model}8" ;; 16) model="${model}16" ;; 32) model="${model}32" ;; 48) model="${model}48" ;; esac ;;
+    esac
+}
+# LLDP and CDP on a unit with too little memory to listen: announce.
+ANLIB=${CON_NG_ANNOUNCE_LIB:-/usr/lib/con-ng/announce}
+[ -r "$ANLIB" ] || ANLIB=${0%/*}/announce # (run from the source tree)
+announce() { :; }
+announce_bye() { :; }
+announce_leaves() { :; }
+announce_over() { :; }
+an_read() { OPTS=""; }
+# shellcheck source=/dev/null
+[ ! -r "$ANLIB" ] || . "$ANLIB"
+announce_model() { neighbours_model; an_model=$model; }
+
+# neighbours_memory: "enough" or "low" in neigh_memory, as con-neighbours answers once a start of the
+# unit: kept in $RUN/neighbours.memory, and in this shell should /run be full. "" without a clear
+# answer (it was killed, say): said once, and asked again every 5 minutes, for it is a large program.
+neigh_memory="" neigh_asked=-999 neigh_said=""
+neighbours_memory() {
+    case "$neigh_memory" in enough | low) return 0 ;; esac
+    neigh_memory=$(head -c 6 "$RUN/neighbours.memory" 2> /dev/null)
+    case "$neigh_memory" in enough | low) return 0 ;; esac
+    neigh_memory=""
+    if neighbours_pid > /dev/null; then # it runs: it had enough
+        neigh_memory=enough
+        { echo enough > "$RUN/neighbours.memory"; } 2> /dev/null
+        return 0
+    fi
+    [ $(($(now) - neigh_asked)) -ge 300 ] || return 0
+    neigh_asked=$(now)
+    why=$("$NEIGH" memory 2>&1)
+    rc=$?
+    case $rc in
+    0) neigh_memory=enough ;;
+    3)
+        neigh_memory=low
+        logger -t neighbours "$why. LLDP and CDP are only sent, where that is set" ;;
+    *)
+        [ -n "$neigh_said" ] || logger -t neighbours "no answer whether there is memory enough for LLDP and CDP (it ended with $rc): asked again every 5 minutes; until then they are only sent, where that is set"
+        neigh_said=yes
+        return 0 ;;
+    esac
+    { echo "$neigh_memory" > "$RUN/neighbours.memory"; } 2> /dev/null
+}
+# neighbours_leave PORT: its link is about to be taken down: what sends LLDP or CDP there says
+# first that the unit goes. con-neighbours does as it ends; neighbours starts it again, or kills
+# one that has not ended.
+neighbours_leave() {
+    announce_leaves "$1"
+    an_read "$NET/neighbours"
+    case "$OPTS" in *"$1"*) ;; *) return 0 ;; esac
+    pid=$(neighbours_pid) || return 0
+    echo "$pid" > "$RUN/neighbours.told"
+    "$KILL" "$pid" 2> /dev/null
+    n=0
+    while neighbours_pid > /dev/null && [ $n -lt 3 ]; do
+        sleep 1
+        n=$((n + 1))
+    done
+}
+# neighbours: con-neighbours, which listens for LLDP and CDP on the Ethernet ports, and sends
+# them where the settings say so ($NET/neighbours, which con-consoled network-files makes: its
+# options, and "version"; none yet: it listens on both and sends nothing). It opens its
+# sockets as root and then runs as the account con-neigh, shut in $RUN/neighbours, a small
+# filesystem of its own (what it writes is RAM). With too little memory it does not run (it
+# says so itself: internal/lowram alone knows how much is too little), and
+# announce sends what is set, once a minute, in its place: never both. Started again when the settings or the ports change; one
+# that ended, not more often than every 30 s, its last words logged when they are new. A stop of the console service leaves
+# it, as it leaves the network.
+neighbours() {
+    [ -x "$NEIGH" ] || return 0
+    neighbours_memory
+    if [ "$neigh_memory" != enough ]; then
+        announce
+        return 0
+    fi
+    announce_over || return 0 # (it sent while there was no clear answer)
+    args="-listen eth0,eth1"
+    version=""
+    [ -f "$NET/neighbours" ] && { read -r args; read -r version; } < "$NET/neighbours"
+    # What it is started from: its options, and its ports as they are now. One that was not there
+    # at its start, or was made again, it does not find by itself.
+    want="$args $version"
+    for i in eth0 eth1; do
+        j="" m=""
+        { read -r j < "$SYSNET/$i/ifindex"; read -r m < "$SYSNET/$i/address"; } 2> /dev/null
+        want="$want $i=$j=$m"
+    done
+    if pid=$(neighbours_pid); then
+        # Told to end, it says on its ports that it goes, and ends at once; one that has not by the
+        # next round is killed. Its pid stays until it is gone: there is never a second one.
+        told=$(cat "$RUN/neighbours.told" 2> /dev/null)
+        case "$told" in
+        "$pid" | "$pid killed")
+            "$KILL" -KILL "$pid" 2> /dev/null
+            [ "$told" = "$pid" ] || return 0
+            echo "$pid killed" > "$RUN/neighbours.told"
+            logger -t neighbours "it did not end when told to, and was killed" ;;
+        *)
+            if [ "$want" != "$(cat "$RUN/neighbours.args" 2> /dev/null)" ]; then
+                echo "$pid" > "$RUN/neighbours.told"
+                "$KILL" "$pid" 2> /dev/null
+            elif [ -e "$RUN/neighbours.why" ]; then
+                # It has run for a minute: when it ends now, that is news again.
+                num "$RUN/neighbours.started"
+                [ $(($(now) - NUM)) -lt 60 ] || rm -f "$RUN/neighbours.why"
+            fi ;;
         esac
-    done < "$1"
+        return 0
+    fi
+    if [ -e "$RUN/neighbours.told" ]; then
+        rm -f "$RUN/neighbours.told" "$RUN/neighbours.pid" "$RUN/neighbours.started" "$RUN/neighbours.why"
+    fi
+    [ -n "$args" ] || return 0
+    ended=""
+    if [ -e "$RUN/neighbours.started" ]; then
+        num "$RUN/neighbours.started" && [ $(($(now) - NUM)) -lt 30 ] && return 0
+        ended=yes
+    fi
+    now > "$RUN/neighbours.started"
+    num "$RUN/neighbours.started" || return 0 # /run is full: no pause and no pid could be kept
+    if [ -n "$ended" ]; then
+        why=$(tail -n 1 "$RUN/neighbours.log" 2> /dev/null | tr -cd ' -~' | head -c 200)
+        if [ ! -e "$RUN/neighbours.why" ] || [ "$why" != "$(cat "$RUN/neighbours.why")" ]; then
+            logger -t neighbours "it had ended, and is started again (every 30 s; logged when the reason changes): $why"
+            printf '%s\n' "$why" > "$RUN/neighbours.why"
+        fi
+    fi
+    echo "$want" > "$RUN/neighbours.args"
+    if ! mountpoint -q "$RUN/neighbours" 2> /dev/null; then
+        mkdir -p "$RUN/neighbours"
+        mount -t tmpfs -o size=256k,nr_inodes=16,mode=0750,nosuid,nodev,noexec tmpfs "$RUN/neighbours" 2> /dev/null ||
+            logger -t neighbours "its status has no filesystem of its own: it could fill the RAM"
+    fi
+    install -d -o con-neigh -g console -m 0750 "$RUN/neighbours"
+    neighbours_model
+    if [ "$version" = version ]; then version=$(head -n 1 "$ROOTMARK" 2> /dev/null); fi
+    # shellcheck disable=SC2086
+    "$NEIGH" -user con-neigh -dir "$RUN/neighbours" $args -model "$model" ${version:+-version "$version"} \
+        > /dev/null 2> "$RUN/neighbours.log" < /dev/null &
+    echo $! > "$RUN/neighbours.pid"
+    num "$RUN/neighbours.pid" || "$KILL" $! 2> /dev/null # no pid kept: no one could stop it later
+}
+
+# screens_pid: con-devtls' pid in "p", if its pid file names one that runs.
+screens_pid() {
+    p=""
+    read -r p 2> /dev/null < "$RUN/devtls.pid"
+    case "$p" in '' | *[!0-9]*) p=""; return 1 ;; esac
+    { read -r comm < "$PROC/$p/comm"; } 2> /dev/null && [ "$comm" = con-devtls ] || { p=""; return 1; }
+}
+
+# screens: con-devtls, by which the service reaches the systems that have a screen: only in an image that has
+# it, and only while such a system is there (the service says so: its $RUN/console/screens). It makes its
+# socket in $RUN/devtls, root's folder, which the service's group may enter, and then runs as the
+# account condev, with limits of its own. Started again when it has ended, not more often than every
+# 30 s. A stop of the console service ends it once the service is gone (screens_stop).
+screens() {
+    [ -x "$DEVTLS" ] || return 0
+    if [ ! -e "$RUN/console/screens" ]; then
+        [ ! -e "$RUN/devtls.pid" ] || screens_stop
+        return 0
+    fi
+    ! screens_pid || return 0
+    if [ -e "$RUN/devtls.pid" ]; then
+        num "$RUN/devtls.started" && [ $(($(now) - NUM)) -lt 30 ] && return 0
+        why=$(tail -n 1 "$RUN/devtls.log" 2> /dev/null | tr -cd ' -~' | head -c 200)
+        logger -t console "con-devtls (the systems' screens) had ended, and is started again: $why"
+    fi
+    now > "$RUN/devtls.started"
+    install -d -o root -g console -m 0750 "$RUN/devtls"
+    "$DEVTLS" -socket "$RUN/devtls/dev.sock" -service-user consoled -user condev > /dev/null 2> "$RUN/devtls.log" < /dev/null &
+    echo $! > "$RUN/devtls.pid"
+    num "$RUN/devtls.pid" || "$KILL" $! 2> /dev/null # /run is full: no one could stop it later
+}
+
+# screens_stop: con-devtls ends, and its children with it.
+screens_stop() {
+    ! screens_pid || "$KILL" "$p" 2> /dev/null
+    rm -f "$RUN/devtls.pid" "$RUN/devtls.started" "$RUN/devtls.log" "$RUN/devtls/dev.sock"
+}
+
+# syslog_apply FILE [again]: syslogd sends the log to the server in FILE too ("host:port"; empty:
+# none). It is started again, as S01syslogd starts it, only when that changes, or "again".
+syslog_apply() {
+    target=$(cat "$1" 2> /dev/null)
+    [ -z "${2:-}" ] && [ "$target" = "$(cat "$RUN/syslog.target" 2> /dev/null)" ] && return 0 # none recorded: S01syslogd started it plainly
+    echo "$target" > "$RUN/syslog.target"
+    syslogd_pid "$SYSLOGD_PID"
+    start-stop-daemon --stop --pidfile "$SYSLOGD_PID" --exec /sbin/syslogd > /dev/null 2>&1
+    syslogd_end "$SYSLOGD_PID"
+    if [ -n "$target" ]; then
+        start-stop-daemon --start --background --make-pidfile --pidfile "$SYSLOGD_PID" --exec /sbin/syslogd -- -n -L -R "$target"
+    else
+        start-stop-daemon --start --background --make-pidfile --pidfile "$SYSLOGD_PID" --exec /sbin/syslogd -- -n
+    fi
 }
 
 # links: when a socket that takes its address by DHCP gets its link back after it was down
 # (its cable moved to another network, say), its DHCP client lets the lease go and asks
 # again at once (SIGUSR2, then SIGUSR1); else it would keep the old address until the lease
 # ran out. A link that cannot be read (the socket is down) counts neither way; the client
-# is signalled only if its pid file names a running udhcpc.
+# is signalled only if its pid file names a running udhcpc. $RUN/link.IFACE is written after the
+# signals: a service that is ended between them does it all again. No address some seconds later: see ask_again.
 links() {
-    cur=$NET/interfaces
-    [ -f "$cur" ] || cur=$IMAGE_NET
-    for i in eth0 eth1; do
+    net_runs
+    for i in eth0 eth1 bond0; do
         c=$(cat "$SYSNET/$i/carrier" 2> /dev/null) || continue
         case "$c" in 0 | 1) ;; *) continue ;; esac
         was=$(cat "$RUN/link.$i" 2> /dev/null)
         [ "$c" = "$was" ] && continue
+        # Joined sockets by eth1: the lease eth0's network gave stays, no other is asked for there.
+        # (Not both signals at once: the second one's handler may run first, and the client would ask, let go and
+        # then wait for ever.)
+        if [ "$c" = 1 ] && [ "$was" = 0 ] && dhcp_client $i && ! by_eth1 $i &&
+            "$KILL" -USR2 "$pid" && sleep 1 && "$KILL" -USR1 "$pid"; then
+            now > "$RUN/lease-asked.$i"
+            logger -t console "$i link up: its DHCP lease let go and asked for again"
+        fi
         echo "$c" > "$RUN/link.$i"
-        [ "$c" = 1 ] && [ "$was" = 0 ] || continue
-        stanza "$cur" $i | grep -q "^iface $i inet dhcp" || continue
-        pid=$(head -c 16 "$DHCP_PIDS/udhcpc.$i.pid" 2> /dev/null)
-        case "$pid" in '' | *[!0-9]*) continue ;; esac
-        [ "$(cat "$PROC/$pid/comm" 2> /dev/null)" = udhcpc ] || continue
-        "$KILL" -USR2 "$pid" && "$KILL" -USR1 "$pid" \
-            && logger -t console "$i link up: its DHCP lease let go and asked for again"
+    done
+    ask_again
+}
+# dhcp_client IFACE: its DHCP client's pid, in "pid", if it takes its address so and one runs. by_eth1: joined, eth1 used.
+dhcp_client() {
+    stanza "$cur" $1 | grep -q "^iface $1 inet dhcp" || return 1
+    pid=$(head -c 16 "$DHCP_PIDS/udhcpc.$1.pid" 2> /dev/null)
+    case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+    [ "$(cat "$PROC/$pid/comm" 2> /dev/null)" = udhcpc ]
+}
+by_eth1() { [ "$(cat "$SYSNET/$1/bonding/active_slave" 2> /dev/null)" = eth1 ]; }
+
+# ask_again: the client was told to let go and to ask ($RUN/lease-asked.IFACE: when; net-addr renew says so too). On a busy
+# unit it may have taken the two the wrong way round after all, and then it waits for ever: if there
+# is no address ten seconds later (or only the old one, which net-lease keeps), it is told to ask once
+# more, and not again after that. One that is asking still takes no notice of it.
+ask_again() {
+    for i in eth0 eth1 bond0; do
+        [ -e "$RUN/lease-asked.$i" ] || continue
+        if num "$RUN/lease-asked.$i" && [ $(($(now) - NUM)) -lt 10 ]; then continue; fi
+        rm -f "$RUN/lease-asked.$i"
+        [ "$(cat "$SYSNET/$i/carrier" 2> /dev/null)" = 1 ] && dhcp_client $i && ! by_eth1 $i || continue
+        if ip -4 addr show dev $i 2> /dev/null | grep -q "inet " && ! grep -qs "^- " "$RUN/net-lease.$i"; then continue; fi
+        "$KILL" -USR1 "$pid" && logger -t console "$i: no DHCP lease yet: asked for once more"
     done
 }
 
 # trial_min: the minutes a change on trial waits to be confirmed: rollback_minutes in the good
 # settings (what was confirmed, never what the change itself sets); 2 when there are none or
-# the value is not one of 2, 4, 6, 8, 10.
+# the value is not one of 2, 4, 6, 8, 10. A change that joins the sockets or takes them apart: 4 at
+# least, with LACP 6 (netcfg.TrialMinutes): their switch ports may take most of a minute, each time.
+# FILE: the settings changed to.
 trial_min() {
     m=$(sed -n 's/.*"rollback_minutes": *\([0-9]*\).*/\1/p' "$GOOD" 2> /dev/null | head -n 1)
-    case "$m" in 2 | 4 | 6 | 8 | 10) echo "$m" ;; *) echo 2 ;; esac
+    case "$m" in 2 | 4 | 6 | 8 | 10) ;; *) m=2 ;; esac
+    was=$(joined_of "$GOOD") is=$(joined_of "$1")
+    if [ "$was" != "$is" ]; then
+        case "$was $is" in *lacp*) least=6 ;; *) least=4 ;; esac
+        [ "$m" -ge $least ] || m=$least
+    fi
+    echo "$m"
 }
+# joined_of FILE: how the sockets are joined in a settings file ("" if they are not).
+joined_of() { sed -n 's/.*"joined": *"\([a-z]*\)".*/\1/p' "$1" 2> /dev/null | head -n 1; }
 
 # trial_of FILE: the trial id written in a settings file ("" if none).
 trial_of() { sed -n 's/.*"trial": *"\([0-9A-Za-z]*\)".*/\1/p' "$1" 2> /dev/null | head -n 1; }
@@ -291,24 +948,33 @@ keep_good() {
 
 # The network. Root keeps the confirmed settings in its own file ($GOOD, outside the
 # service's directory); it never writes or changes ownership in the service's directory.
+# A confirmation read is left there: the next change's may be in its place by then, and an old one
+# names no other change.
 network() {
     w=$STATE/network.json
     if [ -f "$TRIAL" ]; then
         read -r id deadline < "$TRIAL"
-        if plain "$STATE/network.confirm" && [ "$(head -c 64 "$STATE/network.confirm" 2> /dev/null)" = "$id" ]; then
+        case "$deadline" in '' | *[!0-9]*) deadline=0 ;; esac # damaged: undone now, not kept for ever
+        t=$(now) # before the confirmation is looked for: one written in time is always seen (netcfg's Confirm relies on it)
+        if [ -n "$id" ] && plain "$STATE/network.confirm" && [ "$(head -c 64 "$STATE/network.confirm" 2> /dev/null)" = "$id" ]; then
             # What is kept is what was applied for this trial, root's own copy of it.
             if [ "$(trial_of "$NET/settings.json")" = "$id" ]; then
                 cp "$NET/settings.json" "$GOOD.new" && mv "$GOOD.new" "$GOOD"
                 keep_good
+                join_known
                 logger -t console "the network change $id was confirmed"
+            else # (a rollback that was cut short)
+                net_apply "$GOOD" && keep_good
+                logger -t console -p user.warning "ALERT the network change $id was confirmed, but the settings in force are not that change's: undone"
             fi
-            rm -f "$TRIAL" "$STATE/network.confirm"
+            rm -f "$TRIAL"
             return 0
         fi
-        if [ "$(now)" -ge "$deadline" ]; then
+        if [ "$t" -ge "$deadline" ]; then
+            m=$(trial_min "$NET/settings.json")
             net_apply "$GOOD" && keep_good
-            rm -f "$TRIAL" "$STATE/network.confirm"
-            logger -t console -p user.warning "ALERT the network change $id was not confirmed in $(trial_min) minutes: undone"
+            rm -f "$TRIAL"
+            logger -t console -p user.warning "ALERT the network change $id was not confirmed in $m minutes: undone"
             return 0
         fi
     fi
@@ -319,28 +985,53 @@ network() {
     id=$(trial_of "$w")
     [ -n "$id" ] || return 0
     [ "$id" = "$(trial_of "$GOOD")" ] && return 0 # confirmed already
-    if net_apply "$w"; then
-        echo "$id $(($(now) + $(trial_min) * 60))" > "$TRIAL"
-        logger -t console "the network change $id is applied, on trial for $(trial_min) minutes"
+    if ! net_apply "$w"; then
+        :
+    elif [ ! -e "$RUN/join.job" ] && plain "$STATE/network.confirm" && [ "$(head -c 64 "$STATE/network.confirm" 2> /dev/null)" = "$id" ]; then
+        # Confirmed before it was applied: kept at once (netcfg.KeptAtOnce).
+        cp "$NET/settings.json" "$GOOD.new" && mv "$GOOD.new" "$GOOD"
+        keep_good
+        join_known
+        logger -t console "the network change $id is applied and kept"
+    else
+        m=$(trial_min "$w")
+        # While net-join is at work the deadline is a later one; the time begins when it is done.
+        more=0
+        [ ! -e "$RUN/join.job" ] || { more=240; echo "$m" > "$RUN/join.minutes"; }
+        echo "$id $(($(now) + m * 60 + more))" > "$TRIAL"
+        logger -t console "the network change $id is applied, on trial for $m minutes"
     fi
+    echo "$id" > "$TAKEN" # (after the trial: con-net confirm reads them the other way round)
 }
 
 # boot: at start, the good network settings; with none, the image's (left alone after a
 # real start; put back after a restart of the service during a first trial). A change
 # that was never confirmed is dropped.
 boot() {
-    rm -f "$TRIAL" "$STATE/network.confirm" "$STATE/network.good.json"
+    rm -f "$TRIAL" "$STATE/network.confirm" "$STATE/network.router" "$STATE/network.good.json"
+    if [ -e "$RUN/join.job" ] || [ -e "$RUN/net-join.busy" ]; then # a change that was never confirmed
+        exec_join stop
+        rm -f "$RUN/join.job" "$NET/joined"
+    fi
     if [ -f "$GOOD" ] || [ -f "$NET/interfaces" ]; then
-        net_apply "$GOOD" && keep_good
+        net_apply "$GOOD" start && keep_good
     else
         rm -rf "$(dirname "$GOOD")/net-good" # no good settings: none for the copy in RAM either
     fi
     if plain "$STATE/network.json"; then cksum < "$STATE/network.json" > "$seenn"; else rm -f "$seenn"; fi
+    if plain "$STATE/network.json"; then trial_of "$STATE/network.json" > "$TAKEN"; else rm -f "$TAKEN"; fi
 }
 
+# listeners: the port settings, the USB consoles and the defined systems (each may have SSH
+# through the unit) as last made into listeners; any changed, they are made again. A unit whose ports were
+# never set has no ports.json: the others count all the same.
 listeners() {
-    plain "$STATE/ports.json" || return 0
-    sum=$(cksum < "$STATE/ports.json")
+    sum=""
+    for f in ports.json usb-consoles.json systems.json; do
+        plain "$STATE/$f" && sum="$sum $f $(cksum < "$STATE/$f")"
+    done
+    # No such file, and none before: the listeners S70console made stand.
+    [ -n "$sum" ] || [ -f "$seenp" ] || return 0
     [ "$sum" = "$(cat "$seenp" 2> /dev/null)" ] && return 0
     echo "$sum" > "$seenp"
     if why=$("$BIN" -state "$STATE" -ports "$PORTS" listeners "$RUN/inetd.conf" "$RUN/ssh-ports" 2>&1); then
@@ -356,6 +1047,15 @@ listeners() {
 # accounts are written out again within a round, which puts it back.
 rootfield() { sed -n 's/^root:\([^:]*\):.*/\1/p' "$RUN/accounts/shadow" 2> /dev/null; }
 
+# sshd_hup: sshd reads its configuration again. (Its pid file may be one that an sshd which died left behind, and
+# the number another program's by now, which a HUP would end.)
+sshd_hup() {
+    pid=$(head -c 16 "$SSHD_PID" 2> /dev/null)
+    case "$pid" in '' | *[!0-9]*) return 0 ;; esac
+    [ "$(cat "$PROC/$pid/comm" 2> /dev/null)" != sshd ] || kill -HUP "$pid" 2> /dev/null
+    return 0
+}
+
 # port22: the unit's own SSH takes the administrators' passwords when the SSH passwords
 # switch is on (the accounts are written with it). sshd_config includes the line written
 # here; sshd, the one in the pid file (never the device ports' sshd -i), is told to read
@@ -366,10 +1066,79 @@ port22() {
     [ "$(head -c 8 "$RUN/accounts/ssh-passwords" 2> /dev/null)" = yes ] && line="PasswordAuthentication yes"
     [ "$line" = "$(cat "$RUN/sshd-passwords.conf" 2> /dev/null)" ] && return 0
     echo "$line" > "$RUN/sshd-passwords.conf.new" && mv "$RUN/sshd-passwords.conf.new" "$RUN/sshd-passwords.conf"
-    pid=$(cat "$SSHD_PID" 2> /dev/null)
-    [ -n "$pid" ] && kill -HUP "$pid" 2> /dev/null
+    sshd_hup
     return 0
 }
+
+# sshd_check: sshd's whole configuration, with the lines included as they are now, checked
+# (sshd -t) before sshd is told to read it again. Checked with the host key sshd runs with
+# (usr/lib/con-ng/sshd-key has the rule): without it the check would fail for want of a key.
+sshd_check() {
+    hk=$(CON_NG_SSHD_HOSTKEY_FILE="$RUN/sshd-hostkey" "$SSHD_KEY")
+    "$SSHD" -t -f /etc/ssh/sshd_config ${hk:+-h "$hk"} > /dev/null 2>&1
+}
+
+# A step of the settings that can fail (NAME: sshd-crypto, below; as the Opengear's
+# console-sync). RUN/NAME.stamp is its file as it looked when the step was done: written only
+# then, so that a step that failed is not taken for done. RUN/NAME.again is one that failed:
+# when it is tried again and after what pause, and the stamp it was for. RUN/NAME.failed says
+# why the choice is not in force, for con-crypto show and the web UI's Crypto panel: there as
+# long as that is so.
+
+# settled NAME STAMP [WHY]: the step is done. WHY: it is not the choice that is in force, and
+# this one never will be.
+settled() {
+    echo "$2" > "$RUN/$1.stamp"
+    if [ -n "${3:-}" ]; then
+        echo "$3; save the choice again" > "$RUN/$1.failed"
+        rm -f "${RUN:?}/${1:?}.again"
+        return 0
+    fi
+    if [ -f "$RUN/$1.again" ]; then
+        logger -t console "the crypto settings' SSH lines are in force now"
+    fi
+    rm -f "${RUN:?}/${1:?}.again" "${RUN:?}/${1:?}.failed"
+}
+
+# again_of NAME: the step's RUN/NAME.again as again_at, again_pause, again_stamp.
+again_of() {
+    again_at=0
+    again_pause=0
+    again_stamp=none
+    [ -s "$RUN/$1.again" ] || return 0
+    { read -r again_at again_pause; IFS= read -r again_stamp; } < "$RUN/$1.again"
+    case "$again_at$again_pause" in '' | *[!0-9]*) again_at=0; again_pause=0 ;; esac
+}
+
+# postponed NAME STAMP TAG WHY: the step failed: tried again in 10 s, then after twice as long
+# each time, at most 640 s; the same reason for the same settings is logged once.
+postponed() {
+    again_of "$1"
+    [ "$again_stamp" = "$2" ] && [ "$again_pause" -ge 10 ] || again_pause=5
+    again_pause=$((again_pause * 2))
+    [ "$again_pause" -le 640 ] || again_pause=640
+    if [ "$again_stamp" != "$2" ] || [ "$4; the unit goes on trying" != "$(cat "$RUN/$1.failed" 2> /dev/null)" ]; then
+        logger -t "$3" "$4 (tried again)"
+    fi
+    at=$(($(now) + again_pause))
+    echo "$4; the unit goes on trying" > "$RUN/$1.failed"
+    printf '%s %s\n%s\n' "$at" "$again_pause" "$2" > "$RUN/$1.again"
+    [ -s "$RUN/$1.again" ] || hold=$at # RUN is full: at least this process waits
+}
+
+# due NAME STAMP: the step is not waiting for its pause to pass. Other settings do not wait.
+hold=0
+due() {
+    if [ "$hold" != 0 ]; then
+        [ "$(now)" -ge "$hold" ] || return 1
+        hold=0
+    fi
+    again_of "$1"
+    [ "$again_stamp" != "$2" ] || [ "$(now)" -ge "$again_at" ]
+}
+
+# ssh_taken STAMP: the step is done for crypto.json as it looks now.
+ssh_taken() { [ -f "$RUN/sshd-crypto.conf" ] && [ "$1" = "$(cat "$RUN/sshd-crypto.stamp" 2> /dev/null)" ]; }
 
 # ssh_crypto: the SSH servers' key exchanges, ciphers and MACs, as the Crypto panel chose
 # them (crypto.json): the program writes the lines (crypto-sshd; the defaults if the file is
@@ -380,59 +1149,115 @@ port22() {
 # connection) takes the lines at the next connection.
 ssh_crypto() {
     stamp=$(ls -lni "$STATE/crypto.json" 2> /dev/null)
-    [ -f "$RUN/sshd-crypto.conf" ] && [ "$stamp" = "$(cat "$RUN/sshd-crypto.stamp" 2> /dev/null)" ] && return 0
+    ssh_taken "$stamp" && [ ! -f "$RUN/sshd-crypto.again" ] && return 0
+    due sshd-crypto "$stamp" || return 0
     old=$(cat "$RUN/sshd-crypto.conf" 2> /dev/null)
     if ! msg=$("$BIN" -state "$STATE" crypto-sshd "$RUN/sshd-crypto.conf" 2>&1); then
-        [ -n "$msg" ] && logger -t console "SSH crypto lines: $msg"
-        [ -f "$RUN/sshd-crypto.conf" ] || : > "$RUN/sshd-crypto.conf" # tried again when the choice changes
-        echo "$stamp" > "$RUN/sshd-crypto.stamp"
+        [ -f "$RUN/sshd-crypto.conf" ] || : > "$RUN/sshd-crypto.conf"
+        postponed sshd-crypto "$stamp" console "the crypto settings' SSH lines were not made: ${msg:-no message}"
         return 0
     fi
     [ -n "$msg" ] && logger -t console "$msg"
-    echo "$stamp" > "$RUN/sshd-crypto.stamp"
-    [ "$old" = "$(cat "$RUN/sshd-crypto.conf" 2> /dev/null)" ] && return 0
-    # Checked with the host key sshd runs with (S50sshd may have made one for this start).
-    hk=
-    [ -f "$SSHD_RUNKEY" ] && [ ! -r /etc/ssh/ssh_host_ed25519_key -o ! -s /etc/ssh/ssh_host_ed25519_key ] && hk="-h $SSHD_RUNKEY"
-    # shellcheck disable=SC2086 # hk is empty or two words
-    if ! "$SSHD" -t -f /etc/ssh/sshd_config $hk > /dev/null 2>&1; then
-        logger -t console "sshd refused the crypto settings' SSH lines: the ones before are kept"
+    [ "$old" = "$(cat "$RUN/sshd-crypto.conf" 2> /dev/null)" ] && { settled sshd-crypto "$stamp" "$msg"; return 0; }
+    if ! sshd_check; then
         printf '%s' "${old:+$old
-}" > "$RUN/sshd-crypto.conf" # empty if there were none: sshd's own lines, and no retry every round
+}" > "$RUN/sshd-crypto.conf" # empty if there were none: sshd's own lines
+        postponed sshd-crypto "$stamp" console "sshd refused the crypto settings' SSH lines: the ones before are kept"
         return 0
     fi
-    pid=$(cat "$SSHD_PID" 2> /dev/null)
-    [ -n "$pid" ] && kill -HUP "$pid" 2> /dev/null
+    sshd_hup
+    settled sshd-crypto "$stamp" "$msg"
     return 0
 }
 
 # login_notice: the login notice the administrators set in the web UI (the service's
 # notice.txt) as root's own file, $RUN/notice: SSH sends it before the password (Banner,
-# port 22 and the device ports) and the console port's login prints it after (/etc/motd is
-# a link to it). The program makes the copy (notice-copy): it reads only a plain file with
-# one name (never a link, a hard link to one of root's files, or a pipe that would block)
+# port 22 and the device ports) and the console port's getty shows it before its login
+# prompt (getty_issue's copy). The program makes the copy (notice-copy): it reads only a
+# plain file with one name (never a link, a hard link to one of root's files, or a pipe that would block)
 # and checks the text again (printable ASCII, tabs, newlines; at most 2 KB). Done when the
 # file looks changed: not a program started every 2 s. "ls -lni" (inode, type, links, size,
 # time) opens nothing; BusyBox here has no stat. The web UI writes a new file (inode) for
 # every change.
 login_notice() {
     stamp=$(ls -lni "$STATE/notice.txt" 2> /dev/null)
-    [ -f "$RUN/notice" ] && [ "$stamp" = "$(cat "$RUN/notice.stamp" 2> /dev/null)" ] && return 0
+    [ -f "$RUN/notice" ] && [ -f "$RUN/issue" ] && [ "$stamp" = "$(cat "$RUN/notice.stamp" 2> /dev/null)" ] && return 0
     echo "$stamp" > "$RUN/notice.stamp"
     "$BIN" -state "$STATE" notice-copy "$RUN/notice" > /dev/null 2>&1 || logger -t console "the login notice could not be copied"
+    getty_issue
     return 0
 }
 
-# accounts_now: "NAME UID wheel|-" for each console user (uid 2000 and up) in the
-# accounts as written out.
-accounts_now() {
-    w=$(sed -n 's/^wheel:[^:]*:[^:]*://p' "$RUN/accounts/group" 2> /dev/null)
-    awk -F: -v w=",$w," '$3 >= 2000 { print $1, $3, (index(w, "," $1 ",") ? "wheel" : "-") }' "$RUN/accounts/passwd" 2> /dev/null
+# getty_issue: the copy of $RUN/notice the console port's getty shows before its login prompt
+# (-f $RUN/issue, in the inittab). BusyBox getty reads "\" and "%" there as its own codes
+# (libbb/login.c, print_login_issue), each taking the character after it; doubled, each
+# stands for itself, so that the notice appears as it was written. Written whole (a getty may
+# read it at any moment).
+getty_issue() {
+    [ -f "$RUN/notice" ] || return 0
+    sed 's/\\/\\\\/g; s/%/%%/g' "$RUN/notice" > "$RUN/issue.new" && mv "$RUN/issue.new" "$RUN/issue"
 }
 
-# end_sessions UID NAME WHY: every process running as UID (real or effective) ends. A shell
-# opened before keeps the groups it was started with, wheel among them (and so doas): a
-# user removed, or an administrator who is one no longer, must not keep it.
+# accounts_now: "NAME:UID:wheel|-:COMMENT" for each console user (uid 2000 and up) in the
+# accounts as written out. The comment says who it is, for a user that mothership gave.
+accounts_now() {
+    w=$(sed -n 's/^wheel:[^:]*:[^:]*://p' "$RUN/accounts/group" 2> /dev/null)
+    awk -F: -v w=",$w," '$3 >= 2000 { print $1 ":" $3 ":" (index(w, "," $1 ",") ? "wheel" : "-") ":" $5 }' "$RUN/accounts/passwd" 2> /dev/null
+}
+
+# lost BEFORE: every process ends that runs (real or effective uid) as one of those in BEFORE
+# (accounts_now as it was) who are gone from the accounts, whose name is another person's now
+# (another uid, or another comment), or who were in wheel and are not now: a shell opened before
+# keeps the groups it was started with, wheel among them (and so doas). However many are gone, the
+# same few programs run: 1000 users can go at once, from mothership. A process may start another
+# while it is looked for, so it is looked again until none is left, three times at most.
+lost() {
+    gone=$({ echo "$1"; echo "=="; accounts_now; } | awk -F: '
+        $0 == "==" { after = 1; next }
+        after { uid[$1] = $2; wheel[$1] = $3; who[$1] = $4; next }
+        $2 >= 2000 { n++; line[n] = $0 }
+        END {
+            for (i = 1; i <= n; i++) {
+                split(line[i], f, ":")
+                if (!(f[1] in uid) || uid[f[1]] != f[2] || who[f[1]] != f[4]) print f[2], f[1], "removed"
+                else if (f[3] == "wheel" && wheel[f[1]] != "wheel") print f[2], f[1], "no longer an administrator (or a password to change)"
+            }
+        }')
+    [ -n "$gone" ] || return 0
+    ended=""
+    for look in 1 2 3; do
+        found=$({ echo "$gone"; echo "=="; cat "$PROC"/[0-9]*/status 2> /dev/null; } | awk '
+            $0 == "==" { procs = 1; next }
+            !procs { gone[$1] = 1; next }
+            /^State:/ { dead = ($2 == "Z" || $2 == "X") }
+            /^Pid:/ { pid = $2 }
+            /^Uid:/ {
+                u = ($2 in gone) ? $2 : $3
+                if (pid > 1 && !dead && u >= 2000 && (u in gone)) print pid, u
+                pid = 0
+            }')
+        [ -n "$found" ] || break
+        while read -r p u; do # still theirs: the number may be another process's by now
+            ids=""
+            { while read -r k real eff ids; do [ "$k" != Uid: ] || { ids=" $real $eff "; break; }; done < "$PROC/$p/status"; } 2> /dev/null
+            case "$ids" in *" $u "*) "$KILL" -KILL "$p" 2> /dev/null ;; esac
+        done << EOF
+$found
+EOF
+        ended="$ended$found
+"
+    done
+    [ -n "$ended" ] || return 0
+    { echo "$gone"; echo "=="; echo "$ended"; } | awk '
+        $0 == "==" { pids = 1; next }
+        !pids { if (!($1 in text)) { uid[++n] = $1; text[$1] = substr($0, length($1) + 2) }; next }
+        NF == 2 && !($1 in seen) { seen[$1] = 1; count[$2]++ }
+        END { for (i = 1; i <= n; i++) if (count[uid[i]]) print text[uid[i]] ": " count[uid[i]] " of their processes ended" }' |
+        logger -t console # a message for each line
+}
+
+# end_sessions UID NAME WHY: every process running as UID (real or effective) ends (the recovery
+# store's device account; lost is for the users).
 end_sessions() {
     n=0
     for p in "$PROC"/[0-9]*; do
@@ -445,21 +1270,6 @@ end_sessions() {
     return 0
 }
 
-# lost BEFORE: end the sessions of those in BEFORE (accounts_now as it was) who are gone
-# from the accounts, or were in wheel and are not now.
-lost() {
-    after=$(accounts_now)
-    echo "$1" | while read -r name uid w; do
-        [ -n "$name" ] || continue
-        now=$(echo "$after" | awk -v n="$name" '$1 == n { print $3; exit }')
-        if [ -z "$now" ]; then
-            end_sessions "$uid" "$name" "removed"
-        elif [ "$w" = wheel ] && [ "$now" != wheel ]; then
-            end_sessions "$uid" "$name" "no longer an administrator (or a password to change)"
-        fi
-    done
-}
-
 # settings_copy: while a log card is mounted, a copy of the settings on it (con-ng-settings/,
 # root's and private: password hashes, the web certificate's key) once they have rested a
 # minute after a change (a burst of changes makes one copy, and a round is not held up by
@@ -467,19 +1277,20 @@ lost() {
 # kept on the card, so that a restart makes no copy of the same settings. con-settings
 # lists them and restores one. Never through a link (a card made elsewhere could hold one).
 settings_copy() {
+    card_checking && return 0
     mountpoint -q "$CARD" 2> /dev/null && [ -d "$CARD/con-ng-logs" ] || return 0
     d=$CARD/con-ng-settings
     [ -L "$d" ] && return 0
-    stamp=$(for f in users.json ports.json network.json notice.txt tls-key.pem tls-cert.pem crypto.json aaa.json aaa-ca.pem aaa-client.pem mothership-policy.json; do
-        ls -lni "$STATE/$f" 2> /dev/null
-    done)
+    # (one ls for them all: one for each took a quarter of this loop's time on the SLC16)
+    stamp=$(cd "$STATE" 2> /dev/null && ls -lni users.json ports.json network.json notice.txt tls-key.pem tls-cert.pem crypto.json aaa.json aaa-ca.pem aaa-client.pem mothership-policy.json systems.json system-keys.json mothership-systems.json recovery.json front-panel.json front-panel-restart.json offbox-backup.json snmp.json usb-consoles.json snapshots.json ups.json 2> /dev/null)
     [ "$stamp" = "$(cat "$d/.copied" 2> /dev/null)" ] && return 0
     if [ "$stamp" != "$(cat "$RUN/settings.pending" 2> /dev/null)" ]; then
         echo "$stamp" > "$RUN/settings.pending"
         now > "$RUN/settings.since"
         return 0
     fi
-    [ $(($(now) - $(cat "$RUN/settings.since" 2> /dev/null || now))) -ge "$SETTLE" ] || return 0
+    num "$RUN/settings.since"
+    [ $(($(now) - NUM)) -ge "$SETTLE" ] || return 0
     mkdir -p "$d" && chmod 700 "$d" || return 0
     if "$BIN" -state "$STATE" settings-backup "$d/settings-$(date +%Y%m%d-%H%M%S).tar.gz" > /dev/null 2>&1; then
         echo "$stamp" > "$d/.copied"
@@ -491,16 +1302,41 @@ settings_copy() {
 
 users() {
     plain "$STATE/users.json" || return 0
-    sum=$(cksum < "$STATE/users.json")
+    # The recovery setting too: it holds the device account (on or off, password, keys). And
+    # what a login server gave (user-rights.json), with its bounds (aaa.json): it can take an
+    # administrator's shell away. And the users that mothership gave (pushed/users.json, the
+    # service's, in memory), there or not, and the SSH keys from an LDAP directory, which the
+    # service leaves in memory whenever they change.
+    sum=$(cksum < "$STATE/users.json"; ls -lni "$STATE/recovery.json" "$STATE/user-rights.json" "$STATE/aaa.json" "$RUN/pushed/users.json" "$RUN/console/ldap-keys.json" 2> /dev/null)
     if [ "$sum" = "$(cat "$seen" 2> /dev/null)" ]; then
-        [ "$(rootfield)" = "$(cat "$seenr" 2> /dev/null)" ] && return 0
-        logger -t console "root's password was changed: put back (become root with doas instead)"
+        if [ "$(rootfield)" != "$(cat "$seenr" 2> /dev/null)" ]; then
+            logger -t console "root's password was changed: put back (become root with doas instead)"
+        else
+            num "$RUN/console-sync.ldap-at" || return 0
+            [ $(($(now) - NUM)) -ge 300 ] || return 0
+        fi
+    elif [ -e "$seen" ]; then
+        rm -f "$RUN/console-sync.ldap" "$RUN/console-sync.ldap-at"
     fi
     echo "$sum" > "$seen"
     before=$(accounts_now)
     if why=$("$BIN" -state "$STATE" -accounts-out "$RUN/accounts" accounts 2>&1); then
-        [ -z "$why" ] || logger -t console "$why"
         lost "$before"
+        # The keys from LDAP that could not be read just now would be missing until something changes: three
+        # more rounds try it, then one every 5 minutes. It is said once.
+        case "$why" in
+        *"SSH keys from LDAP: none could be read"*)
+            num "$RUN/console-sync.ldap"
+            [ "$NUM" = 0 ] || why=""
+            if [ "$NUM" -lt 3 ]; then
+                echo $((NUM + 1)) > "$RUN/console-sync.ldap"
+                rm -f "$seen"
+            else
+                now > "$RUN/console-sync.ldap-at"
+            fi ;;
+        *) rm -f "$RUN/console-sync.ldap" "$RUN/console-sync.ldap-at" ;;
+        esac
+        [ -z "$why" ] || logger -t console "$why"
     else
         logger -t console "the users were not written out as system accounts: $why"
     fi
@@ -511,29 +1347,941 @@ users() {
     rootfield > "$seenr"
 }
 
+# recovery_settings: the store's settings (R_ENABLED, R_CAP in MiB, R_IFACES, R_SLOW,
+# R_UPLOAD, R_SFTP) from con-consoled recovery-env, which reads recovery.json. It is asked
+# again only when the file looks changed (ls -lni opens nothing: no program started every
+# 2 s); its answer is kept in $RUN/recovery.env. An answer that cannot be had, or a value
+# out of its range, is the store off (logged).
+recovery_settings() {
+    rstamp=$(ls -lni "$STATE/recovery.json" 2> /dev/null)
+    if [ ! -f "$RUN/recovery.env" ] || [ "$rstamp" != "$(cat "$RUN/recovery.stamp" 2> /dev/null)" ]; then
+        if out=$("$BIN" -state "$STATE" recovery-env 2> "$RUN/recovery.err" < /dev/null); then
+            printf '%s\n' "$out" > "$RUN/recovery.env"
+        else
+            logger -t console "the recovery store's settings could not be read; it is off: $(head -c 200 "$RUN/recovery.err" 2> /dev/null)"
+            echo ENABLED=0 > "$RUN/recovery.env"
+        fi
+        rm -f "$RUN/recovery.err"
+        echo "$rstamp" > "$RUN/recovery.stamp"
+    fi
+    R_ENABLED=0 R_CAP="" R_IFACES="" R_SLOW=0 R_UPLOAD=0 R_SFTP=0
+    while IFS='=' read -r k v; do
+        v=${v#\"}
+        v=${v%\"}
+        case "$k" in
+        ENABLED) [ "$v" = 1 ] && R_ENABLED=1 ;;
+        CAP_MIB) case "$v" in '' | 0* | *[!0-9]*) ;; *) [ "$v" -ge 16 ] && [ "$v" -le 4096 ] && R_CAP=$v ;; esac ;;
+        IFACES)
+            for i in $v; do
+                case "$i" in eth0 | eth1) case " $R_IFACES " in *" $i "*) ;; *) R_IFACES="$R_IFACES $i" ;; esac ;; esac
+            done ;;
+        SLOW) [ "$v" = 1 ] && R_SLOW=1 ;;
+        UPLOAD) [ "$v" = 1 ] && R_UPLOAD=1 ;;
+        SFTP) [ "$v" = 1 ] && R_SFTP=1 ;;
+        esac
+    done < "$RUN/recovery.env"
+    # Joined sockets: eth0 is bond0, and there is no second one.
+    [ ! -e "$SYSNET/bond0" ] || case " $R_IFACES " in *" eth0 "*) R_IFACES=bond0 ;; *) R_IFACES="" ;; esac
+    R_IFACES=${R_IFACES# }
+    if [ "$R_ENABLED" = 1 ] && [ -z "$R_CAP" ]; then
+        recovery_say "the recovery store's size is not one of 16 to 4096 MiB: it is off"
+        R_ENABLED=0
+    fi
+}
+
+# recovery_say MESSAGE: logged once (until another is said, or the store is mounted).
+recovery_say() {
+    [ "$1" = "$(cat "$RUN/recovery.said" 2> /dev/null)" ] && return 0
+    echo "$1" > "$RUN/recovery.said"
+    logger -t console "$1"
+}
+
+# recovery_card: a log card is mounted (as settings_copy finds it), and it was not pulled
+# (logcard lets it go: "gone DEVICE").
+recovery_card() {
+    card_checking && return 1
+    mountpoint -q "$CARD" 2> /dev/null && [ -d "$CARD/con-ng-logs" ] && [ ! -L "$CARD/con-ng-logs" ] || return 1
+    case "$(cat "$seenc" 2> /dev/null)" in gone\ *) return 1 ;; esac
+    return 0
+}
+
+# store_dev: the device the store is mounted from (a loop device), nothing when it is not.
+store_dev() { awk -v m="$SMNT" '$2 == m { d = $1 } END { print d }' "$MOUNTS" 2> /dev/null; }
+
+# img_bound FILE: a loop device's backing file (FILE, in sysfs: /sys/block/loopN/loop/
+# backing_file, there only while the device is bound) is the store's image, or was (it shows
+# " (deleted)" after the image was removed). The kernel's own word: losetup's output differs
+# between BusyBox and util-linux.
+img_bound() {
+    case "$(cat "$1" 2> /dev/null)" in */"${SIMG##*/}" | */"${SIMG##*/} (deleted)") return 0 ;; esac
+    return 1
+}
+
+# store_bound: some loop device is still bound to the image. After a lazy unmount (umount -l:
+# the store was busy) the filesystem lives on, out of /proc/mounts, until its last user lets
+# go: checking, resizing or mounting the image again meanwhile would make two filesystems of
+# one image (e2fsck finds mounted images through /proc/mounts only) and spoil it.
+store_bound() {
+    for f in "$SYSBLOCK"/loop*/loop/backing_file; do img_bound "$f" && return 0; done
+    return 1
+}
+
+# uid_running UID: a process runs as UID (real or effective), read from /proc without a program
+# per process.
+uid_running() {
+    for p in "$PROC"/[0-9]*; do
+        while read -r k r e _; do
+            [ "$k" = Uid: ] || continue
+            [ "$r" = "$1" ] || [ "$e" = "$1" ] && return 0
+            break
+        done 2> /dev/null < "$p/status"
+    done
+    return 1
+}
+
+# img_size: the image's size in bytes. room: the log card's free space in KiB.
+img_size() { ls -ln "$SIMG" 2> /dev/null | awk '{ print $5 }'; }
+room() { df -k "$CARD" 2> /dev/null | awk 'NR > 1 { a = $(NF - 2) } END { print a + 0 }'; }
+# logs_room: KiB the port logs may still grow by (LOGS_MAX less what they take now; none past it).
+logs_room() {
+    used=$(du -sk "$CARD/con-ng-logs" 2> /dev/null | awk '{ print $1 + 0; exit }')
+    r=$((LOGS_MAX * 1024 - ${used:-0}))
+    [ "$r" -gt 0 ] || r=0
+    echo "$r"
+}
+
+# fits KIB WHAT: the card has room for KIB more of the store (WHAT: "for the store", or "to
+# grow to N MiB") and for the port logs to grow to their limit (logs_room); else no
+# (said by the caller, with $why).
+fits() {
+    if [ -z "$LOGS_MAX" ]; then
+        why="the port logs' limit is not known (CON_NG_LOGS_MAX: console-sync is started by S70console)"
+        return 1
+    fi
+    free=$(room) lr=$(logs_room)
+    [ "$free" -ge $(($1 + lr)) ] && return 0
+    why="the log card has $((free / 1024)) MiB free; it needs $(($1 / 1024)) MiB $2 and $((lr / 1024)) MiB for the port logs to grow to their $LOGS_MAX MiB"
+    return 1
+}
+
+# recovery_image: the image there, at the cap where that can be had, before it is mounted.
+# A new one is made sparse (truncate) under another name and renamed when mke2fs is done:
+# ext4, root's root, no reserved blocks, 1024 inodes: about 1000 files at most (a store of
+# many thousands would make every round slow; a full one refuses more as "no space"). One of another size is grown (checked first) or
+# shrunk; resize2fs refuses to shrink below what the store holds, and the store is then kept
+# at its size. A resize tried and refused is not tried again for the same cap and size
+# ($RUN/recovery.kept). The card must have room for the image in full, and beside it room
+# for the port logs to grow to their limit (fits): the image is sparse, and a card that
+# fills under it would fail the store's writes as I/O errors, and stop the port logs. A store
+# already at its size is used whatever the room now.
+recovery_image() {
+    want=$((R_CAP * 1048576))
+    if [ ! -e "$SIMG" ] && [ ! -L "$SIMG" ]; then
+        rm -f "$SIMG.new"
+        if ! fits $((R_CAP * 1024)) "for the store"; then
+            recovery_say "the recovery store was not made: $why"
+            return 1
+        fi
+        if truncate -s "${R_CAP}M" "$SIMG.new" &&
+            mke2fs -q -F -t ext4 -m 0 -N 1024 -L con-ng-recovery -E root_owner=0:0 "$SIMG.new" > /dev/null 2>&1 &&
+            chmod 600 "$SIMG.new" && mv -f "$SIMG.new" "$SIMG"; then
+            logger -t console "the recovery store was made on the log card ($R_CAP MiB)"
+            return 0
+        fi
+        rm -f "$SIMG.new"
+        recovery_say "the recovery store could not be made on the log card"
+        return 1
+    fi
+    if [ -L "$SIMG" ] || [ ! -f "$SIMG" ]; then
+        recovery_say "$SIMG is not a plain file: the recovery store is not used"
+        return 1
+    fi
+    have=$(img_size)
+    [ "$have" = "$want" ] && return 0
+    [ "$R_CAP $have" = "$(cat "$RUN/recovery.kept" 2> /dev/null)" ] && return 0
+    echo "$R_CAP $have" > "$RUN/recovery.kept"
+    e2fsck -f -p "$SIMG" > /dev/null 2>&1
+    [ $? -lt 4 ] || return 0 # the mount's own check says so
+    if [ "$want" -gt "$have" ]; then
+        if ! fits $(((want - have) / 1024)) "to grow to $R_CAP MiB"; then
+            recovery_say "the recovery store stays at $((have / 1048576)) MiB: $why"
+            return 0
+        fi
+        if truncate -s "${R_CAP}M" "$SIMG" && resize2fs "$SIMG" "${R_CAP}M" > /dev/null 2>&1; then
+            logger -t console "the recovery store was grown to $R_CAP MiB"
+            rm -f "$RUN/recovery.kept"
+            return 0
+        fi
+        echo "$R_CAP $(img_size)" > "$RUN/recovery.kept"
+        recovery_say "the recovery store could not be grown: kept at $((have / 1048576)) MiB"
+        return 0
+    fi
+    if resize2fs "$SIMG" "${R_CAP}M" > /dev/null 2>&1 && truncate -s "${R_CAP}M" "$SIMG"; then
+        logger -t console "the recovery store was shrunk to $R_CAP MiB"
+        rm -f "$RUN/recovery.kept"
+        return 0
+    fi
+    recovery_say "the recovery store holds more than the new cap: kept at $((have / 1048576)) MiB"
+    return 0
+}
+
+# recovery_mount: the store mounted (loop, nosuid, nodev: its bin/ holds the device
+# account's shell, which must run). Mounted already, a new cap waits for the next mount (said
+# once). A store that could not be made or mounted is not tried again until the settings
+# change, the card is out, or recovery-stop ($RUN/recovery.failed).
+recovery_mount() {
+    if [ -n "$(store_dev)" ]; then
+        [ "$R_CAP" = "$(cat "$RUN/recovery.cap" 2> /dev/null)" ] && return 0
+        have=$(img_size)
+        if [ "$have" = $((R_CAP * 1048576)) ] || [ "$R_CAP $have" = "$(cat "$RUN/recovery.kept" 2> /dev/null)" ]; then
+            echo "$R_CAP" > "$RUN/recovery.cap" # the size it can have: nothing to wait for
+        else
+            recovery_say "the recovery store's new size ($R_CAP MiB) takes effect when it is next mounted (con-logcard eject, or the console service started again)"
+        fi
+        return 0
+    fi
+    if store_bound; then
+        # Checked again every round: mounted once the last user of the old one has let go.
+        recovery_say "the recovery store is still in use after it was let go: mounted again once that ends"
+        return 1
+    fi
+    [ "$rstamp" = "$(cat "$RUN/recovery.failed" 2> /dev/null)" ] && return 1
+    echo "$rstamp" > "$RUN/recovery.failed"
+    if [ -L "$SMNT" ] || { [ -e "$SMNT" ] && [ ! -d "$SMNT" ]; }; then
+        recovery_say "$SMNT is not a folder: the recovery store is not used"
+        return 1
+    fi
+    recovery_image || return 1
+    e2fsck -p "$SIMG" > /dev/null 2>&1
+    if [ $? -ge 4 ]; then
+        recovery_say "the recovery store needs a repair e2fsck could not make: not mounted"
+        return 1
+    fi
+    mkdir -p "$SMNT" && chown -h 0:0 "$SMNT" && chmod 755 "$SMNT" # the mount point, on the card
+    if ! mount -t ext4 -o loop,nosuid,nodev "$SIMG" "$SMNT" 2> /dev/null; then
+        recovery_say "the recovery store does not mount"
+        return 1
+    fi
+    rm -f "$RUN/recovery.failed" "$RUN/recovery.said" "$RUN/recovery.layout"
+    [ "$(img_size)" = $((R_CAP * 1048576)) ] && echo "$R_CAP" > "$RUN/recovery.cap"
+    logger -t console "the recovery store is mounted on $SMNT"
+    return 0
+}
+
+# layout_stamp: what the layout looks like (owners, modes; the files' inodes, sizes, times).
+layout_stamp() {
+    stat -c '%n %F %u %g %a' "$SMNT" "$SMNT/bin" "$SMNT/etc" "$SMNT/files" 2>&1
+    stat -c '%n %F %u %g %a %i %s %Y' "$SMNT/bin/con-recovery-shell" "$SMNT/etc/passwd" "$SMNT/etc/group" "$RSHELL" 2>&1
+}
+
+# put FILE TEXT: FILE holds TEXT, root's, 0644.
+put() {
+    if [ -L "$1" ] || [ "$(cat "$1" 2> /dev/null)" != "$2" ]; then
+        rm -f "$1" "$1.new"
+        printf '%s\n' "$2" > "$1.new" && mv -f "$1.new" "$1"
+    fi
+    chown -h 0:0 "$1"
+    chmod 644 "$1"
+}
+
+# recovery_layout: the store's root, bin/ and etc/ root's and 0755 (sshd's ChrootDirectory
+# wants every part of the path root's and written by no one else); files/ the device
+# account's and its group's (recovery, which the service's account is in: sysacct), 2775:
+# both write there, and each may write over the other's files (0664). bin/ holds
+# the device account's shell (the image's, copied when it differs), etc/ the passwd and
+# group lines that name the files' owners inside the chroot (the passwd line is the system's:
+# home /files, where sftp and scp land after the chroot). Looked at every round, done only
+# when something looks changed.
+recovery_layout() {
+    [ "$(layout_stamp)" = "$(cat "$RUN/recovery.layout" 2> /dev/null)" ] && return 0
+    for d in bin etc files; do
+        if [ -L "$SMNT/$d" ] || { [ -e "$SMNT/$d" ] && [ ! -d "$SMNT/$d" ]; }; then rm -f "$SMNT/$d"; fi
+        mkdir -p "$SMNT/$d"
+    done
+    chown -h 0:0 "$SMNT" "$SMNT/bin" "$SMNT/etc"
+    chmod 755 "$SMNT" "$SMNT/bin" "$SMNT/etc"
+    chown -h "$RUID:$RUID" "$SMNT/files"
+    chmod 2775 "$SMNT/files"
+    sh_=$SMNT/bin/con-recovery-shell
+    if [ -f "$RSHELL" ] && { [ -L "$sh_" ] || ! cmp -s "$RSHELL" "$sh_"; }; then
+        rm -f "$sh_.new"
+        cp "$RSHELL" "$sh_.new" && chmod 755 "$sh_.new" && mv -f "$sh_.new" "$sh_"
+    fi
+    if [ -f "$sh_" ]; then chown -h 0:0 "$sh_"; chmod 755 "$sh_"; fi
+    put "$SMNT/etc/passwd" "recovery:x:$RUID:$RUID:recovery TFTP store:/files:/bin/con-recovery-shell"
+    put "$SMNT/etc/group" "recovery:x:$RUID:consoled"
+    layout_stamp > "$RUN/recovery.layout"
+}
+
+# store_name NAME: NAME is one the store takes (recovery.CleanName: 1 to 128 of A-Z a-z 0-9
+# . _ + -, not starting with a dot).
+store_name() {
+    case "$1" in '' | .* | *[!A-Za-z0-9._+-]*) return 1 ;; esac
+    [ ${#1} -le 128 ]
+}
+
+# recovery_record LINES [now]: LINES in the activity record, written by the service's program
+# (one record, one writer of its format): at most 10 lines a minute (of the uptime clock).
+# Those past it are counted ($RUN/recovery.budget: "MINUTE LINES LEFT-OUT"), and the count is
+# one line once that minute is over (the next call, every round), or at once with now
+# (recovery-stop). The device account and TFTP, without a login, could otherwise push every
+# other line out of the record (256 KiB, one older file kept).
+recovery_record() {
+    min=$(($(now) / 60)) out=
+    read -r bm bn bmore 2> /dev/null < "$RUN/recovery.budget" || bm=$min bn=0 bmore=0
+    case "$bm.$bn.$bmore" in *[!0-9.]* | .* | *..* | *.) bm=$min bn=0 bmore=0 ;; esac # three numbers, or none
+    if [ "$bm" != "$min" ] || [ -n "${2:-}" ]; then
+        [ "$bmore" -gt 0 ] && out="$bmore more changes in the store not listed"
+        [ "$bm" != "$min" ] && bn=0
+        bm=$min bmore=0
+    fi
+    if [ -n "$1" ]; then
+        k=$(($(printf '%s\n' "$1" | wc -l))) # a number, whatever padding wc gives it
+        take=$((10 - bn))
+        [ "$take" -gt "$k" ] && take=$k
+        [ "$take" -lt 0 ] && take=0
+        if [ "$take" -gt 0 ]; then
+            out="$(printf '%s\n' "$1" | head -n "$take")${out:+
+$out}"
+        fi
+        bn=$((bn + take)) bmore=$((bmore + k - take))
+    fi
+    [ "$bm $bn $bmore" = "$(cat "$RUN/recovery.budget" 2> /dev/null)" ] ||
+        (umask 077 && echo "$bm $bn $bmore" > "$RUN/recovery.budget")
+    [ -n "$out" ] || return 0
+    printf '%s\n' "$out" | "$BIN" -state "$STATE" recovery-record > /dev/null 2>&1 ||
+        logger -t console "the recovery store's changes could not be recorded: $out"
+}
+
+# recovery_sweep: the store holds plain files with names it takes, whatever sftp made there
+# (it checks no name of a file it opens): everything else in files/ is removed, and each
+# removal recorded. A plain .tmp- file is an upload under way (see recovery). A name is shown
+# with its control characters as "?": it stays on one line. Root never goes into a folder
+# there: files/ can be written by the service's account, which could put a link in a folder's
+# place while a walk went through it (rm -r goes by path) and have root remove files outside
+# the store. A link or other file is unlinked (rm -f: never a folder, never what a link
+# names); a folder only if it is empty (rmdir); one that is not is left, and logged once
+# ($RUN/recovery.left). No writer of the store makes folders (sftp may not).
+recovery_sweep() {
+    gone= left=
+    for f in "$SMNT/files"/* "$SMNT/files"/.[!.]* "$SMNT/files"/..?*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue # a pattern that matched nothing
+        n=${f##*/}
+        if [ -L "$f" ] || [ ! -f "$f" ]; then
+            why="not a regular file"
+        else
+            case "$n" in .tmp-*) continue ;; esac
+            store_name "$n" && continue
+            why="not a valid store name"
+        fi
+        shown=$(printf '%s' "$n" | tr '\000-\037\177' '?')
+        if [ ! -L "$f" ] && [ -d "$f" ]; then
+            if ! rmdir "$f" 2> /dev/null; then
+                left="$left${left:+
+}$shown"
+                grep -qxF -- "$shown" "$RUN/recovery.left" 2> /dev/null ||
+                    logger -t console "the recovery store: the folder \"$shown\" is not empty: left in place (root does not remove what is in it)"
+                continue
+            fi
+        else
+            rm -f "$f" 2> /dev/null
+        fi
+        [ -e "$f" ] || [ -L "$f" ] && continue
+        gone="$gone${gone:+
+}removed \"$shown\": $why"
+    done
+    if [ -n "$left" ]; then
+        [ "$left" = "$(cat "$RUN/recovery.left" 2> /dev/null)" ] || printf '%s\n' "$left" > "$RUN/recovery.left"
+    else
+        rm -f "$RUN/recovery.left"
+    fi
+    [ -z "$gone" ] || : > "$RUN/fstrim.removed" # their space is given back (trim)
+    recovery_record "$gone"
+}
+
+# recovery_modes: every file of the store 0664: sftp keeps the mode the client asks for, and a
+# 0600 file could not be read by the service's account (TFTP, the web). find, which follows no
+# link, says whether one has another mode; the service's program then changes them through
+# descriptors opened without following a link (recovery-modes; regular files with one name
+# only). Root's chmod would follow a link the service's account or the device put in files/.
+recovery_modes() {
+    [ -n "$(find "$SMNT/files" -maxdepth 1 -type f ! -perm 664 ! -name '.*' 2> /dev/null | head -n 1)" ] || return 0
+    "$BIN" -state "$STATE" recovery-modes "$SMNT/files" > /dev/null 2>&1 ||
+        recovery_say "the recovery store's files could not all be made readable to TFTP and the web"
+}
+
+# recovery_list: "NAME SIZE MTIME" for each file of the store, in time linear in their number
+# (the names are checked first: they hold no blank or quote for xargs to split on).
+recovery_list() {
+    (
+        cd "$SMNT/files" 2> /dev/null || exit 0
+        for f in *; do
+            store_name "$f" && [ -f "$f" ] && [ ! -L "$f" ] && echo "./$f"
+        done | xargs -r stat -c '%n %s %Y' 2> /dev/null | sed 's|^\./||'
+    )
+}
+
+# recovery_changes [all]: what appeared, changed or went in the store since it was last
+# recorded goes in the activity record (the device account's sftp and scp leave no line of
+# their own; what the web and TFTP recorded shows again here). $RUN/recovery.listed is the
+# store as last recorded, $RUN/recovery.seen as the round before saw it (root's alone). A
+# change is recorded once two rounds saw the same, so that an upload under way is one line
+# when it is done, not one a round; with all (the store is being let go), at once. With no
+# list yet (the store just mounted, before TFTP and sftp are opened) the list is only made.
+recovery_changes() {
+    cur=$(recovery_list)
+    if [ -f "$RUN/recovery.listed" ]; then
+        if [ "$cur" = "$(cat "$RUN/recovery.listed")" ]; then
+            [ "$cur" = "$(cat "$RUN/recovery.seen" 2> /dev/null)" ] ||
+                (umask 077 && printf '%s\n' "$cur" > "$RUN/recovery.seen")
+            return 0
+        fi
+        (umask 077 && printf '%s\n' "$cur" > "$RUN/recovery.now")
+        [ -f "$RUN/recovery.seen" ] || : > "$RUN/recovery.seen"
+        out=$(awk -v all="${1:-}" '
+            NF != 3 { next }
+            FILENAME == ARGV[1] { was[$1] = $2 " " $3; next }
+            FILENAME == ARGV[2] { seen[$1] = $2 " " $3; next }
+            { is[$1] = $2 " " $3; size[$1] = $2 }
+            END {
+                for (n in is) {
+                    if (n in was && was[n] == is[n]) print "R " n " " is[n]
+                    else if (all != "" || (n in seen && seen[n] == is[n])) {
+                        print "L device or TFTP: " (n in was ? "changed" : "new") " file " n " (" size[n] " bytes)"
+                        print "R " n " " is[n]
+                    } else if (n in was) print "R " n " " was[n]
+                }
+                for (n in was) if (!(n in is)) {
+                    if (all != "" || !(n in seen)) print "L device or TFTP: removed file " n
+                    else print "R " n " " was[n]
+                }
+            }' "$RUN/recovery.listed" "$RUN/recovery.seen" "$RUN/recovery.now")
+        (umask 077 && printf '%s\n' "$out" | sed -n 's/^R //p' | sort > "$RUN/recovery.listed")
+        mv -f "$RUN/recovery.now" "$RUN/recovery.seen"
+        case "$out" in *"L device or TFTP: removed file "*) : > "$RUN/fstrim.removed" ;; esac
+        recovery_record "$(printf '%s\n' "$out" | sed -n 's/^L //p' | sort)"
+    else
+        (umask 077 && printf '%s\n' "$cur" > "$RUN/recovery.listed" && printf '%s\n' "$cur" > "$RUN/recovery.seen")
+    fi
+}
+
+# recovery_addrs: the chosen sockets' addresses now (IPv4 and global IPv6, as tftp-serve
+# binds them), one line, blank between.
+recovery_addrs() {
+    for i in $R_IFACES; do ip -o addr show dev "$i" 2> /dev/null; done |
+        awk '{ for (k = 1; k < NF; k++) if ($k == "inet" || ($k == "inet6" && / scope global/)) {
+            a = $(k + 1); sub(/\/.*/, "", a); if (a ~ /^[0-9A-Fa-f.:]+$/) print a } }' | tr '\n' ' '
+}
+
+# tftp_pid: tftp-serve's pid, from its pid file, if it runs (its command line says so: a pid
+# file left behind names no other process).
+tftp_pid() {
+    p=$(cat "$RUN/tftp-serve.pid" 2> /dev/null)
+    case "$p" in '' | *[!0-9]*) return 1 ;; esac
+    case "$({ tr '\0' ' ' < "/proc/$p/cmdline"; } 2> /dev/null)" in
+    *" tftp-serve "*) echo "$p" ;;
+    *) return 1 ;;
+    esac
+}
+
+# tftp_stop: tftp-serve ended (TERM; it ends at once, a transfer cut off), waited for (3 s
+# at most: its port must be free for the next start).
+tftp_stop() {
+    [ -e "$RUN/tftp-serve.pid" ] || [ -e "$RUN/tftp-serve.stamp" ] || return 0
+    if p=$(tftp_pid); then
+        kill "$p" 2> /dev/null
+        i=0
+        # (asked by name each time: its number may be another program's once it has ended)
+        while p=$(tftp_pid) && [ $i -lt 30 ]; do
+            sleep 0.1 2> /dev/null || sleep 1
+            i=$((i + 1))
+        done
+        [ -z "$p" ] || kill -9 "$p" 2> /dev/null
+    fi
+    rm -f "$RUN/tftp-serve.pid" "$RUN/tftp-serve.stamp"
+}
+
+# tftp_start ARGS: tftp-serve started as root (it binds port 69, then gives root up for
+# the service's account), its log (stderr) to the system log, tag con-tftp. The pid file
+# is tftp-serve's own: a shell writes its pid there and becomes it (exec), on the left of a
+# pipe to logger; logger ends when tftp-serve does, so stopping it stops both.
+tftp_start() {
+    rm -f "$RUN/tftp-serve.pid"
+    # shellcheck disable=SC2016,SC2086 # $0 and $@ are the inner shell's; ARGS is words
+    sh -c 'echo $$ > "$0"; exec "$@"' "$RUN/tftp-serve.pid" "$BIN" -state "$STATE" -user consoled tftp-serve $1 \
+        < /dev/null 2>&1 > /dev/null | logger -t con-tftp &
+    i=0
+    while [ ! -s "$RUN/tftp-serve.pid" ] && [ $i -lt 20 ]; do
+        sleep 0.1 2> /dev/null || sleep 1
+        i=$((i + 1))
+    done
+}
+
+# recovery_tftp: tftp-serve on the chosen sockets with the settings' flags, started again
+# when they or the sockets' addresses change (a DHCP renew: it binds the addresses there are
+# at its start), or when it ended by itself (not more often than every 30 s: one that
+# cannot bind would end at once). No socket chosen, or no address on them: none runs.
+recovery_tftp() {
+    args="-dir $SMNT/files -iface $(echo $R_IFACES | tr ' ' ,)"
+    [ "$R_UPLOAD" = 1 ] && args="$args -upload"
+    [ "$R_SLOW" = 1 ] && args="$args -slow"
+    if [ -z "$R_IFACES" ] || [ -z "$R_ADDRS" ]; then
+        tftp_stop
+        return 0
+    fi
+    stamp="$args $R_ADDRS"
+    if [ "$stamp" = "$(cat "$RUN/tftp-serve.stamp" 2> /dev/null)" ]; then
+        tftp_pid > /dev/null && return 0
+        num "$RUN/tftp-serve.started" && [ $(($(now) - NUM)) -lt 30 ] && return 0
+        logger -t console "tftp-serve had ended: started again"
+    fi
+    tftp_stop
+    tftp_start "$args"
+    echo "$stamp" > "$RUN/tftp-serve.stamp"
+    now > "$RUN/tftp-serve.started"
+}
+
+# recovery_conf TEXT [check]: the device account's Match block is TEXT; sshd is told to read
+# it again (HUP) only when it changed. With check, sshd checks it first (sshd -t): refused,
+# the block is not taken (1).
+recovery_conf() {
+    old=$(cat "$RCONF" 2> /dev/null)
+    [ -f "$RCONF" ] && [ "$1" = "$old" ] && return 0
+    if ! { printf '%s\n' "$1" > "$RCONF.new" && mv -f "$RCONF.new" "$RCONF"; } 2> /dev/null; then
+        rm -f "$RCONF.new"
+        recovery_say "$RCONF could not be written"
+        return 1
+    fi
+    if [ -n "${2:-}" ] && ! sshd_check; then
+        recovery_say "sshd refused the recovery store's SSH lines: scp and sftp stay closed"
+        return 1
+    fi
+    sshd_hup
+    return 0
+}
+
+# recovery_sshd: scp and sftp on (and an address to take them on): the device account may
+# log in on the chosen sockets' addresses only (LocalAddress), chrooted to the store, with
+# a password (PAM: the service checks it against recovery.json) or a key; no TTY, no
+# forwarding of any kind, one session per connection. The closed block below it would
+# otherwise give it no login and no session (the first value found wins): so every value
+# the closed block sets that the open one must undo is set here too. No ForceCommand: the sftp subsystem
+# (internal-sftp) and the scp login shell both run. An address says nothing of the network a
+# login came by (Linux takes a packet for any of its addresses on every socket): pam_slc asks
+# $RGATE for that (con-ng-pam's recovery.h). Else, the closed block. A block sshd
+# refused is not tried again until it or the settings change, or recovery-stop
+# ($RUN/recovery.refused).
+recovery_sshd() {
+    if [ "$R_SFTP" = 1 ] && [ -n "$R_ADDRS" ]; then
+        text="Match Group recovery LocalAddress $(echo $R_ADDRS | tr ' ' ,)
+    ChrootDirectory $SMNT
+    DisableForwarding yes
+    PermitTTY no
+    PasswordAuthentication yes
+    PubkeyAuthentication yes
+    X11Forwarding no
+    PermitUserRC no
+    MaxSessions 1
+$RCLOSED"
+        [ "$(cat "$RGATE" 2> /dev/null)" = "ifaces $(echo $R_IFACES)" ] ||
+            { echo "ifaces $(echo $R_IFACES)" > "$RGATE.new" && mv -f "$RGATE.new" "$RGATE"; }
+        if [ "$rstamp $text" != "$(cat "$RUN/recovery.refused" 2> /dev/null)" ]; then
+            if recovery_conf "$text" check; then
+                rm -f "$RUN/recovery.refused"
+                recovery_sessions "open $rstamp"
+                return 0
+            fi
+            printf '%s\n' "$rstamp $text" > "$RUN/recovery.refused"
+        fi
+    fi
+    rm -f "$RGATE"
+    recovery_conf "$RCLOSED"
+    recovery_sessions ""
+}
+
+# recovery_sessions NOW: "open STAMP" while scp and sftp are open (STAMP: recovery.json's),
+# else nothing. When they were open and are closed now, or the settings changed meanwhile
+# (a new password or keys), the device account's sessions end (its processes, uid 1990:
+# lost() looks at the console users only).
+recovery_sessions() {
+    [ -n "$1" ] || [ -e "$RUN/recovery.open" ] || return 0
+    was=$(cat "$RUN/recovery.open" 2> /dev/null)
+    case "$was" in open*) [ "$was" = "$1" ] || end_sessions "$RUID" recovery "(scp and sftp closed, or their settings changed)" ;; esac
+    if [ -n "$1" ]; then echo "$1" > "$RUN/recovery.open"; else rm -f "$RUN/recovery.open"; fi
+}
+
+# recovery_stop: everything of the store let go, in this order: tftp-serve ended, the
+# device account's block closed and its sessions ended (waited for, 2 s at most: their
+# processes hold the store), the store unmounted (lazily when it is busy: a file open in
+# it; store_bound keeps it from being mounted again until that ends), and its loop device
+# let go if the unmount left it bound. Safe to run when nothing runs.
+recovery_stop() {
+    tftp_stop
+    rm -f "$RGATE"
+    recovery_conf "$RCLOSED"
+    recovery_sessions ""
+    dev=$(store_dev)
+    [ -n "$dev" ] || return 0
+    trim_end_store # not unmounted under an fstrim, which is not waited for
+    i=0
+    while uid_running "$RUID" && [ $i -lt 20 ]; do
+        sleep 0.1 2> /dev/null || sleep 1
+        i=$((i + 1))
+    done
+    # The last changes recorded, while the store is still there to look at: not when its
+    # card is gone, or every file would be recorded as removed.
+    if recovery_card && ls "$SMNT/files" > /dev/null 2>&1; then
+        recovery_sweep
+        recovery_changes all
+    fi
+    recovery_record "" now # the count of what was left out, if any
+    rm -f "$RUN/recovery.listed" "$RUN/recovery.seen" "$RUN/recovery.left"
+    if ! umount "$SMNT" 2> /dev/null; then
+        umount -l "$SMNT" 2> /dev/null && logger -t console "the recovery store was busy: let go when it is no longer used"
+    fi
+    case "$dev" in
+    /dev/loop*) img_bound "$SYSBLOCK/${dev##*/}/loop/backing_file" && losetup -d "$dev" 2> /dev/null ;;
+    esac
+    exec 9>&-
+    rm -f "$RUN/recovery.layout" "$RUN/recovery.cap"
+    logger -t console "the recovery store was unmounted"
+}
+
+# The locks of fstrim: $RUN/fstrim.store.lock is held while the store is trimmed,
+# $RUN/fstrim.fs.lock while the card's or the settings' file system is. Availability comes
+# first: no one waits long for either; the fstrim under it is stopped (it is safe to
+# interrupt, and a later run does the rest).
+
+# uptime_s: U, the uptime clock in seconds (the real one: the waits below are real waits).
+uptime_s() {
+    read -r U _ < /proc/uptime
+    U=${U%%.*}
+}
+
+# trim_kill NAME SIGNAL: signal the fstrim under the lock NAME, if its pid file names one.
+trim_kill() {
+    p=""
+    read -r p 2> /dev/null < "$RUN/fstrim.$1.pid"
+    case "$p" in '' | *[!0-9]*) return 1 ;; esac
+    case "$({ tr '\0' ' ' < "/proc/$p/cmdline"; } 2> /dev/null)" in *fstrim*) ;; *) return 1 ;; esac
+    : > "$RUN/fstrim.$1.stopped" # for the job: not a failure, and it goes on to nothing
+    kill "-$2" "$p" 2> /dev/null
+}
+
+# trim_take FD NAME END: the lock NAME, open on FD, taken. It is waited for until the uptime
+# END; then the fstrim is stopped (logged once), and killed outright a second later. Returns
+# then in any case.
+trim_take() {
+    stopped=""
+    while ! flock -n "$1"; do
+        uptime_s
+        if [ "$U" -ge "$3" ]; then
+            if [ -z "$stopped" ]; then
+                if trim_kill "$2" TERM; then
+                    stopped=$U
+                    logger -t console "an fstrim still running was stopped: nothing waits for it (a later run does the rest)"
+                elif [ "$U" -gt "$3" ]; then
+                    return 0
+                fi
+            elif [ "$U" -gt $((stopped + 1)) ]; then
+                return 0
+            elif [ "$U" -gt "$stopped" ]; then
+                trim_kill "$2" KILL
+            fi
+        fi
+        sleep 0.1 2> /dev/null || sleep 1
+    done
+}
+
+# trim_end_store: no fstrim of the store runs, and none starts while fd 9 is open: one under
+# way is stopped at once.
+trim_end_store() {
+    [ -d "$RUN" ] || return 0
+    exec 9> "$RUN/fstrim.store.lock"
+    uptime_s
+    trim_take 9 store "$U"
+}
+
+# trim_wait: for service stop, eject and reboot (recovery-stop): the fstrims under way are
+# waited for, TRIMWAIT seconds at most in all, then stopped.
+trim_wait() {
+    [ -d "$RUN" ] || return 0
+    uptime_s
+    end=$((U + TRIMWAIT - 1)) # whole seconds: never past TRIMWAIT
+    exec 9> "$RUN/fstrim.store.lock"
+    trim_take 9 store "$end"
+    exec 8> "$RUN/fstrim.fs.lock"
+    trim_take 8 fs "$end"
+    exec 8>&- 9>&-
+}
+
+# trim_due WHAT SECONDS: WHAT was not trimmed (or looked at) since the start, or SECONDS of
+# the uptime clock (TNOW) ago.
+trim_due() {
+    num "$RUN/fstrim.$1.at" || return 0
+    [ $((TNOW - NUM)) -ge "$2" ]
+}
+
+# trim_mount DIR: a file system that can be trimmed is mounted on DIR: from a device (M_DEV),
+# read-write, not SquashFS.
+trim_mount() {
+    M_DEV="" M_TYPE="" M_OPTS=""
+    while read -r d m t o _; do
+        [ "$m" = "$1" ] && M_DEV=$d M_TYPE=$t M_OPTS=$o
+    done 2> /dev/null < "$MOUNTS"
+    case "$M_DEV" in /dev/*) ;; *) return 1 ;; esac
+    case ",$M_OPTS," in *,ro,*) return 1 ;; esac
+    [ "$M_TYPE" != squashfs ]
+}
+
+# trim_supported DEVICE: it takes discards (discard_max_bytes above 0; a partition has no
+# queue of its own: its disk's).
+trim_supported() {
+    for q in "$SYSBLOCK/${1##*/}/queue" "$SYSBLOCK"/*/"${1##*/}"/../queue; do
+        v=""
+        read -r v 2> /dev/null < "$q/discard_max_bytes" || continue
+        case "$v" in '' | 0 | *[!0-9]*) return 1 ;; esac
+        return 0
+    done
+    return 1
+}
+
+# trim_run LOCK WHAT DIR NAME: fstrim DIR, at the lowest priority, its pid kept for
+# trim_kill. Success is silent. A failure is logged once, until it works again; the store's is
+# also put in the activity record when it fails a third time in a row. Stopped by trim_take,
+# the job ends here.
+trim_run() {
+    idle=""
+    command -v ionice > /dev/null 2>&1 && idle="ionice -c3" # the image has none today
+    rm -f "$RUN/fstrim.$1.stopped"
+    # shellcheck disable=SC2086 # idle is empty or two words
+    nice -n 19 $idle fstrim "$3" > "$RUN/fstrim.$1.err" 2>&1 < /dev/null &
+    echo $! > "$RUN/fstrim.$1.pid"
+    wait $!
+    rc=$?
+    rm -f "$RUN/fstrim.$1.pid"
+    if [ -e "$RUN/fstrim.$1.stopped" ]; then
+        rm -f "$RUN/fstrim.$1.stopped"
+        exit 0
+    fi
+    if [ "$rc" = 0 ]; then
+        rm -f "$RUN/fstrim.$2.failed"
+        return 0
+    fi
+    num "$RUN/fstrim.$2.failed"
+    n=$((NUM + 1))
+    echo "$n" > "$RUN/fstrim.$2.failed"
+    [ "$n" != 1 ] || logger -t console "$4 could not be trimmed (fstrim): $(head -c 200 "$RUN/fstrim.$1.err")"
+    if [ "$n" = 3 ] && [ "$2" = store ]; then
+        echo "the space of deleted files is not given back to the log card: fstrim failed 3 times" |
+            "$BIN" -state "$STATE" recovery-record > /dev/null 2>&1
+    fi
+}
+
+# trim_weekly WHAT DIR NAME: the file system on DIR trimmed, where its device takes discards;
+# where it does not, that is logged once and fstrim is not run.
+trim_weekly() {
+    trim_due "$1" 604800 && trim_mount "$2" || return 0
+    echo "$TNOW" > "$RUN/fstrim.$1.at"
+    if trim_supported "$M_DEV"; then
+        trim_run fs "$1" "$2" "$3"
+    elif [ ! -e "$RUN/fstrim.$1.none" ]; then
+        : > "$RUN/fstrim.$1.none"
+        logger -t console "$3 ($M_DEV) does not support TRIM: it is not trimmed"
+    fi
+}
+
+# trim_may: not with the service stopped (S70console stop, con-logcard eject, a reboot).
+trim_may() { [ ! -e "$RUN/console.stopped" ]; }
+
+# trim_job: what is due, one at a time, each under its lock, looking once the lock is had
+# whether it still may run and the card is not going.
+trim_job() {
+    (
+        flock -n 9 || exit 0
+        trim_may && recovery_card || exit 0
+        if { [ -e "$RUN/fstrim.removed" ] || trim_due store 86400; } && trim_mount "$SMNT"; then
+            rm -f "$RUN/fstrim.removed"
+            echo "$TNOW" > "$RUN/fstrim.store.at"
+            trim_run store store "$SMNT" "the recovery store"
+        fi
+    ) 9> "$RUN/fstrim.store.lock"
+    (
+        flock -n 8 || exit 0
+        trim_may || exit 0
+        recovery_card && trim_weekly card "$CARD" "the log card's file system"
+        trim_may && trim_weekly state "$STATEMNT" "the settings partition"
+    ) 8> "$RUN/fstrim.fs.lock"
+}
+
+# trim: the recovery store is a sparse image on the log card, whose space deleted files keep
+# until an fstrim of the store (the loop device makes holes in the image of what it
+# discards): once in a round that saw files go ($RUN/fstrim.removed), and once a day. The
+# card's file system and the settings partition once a week, where their device takes
+# discards. Times are of the uptime clock and kept in $RUN, so each is also done once after
+# a start. The job runs apart from this loop (but in a test round): an fstrim can take long.
+trim() {
+    if [ -n "${CON_NG_NOW:-}" ]; then
+        TNOW=$CON_NG_NOW
+    else
+        read -r TNOW _ < /proc/uptime
+        TNOW=${TNOW%%.*}
+    fi
+    # The folders first (they are there only on what is mounted): with no card, or the store
+    # off, the mounts are not read every round.
+    { [ -d "$SMNT/files" ] && { [ -e "$RUN/fstrim.removed" ] || trim_due store 86400; } && trim_mount "$SMNT"; } ||
+        { [ -d "$CARD/con-ng-logs" ] && trim_due card 604800 && trim_mount "$CARD"; } ||
+        { trim_due state 604800 && trim_mount "$STATEMNT"; } || return 0
+    if [ -n "${CON_NG_SYNC_ONCE:-}" ]; then
+        trim_job
+    else
+        trim_job > /dev/null 2>&1 < /dev/null &
+    fi
+}
+
+# recovery_stale: the temporary files of transfers that were cut off removed: 30 minutes untouched,
+# and no program has them open. (The clock may have jumped forward during an upload, which then only
+# looks old.) A look at every program's files is made for such a file alone. One dated in the
+# future (the clock was set back since) will not be 30 minutes old for long: it goes when the
+# round before ($RUN/recovery.ahead: "MTIME INODE" of each) saw it just so.
+recovery_stale() {
+    ahead="" clock=""
+    for f in "$SMNT/files"/.tmp-*; do
+        [ -f "$f" ] && [ ! -L "$f" ] && st=$(stat -c '%Y %i' "$f" 2> /dev/null) || continue
+        [ -n "$clock" ] || clock=$(date +%s)
+        if [ "${st% *}" -gt $((clock + 60)) ]; then
+            ahead="$ahead$st
+"
+            grep -qxF "$st" "$RUN/recovery.ahead" 2> /dev/null || continue
+        elif [ "${st% *}" -gt $((clock - 1800)) ]; then
+            continue
+        fi
+        for fd in /proc/[0-9]*/fd/*; do
+            [ "$fd" -ef "$f" ] && continue 2
+        done
+        rm -f "$f" && : > "$RUN/fstrim.removed"
+    done
+    if [ -n "$ahead" ]; then printf '%s' "$ahead" > "$RUN/recovery.ahead"; else rm -f "$RUN/recovery.ahead"; fi
+}
+
+# recovery: the round's part for the store (see recovery_settings, recovery_mount,
+# recovery_layout, recovery_tftp, recovery_sshd). Off, or no log card: all of it let go.
+# While it is mounted, what does not belong in it goes (recovery_sweep), its files are made
+# 0664 (recovery_modes), what changed in it is recorded (recovery_changes), and temporary files a writer left (.tmp-*, a transfer cut off) go after
+# 30 minutes untouched (recovery_stale).
+recovery() {
+    recovery_settings
+    if [ "$R_ENABLED" != 1 ] || ! recovery_card; then
+        recovery_stop
+        [ -e "$RUN/recovery.failed" ] && rm -f "$RUN/recovery.failed"
+        return 0
+    fi
+    if ! recovery_mount; then
+        recovery_stop
+        return 0
+    fi
+    if ! recovery_layout; then
+        echo "$rstamp" > "$RUN/recovery.failed" # not mounted again every round
+        recovery_stop
+        return 0
+    fi
+    recovery_stale
+    # Every fifth round (turn has gone up), and before TFTP and sftp are opened, the first time.
+    if [ $((turn % 5)) = 1 ] || [ ! -f "$RUN/recovery.listed" ]; then
+        recovery_sweep
+        recovery_modes
+        recovery_changes
+    fi
+    R_ADDRS=$(echo $(recovery_addrs))
+    recovery_tftp
+    recovery_sshd
+}
+
+# syncing: another console-sync runs (its loop; S70console stop removes the pid file only when
+# that has ended).
+syncing() {
+    p=""
+    c=""
+    { read -r p < "$RUN/console-sync.pid"; } 2> /dev/null
+    [ -n "$p" ] && { read -r c < "$PROC/$p/comm"; } 2> /dev/null
+    [ "$c" = console-sync ]
+}
+
+# crypto_wait: con-crypto default. The running console-sync gives SSH the choice at its next
+# round, which is waited for; without one (the console service stopped, or being stopped) it is
+# done here. Said if it is not in force then (as the Opengear's; the web UI is the service's own).
+crypto_wait() {
+    waited=0
+    while syncing; do
+        stamp=$(ls -lni "$STATE/crypto.json" 2> /dev/null)
+        ssh_taken "$stamp" && break
+        again_of sshd-crypto
+        [ "$again_stamp" != "$stamp" ] || break
+        if [ "$waited" -ge "${CON_NG_CRYPTO_WAIT:-60}" ]; then
+            echo "con-crypto: SSH: not taken by console-sync within $waited s (see the log, tag console)" >&2
+            return 1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    if ! syncing; then
+        mkdir -p "$RUN"
+        rm -f "${RUN:?}/sshd-crypto.again"
+        ssh_crypto
+    fi
+    if [ -s "$RUN/sshd-crypto.failed" ]; then
+        sed 's/^/con-crypto: SSH: not in force: /' "$RUN/sshd-crypto.failed" >&2
+        return 1
+    fi
+    echo "SSH has taken them"
+}
+
 case "${1:-}" in
+crypto) crypto_wait; exit ;;
 step | periodic) hwclock -w -u; exit 0 ;;
 stratum | unsync) exit 0 ;;
+recovery-stop)
+    # S70console stop (after the service and this loop have ended) and con-logcard eject
+    # (before the card is unmounted): the store let go; the next round sets it up again. An
+    # fstrim under way (of the card too) is waited for first, 10 s at most.
+    trim_wait
+    recovery_stop
+    rm -f "$RUN/recovery.failed" "$RUN/recovery.said" "$RUN/recovery.refused"
+    exit 0
+    ;;
 esac
 if [ "${1:-}" = boot ]; then
     boot
+    exit 0
+fi
+if [ "${1:-}" = proxies-stop ]; then # S70console stop, once the service has closed what was open
+    proxies_stop
+    exit 0
+fi
+if [ "${1:-}" = screens-stop ]; then # S70console stop, once the service has logged its screens out
+    screens_stop
+    exit 0
+fi
+if [ "${1:-}" = bye ]; then # S70console stop, once the loop has ended (nothing to say with con-neighbours, which stays)
+    announce_bye
     exit 0
 fi
 if [ -n "${CON_NG_SYNC_ONCE:-}" ]; then
     round
     exit 0
 fi
-# Stopped (S70console stop), it ends between rounds: never between taking a socket down and
-# bringing it up again.
-stopping=""
-trap 'stopping=yes' TERM
-# A card ready at start was mounted (or refused) by that start: only a later one is news.
-dev=$("$LOGCARD" ready 2> /dev/null < /dev/null)
-if [ -n "$dev" ] && ! mountpoint -q "$CARD" 2> /dev/null; then echo "tried $dev" > "$seenc"; else rm -f "$seenc"; fi
+# Stopped (S70console stop leaves console.stopped), it ends between rounds: never between
+# taking a socket down and bringing it up again.
+# No trap: after a signal that a trap has caught, BusyBox 1.38's ash never comes back from
+# "read" (nor do its subshells; tests/test_trap_read.sh).
+# A card ready at start was mounted (or refused) by that start: only a later one, or one it
+# did not try, is news (logcard).
+if mountpoint -q "$CARD" 2> /dev/null && ! card_checking; then rm -f "$seenc"; else echo starting > "$seenc"; fi
 rm -f "$seenu" # the first round makes con-uplink match the enrolment, whatever was seen before
-while :; do
+while [ ! -e "$RUN/console.stopped" ]; do
     round
-    [ -z "$stopping" ] || exit 0
-    sleep 2
-    [ -z "$stopping" ] || exit 0
+    [ ! -e "$RUN/console.stopped" ] || exit 0
+    sleep 1
+    proxies_due
+    sleep 1
 done

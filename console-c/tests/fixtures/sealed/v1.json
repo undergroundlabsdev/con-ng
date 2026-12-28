@@ -1,0 +1,397 @@
+{
+ "comment": "Made by make.py. The key is published: it is no unit's.",
+ "master": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+ "number": "0001a1b2c3d4e5f6",
+ "settings": "0077327fce752689e0646bfb6584e0d768ff0406aea83b00c43eeda0ea4d681c",
+ "identity": {
+  "make": 1,
+  "uuid": "e0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+  "born": 1766534400,
+  "version": "test-1",
+  "model": "SLC16",
+  "mac1": "020000000001",
+  "mac2": "020000000002"
+ },
+ "record": "636f6e2d6e67207761732068657265000101000000000000e0e1e2e3e4e5e6e7e8e9eaebecedeeef00000000694b2d00746573742d310000000000000000000000000000000000000000000000000000534c433136000000000000000000000000000000000000000000000000000000020000000001020000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000b851500d4d7f8ff2e52b7a3d1d715fd5a6893656fa9049810ac86adaeda0e37c2584a4756cf71eef5c2e7356537fcf3a434f4e4e474b45590001a1b2c3d4e5f6404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5ffed4f5276152ecdf7c4915e0e9e6e70d946cfca92da1d5eedde8ea4ffc748fd64bdc6460f3737d640d6c44169155e204434f4e4e474b45590001a1b2c3d4e5f6404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5ffed4f5276152ecdf7c4915e0e9e6e70d946cfca92da1d5eedde8ea4ffc748fd64bdc6460f3737d640d6c44169155e204",
+ "values": [
+  {
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "nonce": "7e47af158e9db54fc5e49029",
+   "plain": "Y29ycmVjdCBob3JzZSBiYXR0ZXJ5IHN0YXBsZQ==",
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:fkevFY6dtU/F5JApVOPwojmZXgSfzNP3oliK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4ht8="
+  },
+  {
+   "kind": "system-password",
+   "bind": [
+    "102",
+    "192.0.2.7",
+    "22",
+    "",
+    "",
+    "telnet"
+   ],
+   "nonce": "654e2c87d7820cbeb1b5b550",
+   "plain": "",
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:ZU4sh9eCDL6xtbVQu5XYa0p6EgzvLqHf3mfpvw=="
+  },
+  {
+   "kind": "offbox-password",
+   "bind": [
+    "backup@192.0.2.9:22"
+   ],
+   "nonce": "e889d30b85421e8cc830d15f",
+   "plain": "cMOkc3Mg4piDICJxdW90ZWQiIAo=",
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:6InTC4VCHozIMNFfFSL4oA9cNPLekJeNgSQmGgUxCQdTq518PyYYxSih4HKV7YAm"
+  },
+  {
+   "kind": "aaa-client-key",
+   "bind": [
+    "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+   ],
+   "nonce": "801125136d32a6287ce42b26",
+   "plain": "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",
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6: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"
+  },
+  {
+   "kind": "snmp-auth",
+   "bind": [
+    "80001f8804"
+   ],
+   "nonce": "f5429debab559ab33bd30882",
+   "plain": "AA==",
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:9UKd66tVmrM70wiCJzGJv+6aSam/KAUacBA3ZR0="
+  },
+  {
+   "kind": "users-key",
+   "bind": [
+    "abababababababababababababababababababababababababababababababababababababababababababababababab"
+   ],
+   "nonce": "84227633ddd095ca62bcee3b",
+   "plain": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:hCJ2M93QlcpivO47/7iWFdeN+60/opQfA3/0q5nqbmL1mcUzC6tdxvUu8FTZRRh9GzSkh43C2e7PxrG+"
+  },
+  {
+   "kind": "ups-password",
+   "bind": [
+    "192.0.2.9",
+    "3493",
+    "monitor",
+    "ups"
+   ],
+   "nonce": "1a48cc77f42ba0a7770bb1e9",
+   "plain": "Zml4dHVyZSBwYXNzd29yZA==",
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:GkjMd/QroKd3C7HpLXA5xIJDCnQO501vEDAPlqTxfgL3hxylShYEF/sk6pE="
+  },
+  {
+   "kind": "wifi-password",
+   "bind": [
+    "con-ng"
+   ],
+   "nonce": "59672ff3c8d9065317cda543",
+   "plain": "Zml4dHVyZSBwYXNzd29yZA==",
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:WWcv88jZBlMXzaVDoCe4J0++O5R0BAmcmrfwA9n5nR2t3qXS2v1+1CSlG/c="
+  },
+  {
+   "kind": "system-password",
+   "bind": [
+    "103",
+    "192.0.2.7",
+    "3389",
+    "admin",
+    "SHA384:abc",
+    "rdp/nla/new",
+    "LAB"
+   ],
+   "nonce": "bf9a5af884ab1d517753a950",
+   "plain": "Zml4dHVyZSBwYXNzd29yZA==",
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:v5pa+ISrHVF3U6lQeFvRqqopXlXLIj+Sa8oU57bUi9swEMNFpNZqu+R8YOI="
+  },
+  {
+   "kind": "ldap-bind",
+   "bind": [
+    "ldaps",
+    "ldap1.example.com:636,192.0.2.9:636",
+    "ldap.example.com",
+    "cn=reader,dc=example,dc=com"
+   ],
+   "nonce": "7d3743b0df823711ee3b530d",
+   "plain": "Zml4dHVyZSBwYXNzd29yZA==",
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:fTdDsN+CNxHuO1MNMmoL2l1CHBqXCrVKB50rbMVJFDuyFq0XMerWq9qCEW8="
+  }
+ ],
+ "refused": [
+  {
+   "why": "another host",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.8",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:fkevFY6dtU/F5JApVOPwojmZXgSfzNP3oliK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4ht8="
+  },
+  {
+   "why": "another kind",
+   "error": "damaged",
+   "kind": "offbox-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:fkevFY6dtU/F5JApVOPwojmZXgSfzNP3oliK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4ht8="
+  },
+  {
+   "why": "a text moved over a border",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "1011",
+    "92.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:fkevFY6dtU/F5JApVOPwojmZXgSfzNP3oliK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4ht8="
+  },
+  {
+   "why": "another protocol",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "telnet"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:fkevFY6dtU/F5JApVOPwojmZXgSfzNP3oliK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4ht8="
+  },
+  {
+   "why": "one text less",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:fkevFY6dtU/F5JApVOPwojmZXgSfzNP3oliK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4ht8="
+  },
+  {
+   "why": "nonce changed",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:f0evFY6dtU/F5JApVOPwojmZXgSfzNP3oliK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4ht8="
+  },
+  {
+   "why": "text changed",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:fkevFY6dtU/F5JApVePwojmZXgSfzNP3oliK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4ht8="
+  },
+  {
+   "why": "tag changed",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:fkevFY6dtU/F5JApVOPwojmZXgSfzNP3oliK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4ht4="
+  },
+  {
+   "why": "cut",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:fkevFY6dtU/F5JApVOPwojmZXgSfzNP3oliK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4hg=="
+  },
+  {
+   "why": "shorter than nonce and tag",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:fkevFY6dtU/F5JApVOPwojmZXgSfzNP3oliK"
+  },
+  {
+   "why": "empty",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:"
+  },
+  {
+   "why": "no padding",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:fkevFY6dtU/F5JApVOPwojmZXgSfzNP3oliK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4ht8"
+  },
+  {
+   "why": "a line break in it",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:fkevFY6dtU/F5JApVOPwojmZXgSfzNP3ol\niK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4ht8="
+  },
+  {
+   "why": "text after it",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:fkevFY6dtU/F5JApVOPwojmZXgSfzNP3oliK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4ht8= "
+  },
+  {
+   "why": "another version",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:2:0001a1b2c3d4e5f6:fkevFY6dtU/F5JApVOPwojmZXgSfzNP3oliK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4ht8="
+  },
+  {
+   "why": "key number in capitals",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:0001A1B2C3D4E5F6:fkevFY6dtU/F5JApVOPwojmZXgSfzNP3oliK0J1Rd5CO3gUx1lbhYh5nBsbgUh1yB1Uu4eW4ht8="
+  },
+  {
+   "why": "another unit's key",
+   "error": "other key",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:00020102030405ff:AAAAAAAAAAAAAAAAMnCBgFPQ6Tw3Ji05rERLOz3TVHl3nDyDXj3hxtHCcKf3u2ESxwS17E8mC84="
+  },
+  {
+   "why": "this key's number, another key",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "con-ng:1:0001a1b2c3d4e5f6:AAAAAAAAAAAAAAAAG1J5v3WmiAOP+OGij/mgwjOT/64LHQtEfdk6BEcDDGQBQDO4tolxMvMqihk="
+  },
+  {
+   "why": "clear text",
+   "error": "damaged",
+   "kind": "system-password",
+   "bind": [
+    "101",
+    "192.0.2.7",
+    "22",
+    "admin",
+    "SHA256:abc",
+    "ssh"
+   ],
+   "sealed": "correct horse"
+  }
+ ]
+}

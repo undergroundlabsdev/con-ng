@@ -6,23 +6,31 @@
 #   con-settings list              the copies on the log card, newest first. console-sync
 #                                  makes one whenever the settings change (the newest 20 kept)
 #   con-settings backup            a copy now
-#   con-settings [-y] restore FILE the settings from FILE (a copy on the log card, or one
-#                                  downloaded from the web UI's Users panel): checked whole
+#   con-settings [-y] restore FILE [CHOICE...]
+#                                  the settings from FILE (a copy on the log card, or one
+#                                  downloaded from the web UI's Settings, Backup): checked whole
 #                                  first, written, the console service started again. The
 #                                  network settings in it go on trial: confirm them within
 #                                  the rollback time, or they are undone. Asks first, unless -y.
+#                                  Of the defined systems and the USB consoles only what is named is
+#                                  restored: systems-settings, systems-rights (who may use them),
+#                                  usb-settings, usb-rights. Leave them out unless you need them: old
+#                                  rights may reach a device connected under the number since.
 #
 # The copies hold the users' password hashes and the web certificate's private key: the
 # folder on the card is root's alone.
+#:
+case "${1:-}" in help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;; esac
 BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
 STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
 CARD=${CON_NG_CARD_MNT:-/mnt}
-PROC=${CON_NG_PROC:-/proc}
-KILL=${CON_NG_KILL:-kill}
 D=$CARD/con-ng-settings
-usage() { echo "usage: con-settings list | backup | [-y] restore FILE" >&2; exit 2; }
+usage() { echo "usage: con-settings list | backup | [-y] restore FILE [systems-settings] [systems-rights] [usb-settings] [usb-rights]" >&2; exit 2; }
 yes=no
-[ "${1:-}" = -y ] && { yes=yes; shift; }
+for a; do # -y in any place
+    shift
+    if [ "$a" = -y ]; then yes=yes; else set -- "$@" "$a"; fi
+done
 card() {
     mountpoint -q "$CARD" 2> /dev/null && [ -d "$CARD/con-ng-logs" ] ||
         { echo "no log card is mounted (con-logcard status)"; exit 1; }
@@ -43,23 +51,26 @@ backup)
     echo "$f"
     ;;
 restore)
-    [ $# -eq 2 ] || usage
-    [ -f "$2" ] || { echo "no file $2"; exit 1; }
+    [ $# -ge 2 ] || usage
+    file=$2; shift 2
+    for c in "$@"; do
+        case $c in systems-settings|systems-rights|usb-settings|usb-rights) ;; *) usage ;; esac
+    done
+    [ -f "$file" ] || { echo "no file $file"; exit 1; }
     if [ "$yes" = no ]; then
-        echo "The settings in $2 replace the users, port settings, network settings, login notice, web certificate and crypto choice."
+        echo "The settings in $file replace the users, port settings, network settings, login notice, web certificate and crypto choice."
+        echo "Users who are not in it are gone, with all their rights."
+        echo "Of the defined systems and the USB consoles it restores: ${*:-nothing (they, and the rights of the users who stay, are left as they are)}."
+        [ $# -eq 0 ] || echo "Old rights come back with it: check afterwards who has access, and which device is at each number."
         printf 'Type restore to go on: '
         read -r answer
         [ "$answer" = restore ] || { echo "Nothing was changed."; exit 1; }
     fi
-    "$BIN" -state "$STATE" settings-restore "$2" || exit 1
-    # Only the service itself is stopped: its start script's loop starts it again on what
-    # was restored. console-sync goes on, and puts the restored network settings on trial
-    # (a restart of it would take them for a change made before a start, and drop them).
-    for p in "$PROC"/[0-9]*; do
-        case "$({ tr '\0' ' ' < "$p/cmdline"; } 2> /dev/null)" in
-        *con-consoled\ -state\ *\ -listen\ *) "$KILL" "${p##*/}" 2> /dev/null ;;
-        esac
-    done
+    "$BIN" -state "$STATE" settings-restore "$file" "$@" || exit 1
+    # The program has had the service end before it wrote anything; the start script's loop
+    # starts it again on what was restored. console-sync goes on, and puts the restored network
+    # settings on trial (a restart of it would take them for a change made before a start, and
+    # drop them).
     echo "The console service starts again with them. A network change in them is on trial: confirm it within the rollback time."
     ;;
 *) usage ;;

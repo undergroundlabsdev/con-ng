@@ -12,8 +12,15 @@
 # on the same device with a new join code and handle the device's removal. Takes about two
 # minutes a run (con-uplink's health interval is 60 s), so `make mothership-e2e` runs it,
 # not `make unit` or `make console-test`. With MSHIP_E2E_IPV6=1 the whole run is over ::1
-# instead of 127.0.0.1 (`make mothership-e2e` does both). Every listener is on that address or a unix
-# socket in the run's temporary directory.
+# instead of 127.0.0.1 (`make mothership-e2e` does both).
+# With MSHIP_E2E_OLD=mothership or unit, that side is built from the older tree MSHIP_E2E_OLD_SRC
+# (the commit a round started from): the same run, but what the older side does not know must be
+# offered nowhere; and an older mothership's database is opened by the new one, then by the older
+# one again.
+# Every listener is on that address or a unix
+# socket in the run's temporary directory. The state directories are in memory (/dev/shm, if
+# it has the room): each of the hundreds of small files written there is synced, which a disk
+# kept busy by a build can hold up for longer than the test waits.
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,9 +28,17 @@ GO="$here/out/go-patched/bin/go"
 [ -x "$GO" ] || { echo "FAIL: $GO is missing (make go-patched)"; exit 1; }
 
 work=$(mktemp -d)
+state=$work
+if [ -w /dev/shm ] && [ "$(df -Pk /dev/shm | awk 'NR == 2 { print $4 }')" -ge 65536 ]; then
+	state=$(mktemp -d /dev/shm/mothership-e2e.XXXXXX)
+fi
 MS_PID=
 UP_PID=
 CC_PID=
+DEV_PID=
+POWER_PID=
+USB_PID=
+HELPER_PID=
 
 cleanup() {
 	status=$?
@@ -31,6 +46,10 @@ cleanup() {
 	[ -n "$UP_PID" ] && kill "$UP_PID" 2>/dev/null || true
 	[ -n "$MS_PID" ] && kill "$MS_PID" 2>/dev/null || true
 	[ -n "$CC_PID" ] && kill "$CC_PID" 2>/dev/null || true
+	[ -n "$DEV_PID" ] && kill "$DEV_PID" 2>/dev/null || true
+	[ -n "$POWER_PID" ] && kill "$POWER_PID" 2>/dev/null || true
+	[ -n "$USB_PID" ] && kill "$USB_PID" 2>/dev/null || true
+	[ -n "$HELPER_PID" ] && kill "$HELPER_PID" 2>/dev/null || true
 	[ -n "$UP_PID" ] && wait "$UP_PID" 2>/dev/null || true
 	[ -n "$MS_PID" ] && wait "$MS_PID" 2>/dev/null || true
 	[ -n "$CC_PID" ] && wait "$CC_PID" 2>/dev/null || true
@@ -38,12 +57,26 @@ cleanup() {
 	case "$work" in
 	"${TMPDIR:-/tmp}"/tmp.*) rm -rf "$work" ;;
 	esac
+	case "$state" in
+	/dev/shm/mothership-e2e.*) rm -rf "$state" ;;
+	esac
 	exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 
-fail() { echo "FAIL: $*"; exit 1; }
+# fail: with what is needed to tell why: a program that has ended, and each one's last lines
+# (con-uplink's are in the system log, tag uplink, where there is one).
+fail() {
+	echo "FAIL: $*"
+	for p in "mothership $MS_PID" "con-uplink $UP_PID" "con-consoled $CC_PID"; do
+		[ -z "${p#* }" ] || kill -0 "${p#* }" 2>/dev/null || echo "FAIL: ${p% *} (pid ${p#* }) has ended"
+	done
+	for f in mothership uplink consoled; do
+		[ -s "$work/$f.log" ] && { echo "--- $f.log:"; tail -n 15 "$work/$f.log"; }
+	done
+	exit 1
+}
 
 # wait_for SECONDS DESCRIPTION COMMAND...: poll once a second; on a timeout, the end of
 # what the command said the last time is shown.
@@ -83,17 +116,54 @@ sys_root="$work/root"
 mkdir -p "$sys_root/sys/firmware/x15"
 echo 16 >"$sys_root/sys/firmware/x15/nports"
 ln -s /proc "$sys_root/proc"
-(cd "$here/console" && env -u GOFIPS140 GOTOOLCHAIN=local CGO_ENABLED=0 "$GO" build -o "$bin/" \
-	./cmd/mothership ./tools/mshipcheck ./tools/webcheck &&
-	env -u GOFIPS140 GOTOOLCHAIN=local CGO_ENABLED=0 "$GO" build -o "$bin/" -ldflags "-X main.sysRoot=$sys_root" ./cmd/con-uplink &&
-	GOFIPS140=v1.0.0 GOTOOLCHAIN=local CGO_ENABLED=0 "$GO" build -o "$bin/" ./cmd/con-consoled) \
-	|| fail "build"
+# con-consoled has a root of its own too, that of a model with USB sockets: tests/usb_adapter.py
+# plugs made-up adapters in there.
+cc_root="$state/cc-root"
+mkdir -p "$cc_root/sys/firmware/x15" "$cc_root/sys/class/tty" "$cc_root/dev"
+echo 49 >"$cc_root/sys/firmware/x15/model"
+ln -s /etc "$cc_root/etc"
+# Its proc/ is this host's but for what tells one start of the unit from another; it runs from bank 2.
+mkdir -p "$cc_root/proc/sys/kernel/random" "$cc_root/sys/bus/i2c/devices/0-0057"
+for f in cpuinfo loadavg meminfo mounts net stat version; do ln -s "/proc/$f" "$cc_root/proc/$f"; done
+cat /proc/sys/kernel/random/uuid >"$cc_root/proc/sys/kernel/random/boot_id"
+echo '90000.00 80000.00' >"$cc_root/proc/uptime"
+echo 'console=ttyS0' >"$cc_root/proc/cmdline"
+echo card >"$cc_root/dev/con-ng-root-mode"
+echo 2 >"$cc_root/sys/bus/i2c/devices/0-0057/bank"
+# con-consoled asks for a restart in a run-time folder of the test's own, never the host's; in memory,
+# as /run is on a unit: the request is synced.
+power_run="$state/power"; mkdir -p "$power_run/console"
+echo yes >"$power_run/boot-confirmed"
+old=${MSHIP_E2E_OLD:-}
+case "$old" in
+'' | mothership | unit) ;;
+*) fail "MSHIP_E2E_OLD=$old: mothership or unit" ;;
+esac
+[ -z "$old" ] || [ -d "${MSHIP_E2E_OLD_SRC:-}/console/cmd" ] || fail "MSHIP_E2E_OLD_SRC names no older tree"
+build_ms() { (cd "$1/console" && env -u GOFIPS140 GOTOOLCHAIN=local CGO_ENABLED=0 "$GO" build -o "$2" ./cmd/mothership); }
+build_unit() {
+	(cd "$1/console" &&
+		env -u GOFIPS140 GOTOOLCHAIN=local CGO_ENABLED=0 "$GO" build -o "$bin/" -ldflags "-X main.sysRoot=$sys_root" ./cmd/con-uplink &&
+		GOFIPS140=v1.0.0 GOTOOLCHAIN=local CGO_ENABLED=0 "$GO" build -o "$bin/" -ldflags "-X main.powerRun=$power_run -X main.fsRoot=$cc_root" ./cmd/con-consoled)
+}
+(cd "$here/console" && env -u GOFIPS140 GOTOOLCHAIN=local CGO_ENABLED=0 "$GO" build -o "$bin/" ./tools/mshipcheck ./tools/webcheck) ||
+	fail "build of the web clients"
+build_ms "$here" "$bin/mothership" || fail "build of mothership"
+if [ "$old" = mothership ]; then
+	mv "$bin/mothership" "$bin/mothership-new"
+	build_ms "$MSHIP_E2E_OLD_SRC" "$bin/mothership-old" || fail "build of the older mothership"
+	cp "$bin/mothership-old" "$bin/mothership"
+fi
+unit_src=$here
+[ "$old" != unit ] || unit_src=$MSHIP_E2E_OLD_SRC
+build_unit "$unit_src" || fail "build of the unit's programs"
+[ -z "$old" ] || echo "run: with an older $old"
 echo "ok: built mothership, con-uplink, con-consoled, mshipcheck and webcheck"
 
 # The unit: con-consoled's state directory is con-uplink's too (the policy file and
 # mothership's files are kept there); the two run as this same user, so the mothership
 # socket's check of its peer's uid lets con-uplink in.
-ms_state="$work/ms"; unit_state="$work/unit"; status_file="$work/unit/uplink.json"
+ms_state="$state/ms"; unit_state="$state/unit"; status_file="$unit_state/uplink.json"
 sock="$work/mothership.sock"; usock="$work/uplink.sock"
 mkdir -m 0700 "$ms_state" "$unit_state"
 link_port=$(free_port); web_port=$(free_port); unit_port=$(free_port)
@@ -107,10 +177,14 @@ unit_pass='a unit password for the test'
 printf '%s\n' "$unit_pass" | cc passwd admin 2>/dev/null || fail "con-consoled passwd"
 cc policy ports manage 2>/dev/null || fail "con-consoled policy ports manage"
 # (the binaries themselves in the background, not the functions: $! must be their process)
-"$bin/con-consoled" -state "$unit_state" -sim -listen "$hostport:$unit_port" -mothership-socket "$sock" \
-	-uplink-socket "$usock" >"$work/consoled.log" 2>&1 &
-CC_PID=$!
-wait_for 20 "con-consoled's mothership socket is there" test -S "$sock"
+start_unit() {
+	rm -f "$sock"
+	"$bin/con-consoled" -state "$unit_state" -sim -listen "$hostport:$unit_port" -mothership-socket "$sock" \
+		-uplink-socket "$usock" >>"$work/consoled.log" 2>&1 &
+	CC_PID=$!
+	wait_for 20 "con-consoled's mothership socket is there" test -S "$sock"
+}
+start_unit
 
 start_mothership() {
 	"$bin/mothership" -state "$ms_state" -listen "$hostport:$web_port" -link "$hostport:$link_port" \
@@ -132,7 +206,8 @@ stop_mothership() {
 
 ms -name "$host" -link "$hostport:$link_port" init >/dev/null || fail "init"
 start_mothership
-printf 'correct horse battery\ncorrect horse battery\n' | ms useradd admin -admin >/dev/null || fail "useradd"
+# init made admin/admin, who must change it: passwd gives admin its password (and clears that)
+printf 'correct horse battery\ncorrect horse battery\n' | ms passwd admin >/dev/null || fail "passwd admin"
 ms addbranch Lab/Rack1 >/dev/null || fail "addbranch"
 out=$(ms adddevice sim1 -branch Lab/Rack1) || fail "adddevice"
 join=$(printf '%s\n' "$out" | grep '^doas con-mothership join ') || fail "no join line in: $out"
@@ -226,7 +301,7 @@ link_state true || fail "the uplink's status does not show the link up"
 # (Before the section that restarts mothership: the address is put back at its end.)
 cu() { "$bin/con-uplink" -state "$unit_state" -status "$status_file" -mothership-socket "$sock" -uplink-socket "$usock" "$@"; }
 status_field() { # status_field NAME: mothership_id from con-uplink status, else the first link's field
-	cu status | python3 -I -c '
+	{ cu status --json 2> /dev/null || cu status; } | python3 -I -c '
 import json, sys
 st = json.load(sys.stdin)
 if sys.argv[1] == "mothership_id":
@@ -304,6 +379,243 @@ mship_check -wait 20s ports 16 open \
 unit_pending 1 || fail "the unit does not hold the alert as pending: $(unit_get /api/ports)"
 mship_check -wait 20s ack 1 noalerts marked 1 off || fail "acknowledging the alert on mothership"
 wait_for 20 "the unit's /api/ports shows no alert pending on port 1" unit_pending 0
+
+# ---- a defined system, by Telnet, to a device of the test's own; the restart ----
+# A unit offers its systems from its own setting on, up to that level, never their address. The
+# device keeps all that reaches it: nothing typed at watch may. An alert holds the device's own
+# words: below manage the unit keeps it, and the system's address, to itself.
+dev_host=127.0.0.2 # an address nothing else in the run has
+: >"$work/device.log"
+python3 -I "$here/tests/telnet_device.py" "$dev_host" "$work/device.log" "$work/device.port" &
+DEV_PID=$!
+wait_for 10 "the device is there" test -s "$work/device.port"
+device_got() { grep -a -q -- "$1" "$work/device.log"; }
+policy() { "$bin/con-consoled" -state "$unit_state" policy "$@" 2>&1; }
+out=$("$bin/webcheck" -url "$unit_url" -user admin -call "POST /api/systems" \
+	-body "{\"n\":101,\"name\":\"lab-telnet\",\"host\":\"$dev_host\",\"tcp_port\":$(cat "$work/device.port"),\"protocol\":\"telnet\",\"alerts\":[\"SYSALERT-4711\",\"SYSALERT-4712\"]}" 2>&1) || true
+case "$out" in
+*'HTTP 201 '*) echo "ok: a system by Telnet defined on the unit as NET-A" ;;
+*) fail "POST /api/systems: $out" ;;
+esac
+mship_check -wait 5s ports 16 open systems - hidden lab-telnet noshutdown || fail "a system before the unit's setting allows it"
+
+if [ -n "$old" ]; then
+	# An older side offers no restart, whatever the unit's settings. An older unit offers no systems; an
+	# older mothership may know them already, and then shows them as the setting allows.
+	policy systems use >/dev/null || true
+	policy admin on >/dev/null || fail "policy admin on"
+	policy restart on >/dev/null || true
+	sleep 12 # con-uplink looks at the settings every 10 s
+	if [ "$old" = unit ]; then
+		mship_check ports 16 open systems - hidden lab-telnet norestart || fail "with an older $old"
+	else
+		mship_check ports 16 open systems 101 hidden "$dev_host" norestart \
+			open 101 expect 'lab login: ' send 'old-ms-4711\r' expect 'you typed: old-ms-4711' close || fail "with an older $old"
+	fi
+	policy systems none >/dev/null || true
+	policy restart off >/dev/null || true
+	policy admin default >/dev/null || fail "policy admin default"
+	sleep 12
+	mship_check systems - || fail "with an older $old, the setting none"
+	echo "ok: with an older $old no restart is offered, and systems only as both sides know them"
+else
+	policy systems use >/dev/null || fail "policy systems use"
+	watch_now="'$bin/con-consoled' -state '$unit_state' policy systems watch"
+	manage_now="'$bin/con-consoled' -state '$unit_state' policy systems manage"
+	none_now="'$bin/con-consoled' -state '$unit_state' policy systems none"
+	mship_check -wait 20s systems 101 tree 101 'sim1 – lab-telnet (NET-A)' hidden "$dev_host" \
+		open 101 expect 'Telnet: not encrypted' expect 'lab login: ' \
+		send 'sys-echo-4711\r' expect 'you typed: sys-echo-4711' \
+		send 'SYSALERT-4711\r' expect 'you typed: SYSALERT-4711' absent 'nothing more' 3s noalerts \
+		run "$manage_now" expect-host 101 "$dev_host" \
+		send 'SYSALERT-4712\r' expect 'you typed: SYSALERT-4712' \
+		alerts 1 'SYSALERT-4712' marked 101 on ack 101 noalerts marked 101 off \
+		run "$watch_now" expect 'only watch' \
+		send 'not-sent-sys\r' absent 'not-sent-sys' 3s alive close \
+		open 101 send 'not-sent-either\r' absent 'not-sent-either' 3s \
+		run "$none_now" ended 'none of its systems' systems - || fail "a system through mothership"
+	device_got sys-echo-4711 || fail "the device has not got what was typed at use"
+	if device_got not-sent; then fail "what was typed at watch reached the device"; fi
+	echo "ok: nothing typed at watch reached the device"
+	audit_has 'terminal on NET-A' >/dev/null || fail "the unit's audit log has no terminal on NET-A via mothership"
+	if grep -F "lab-telnet" "$work/mothership.log"; then fail "mothership's log names the unit's system"; fi
+
+	# The restart: both the switch and "administration" are needed; a stand-in for con-power
+	# answers; the link ends, the unit is back.
+	policy restart on >/dev/null || fail "policy restart on"
+	sleep 12
+	mship_check norestart || fail "a restart with administration off"
+	policy admin on >/dev/null || fail "policy admin on"
+	(
+		i=0
+		while [ ! -s "$power_run/console/power.request" ]; do
+			i=$((i + 1)); [ "$i" -le 300 ] || exit 1
+			sleep 0.2
+		done
+		read -r id action _ who from <"$power_run/console/power.request"
+		echo "$action $who $from" >"$work/power.asked"
+		echo "$action" >"$power_run/power-now"
+		echo "$id ok" >"$power_run/power.answer"
+	) &
+	POWER_PID=$!
+	mship_check -wait 30s restart 'It is restarting' ||
+		fail "a restart through mothership (the unit's log: $(tail -n 2 "$unit_state/audit.log"); con-power's folder: $(cd "$power_run" && head -v -- * console/* 2>/dev/null))"
+	wait "$POWER_PID" || fail "the stand-in for con-power"
+	POWER_PID=
+	[ "$(cat "$work/power.asked")" = "restart admin mothership" ] || fail "con-power was asked: $(cat "$work/power.asked")"
+	audit_has 'restart of the unit' >/dev/null || fail "the unit's audit log has no restart via mothership"
+	kill -TERM "$UP_PID"
+	wait "$UP_PID" 2>/dev/null || true
+	UP_PID=
+	wait_for 15 "sim1 is offline while it restarts" sim_offline
+	rm -f "$power_run/power-now" "$power_run/power.answer" "$power_run/console/power.request"
+	"$bin/con-uplink" -state "$unit_state" -status "$status_file" -mothership-socket "$sock" -uplink-socket "$usock" \
+		>>"$work/uplink.log" 2>&1 &
+	UP_PID=$!
+	wait_for 30 "sim1 is back after its restart" sim_online
+	mship_check hidden 'It is restarting' hidden 'has not come back' || fail "the device's page after the restart"
+	policy restart off >/dev/null || fail "policy restart off"
+	policy admin default >/dev/null || fail "policy admin default"
+	sleep 12
+	mship_check norestart || fail "a restart with the switch off"
+fi
+out=$("$bin/webcheck" -url "$unit_url" -user admin -call "DELETE /api/systems/101" 2>&1) || true
+case "$out" in *'HTTP 20'*) echo "ok: the system removed again" ;; *) fail "DELETE /api/systems/101: $out" ;; esac
+
+# ---- USB consoles: made-up adapters, pseudo-terminals behind a sys/ of the test's own ----
+# Listed on mothership only while the unit's switch is on and the adapter is there; what hangs on
+# one (a tag, an open tab) hangs on the adapter, never on the number.
+if [ "$old" != unit ]; then
+adapters() { # adapters plug|pull WORDS...: done once the file is taken
+	what=$1; shift
+	echo "$*" >"$work/usb.order" && mv "$work/usb.order" "$usb_ctl/$what"
+	i=0
+	while [ -e "$usb_ctl/$what" ]; do
+		i=$((i + 1)); [ "$i" -le 100 ] || fail "the adapters do not $what"
+		sleep 0.1
+	done
+}
+usb_new() { # the key of the adapter that waits to be set up
+	unit_get /api/usb-consoles | python3 -I -c '
+import json, sys
+new = json.load(sys.stdin)["new"]
+print(new[0]["key"]) if len(new) == 1 else sys.exit("%d new adapters" % len(new))'
+}
+usb_setup() { # usb_setup NAME: the new adapter becomes a port
+	wait_for 20 "the unit sees a new adapter" usb_new
+	out=$("$bin/webcheck" -url "$unit_url" -user admin -call "POST /api/usb-consoles" -body "{\"key\":\"$(usb_new)\",\"name\":\"$1\"}" 2>&1) || true
+	case "$out" in *'HTTP 201 '*) echo "ok: $1 set up on the unit" ;; *) fail "POST /api/usb-consoles: $out" ;; esac
+}
+usb_ctl="$state/usb"; mkdir "$usb_ctl"
+python3 -I "$here/tests/usb_adapter.py" "$cc_root" "$usb_ctl" &
+USB_PID=$!
+wait_for 10 "the adapters' program is there" test -e "$usb_ctl/ready"
+adapters plug ttyUSB0 1-1.4 0403 6001 AAAA
+usb_setup lab-usb-a
+sleep 3
+mship_check ports 16 open usb - hidden lab-usb-a hidden USB-1 || fail "a USB console with the unit's switch off"
+
+if [ -n "$old" ]; then
+	policy usb on >/dev/null || true
+	sleep 12
+	adapters pull ttyUSB0
+	sleep 3
+	adapters plug ttyUSB0 1-1.4 0403 6001 AAAA
+	sleep 3
+	mship_check ports 16 open usb - hidden lab-usb-a hidden USB-1 || fail "a USB console with an older $old"
+	policy usb off >/dev/null || true
+	echo "ok: with an older $old no USB console is shown"
+else
+	policy usb on >/dev/null || fail "policy usb on"
+	ms addtag usb-tag >/dev/null && ms addconstellation Adapters -tags usb-tag >/dev/null || fail "a tag for the USB console"
+	pull="mv '$work/pull0' '$usb_ctl/pull'"
+	plug="mv '$work/plug0' '$usb_ctl/plug'"
+	again="echo ttyUSB0 >'$work/pull0'; echo ttyUSB0 1-1.4 0403 6001 AAAA >'$work/plug0'"
+	sh -c "$again"
+	mship_check -wait 25s usb lab-usb-a ports 16 open usbtag lab-usb-a usb-tag gathered Adapters lab-usb-a \
+		open usb:lab-usb-a send 'usb-echo-1\r' expect 'you typed: usb-echo-1' \
+		run "$pull" ended unplugged usb - gathered Adapters - \
+		open usb:lab-usb-a ended 'this USB console is not there' \
+		run "$plug" usb lab-usb-a gathered Adapters lab-usb-a \
+		open usb:lab-usb-a send 'usb-echo-2\r' expect 'you typed: usb-echo-2' close || fail "a USB console through mothership"
+
+	# Another adapter on the same number: nothing of the first one's.
+	keep=$("$bin/mshipcheck" -url "https://$hostport:$web_port" -cert "$ms_state/web-cert.pem" -user admin -device sim1 usbid lab-usb-a | sed -n 's/^usb-id //p')
+	[ ${#keep} = 32 ] || fail "no id of the USB console: $keep"
+	adapters pull ttyUSB0
+	sleep 2
+	out=$("$bin/webcheck" -url "$unit_url" -user admin -call "DELETE /api/usb-consoles/201" 2>&1) || true
+	case "$out" in *'HTTP 204'*) ;; *) fail "DELETE /api/usb-consoles/201: $out" ;; esac
+	adapters plug ttyUSB0 1-1.4 0403 6001 BBBB
+	usb_setup lab-usb-b
+	mship_check -wait 25s usb lab-usb-b gathered Adapters - open "usb-$keep" send 'to-the-old-one\r' ended 'this USB console is not there' \
+		open usb:lab-usb-b send 'usb-echo-3\r' expect 'you typed: usb-echo-3' \
+		run "'$bin/con-consoled' -state '$unit_state' policy usb off" ended '' usb - || fail "another adapter on the same number"
+	if grep -q to-the-old-one "$usb_ctl"/got-*; then fail "what was typed for the first adapter reached a device"; fi
+	ms delconstellation Adapters >/dev/null && ms deltag usb-tag >/dev/null || fail "the tag and the constellation go again"
+fi
+out=$("$bin/webcheck" -url "$unit_url" -user admin -call "GET /api/usb-consoles" 2>&1) || true
+adapters pull ttyUSB0
+sleep 2
+out=$("$bin/webcheck" -url "$unit_url" -user admin -call "DELETE /api/usb-consoles/201" 2>&1) || true
+case "$out" in *'HTTP 204'*) echo "ok: the USB console forgotten again" ;; *) fail "DELETE /api/usb-consoles/201: $out" ;; esac
+kill "$USB_PID"; wait "$USB_PID" 2>/dev/null || true
+USB_PID=
+if [ "$old" = mothership ] && cat "$ms_state"/events/*.jsonl | grep -E 'USB-|lab-usb|"port":2(0[1-9]|1[0-6])\b'; then
+	fail "an older mothership was told of a USB console"
+fi
+fi
+
+# ---- an update of the unit, brought by mothership ----
+# A stand-in for root's update helper takes the images; the test restarts the unit's programs
+# with another boot_id and bank, as the boot loader would. "once" is used up by it.
+if [ "$old" != mothership ]; then
+	python3 -I -c '
+import os, struct, sys
+k = os.urandom(300000)
+open(sys.argv[1], "wb").write(b"\x27\x05\x19\x56" + k[:8] + struct.pack(">I", 299000) + k[8:])
+open(sys.argv[2], "wb").write(b"hsqs" + os.urandom(3000000))' "$work/kernel" "$work/rootfs"
+	mship_check image v-e2e "$work/kernel" "$work/rootfs" || fail "an image put on mothership"
+fi
+if [ "$old" = unit ]; then
+	mship_check noupdate v-e2e 'takes no updates from mothership' || fail "an update of an older unit"
+elif [ -z "$old" ]; then
+	mship_check noupdate v-e2e 'its own settings do not allow it' || fail "an update with the unit's settings off"
+	policy take-updates once >/dev/null || fail "policy take-updates once"
+	sleep 12
+	mship_check noupdate v-e2e 'its own settings do not allow it' || fail "an update with the policy's updates off"
+	policy updates on >/dev/null || fail "policy updates on"
+	sleep 12
+	up_ctl="$state/helper"; mkdir "$up_ctl"
+	python3 -I "$here/tests/update_helper.py" "$cc_root" "$power_run" "$up_ctl" >"$work/helper.log" 2>&1 &
+	HELPER_PID=$!
+	wait_for 10 "the helper's stand-in is there" test -e "$up_ctl/ready"
+	mship_check -wait 100s open 1 update v-e2e updated 'waiting for people: 1 person' alive close updated 'it restarts with the new version' ||
+		fail "an update through mothership (the helper: $(cat "$work/helper.log"))"
+	wait_for 10 "the helper was told to restart" test -s "$up_ctl/restart"
+	[ "$(cat "$up_ctl/restart")" = 1 ] || fail "a restart into bank $(cat "$up_ctl/restart")"
+	cmp "$work/kernel" "$up_ctl/bank1-kernel" && cmp "$work/rootfs" "$up_ctl/bank1-rootfs" || fail "the images in the bank are not those of mothership"
+	[ "$(policy 2>&1 | grep '^take-updates ')" = "take-updates off (mothership may not update this unit)" ] || fail "once is not used up: $(policy)"
+	kill -TERM "$UP_PID" "$CC_PID"
+	wait "$UP_PID" 2>/dev/null || true
+	wait "$CC_PID" 2>/dev/null || true
+	UP_PID= CC_PID=
+	echo 'console=ttyS0 x15.bank=1' >"$cc_root/proc/cmdline"
+	cat /proc/sys/kernel/random/uuid >"$cc_root/proc/sys/kernel/random/boot_id"
+	rm -r "$power_run/update"; rm "$power_run/boot-confirmed" # /run is empty after a start
+	start_unit
+	"$bin/con-uplink" -state "$unit_state" -status "$status_file" -mothership-socket "$sock" -uplink-socket "$usock" \
+		>>"$work/uplink.log" 2>&1 &
+	UP_PID=$!
+	wait_for 30 "sim1 is back after the update" sim_online
+	mship_check updated 'it restarts with the new version' || fail "an update counted as done before the start is confirmed"
+	echo yes >"$power_run/boot-confirmed"
+	mship_check -wait 60s updated 'done: it runs the new version' || fail "the update is not reported as done"
+	audit_has 'a restart into the update' >/dev/null || fail "the unit's audit log has no restart into the update"
+	policy updates default >/dev/null || fail "policy updates default"
+	kill "$HELPER_PID"; wait "$HELPER_PID" 2>/dev/null || true
+	HELPER_PID=
+fi
 
 kill -TERM "$UP_PID"
 wait "$UP_PID" 2>/dev/null || true
@@ -481,6 +793,22 @@ print("the tag database is %d bytes (%d in its signed file); all checked %d s af
       % (len(doc), len(signed), int(sys.argv[2])))' "$unit_state/mothership-tags.json" $(($(date +%s) - began)) 2>&1) ||
 	fail "$out"
 echo "ok: $out"
+
+if [ "$old" = mothership ]; then
+	# The older mothership's database under the new program, a change made there, and the older
+	# program again (the way back of an update).
+	for v in new old; do
+		stop_mothership
+		cp "$bin/mothership-$v" "$bin/mothership.next" && mv "$bin/mothership.next" "$bin/mothership"
+		start_mothership
+		wait_for 40 "sim1 links to the $v mothership on the same database" sim_online
+		mship_check -wait 40s ports 16 open history "$alert_text" || fail "the database under the $v mothership"
+		[ "$v" = old ] || ms adddevice made-by-new -branch Lab/Rack1 >/dev/null || fail "adddevice under the new mothership"
+	done
+	ms devices | grep -q '^made-by-new Root/Lab/Rack1 ' || fail "the older mothership does not list what the new one made"
+	wait_for 30 "the unit still has its 1024 tags" limits_taken
+	echo "ok: the database went from the older mothership to the new one and back"
+fi
 
 # A new join code: the certificate is withdrawn and the link dropped at once; the unit,
 # after leaving, joins again with the code as the same device (id, name and branch).

@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# For console-sync (root's; read with "."), the same file on both boards: USB serial adapters.
+#
+# usb_serial, once a round (2 s): a USB interface that no driver has taken gets its module, if
+# the kernel has one for it, once for each time it is plugged in; and the ttys that come of it
+# (ttyUSB*, ttyACM*, root's alone when the kernel makes them) are given to the console
+# service's account, mode 0600.
+#
+# Not by plug events: the kernel's helper would start a program for each event, any number at a
+# time (a hub full of adapters, or a device that comes and goes, would take the memory of a
+# small unit), and BusyBox's uevent or mdev -d would be one more program always there, with a
+# queue of events in memory. This costs a look at one folder of /sys, no process and no memory,
+# while nothing is plugged in; and whatever a device does, one modprobe at a time.
+#
+# modprobe runs beside the loop and is never waited for: it returns when the driver has looked at
+# the device, and a device that does not answer makes that long (5 s a question). While one runs,
+# no other is started; ttys are given away all the same.
+# modprobe finds the module by the interface's own ID (modules.alias); the only modules there
+# for USB interfaces are these drivers' (and usb-storage where it is a module).
+#
+# A driver stays loaded once it is. A PC-card SLC (no model 49-97) has no USB: nothing is looked
+# at there. The SLC's USB host is a module too: loaded once if nothing else has.
+USBDEVS=${CON_NG_USBDEVS:-/sys/bus/usb/devices}
+USBTTY=${CON_NG_USBTTY:-/dev}
+USBMODPROBE=${CON_NG_MODPROBE:-modprobe}
+USBOWNER=${CON_NG_USBOWNER:-consoled}
+X15MODEL=${CON_NG_X15:-/sys/firmware/x15}/model
+usb_tried=" "  # what modprobe was run for, as "INTERFACE=DEVNUM" (a new number at each plug)
+usb_last=""    # the interface it was run for last
+usb_model=""   # yes or no, once known
+usb_loading="" # the modprobe that runs
+
+# usb_load ARGUMENTS: modprobe, beside this loop
+usb_load() {
+    "$USBMODPROBE" "$@" > /dev/null 2>&1 < /dev/null &
+    usb_loading=$!
+}
+# usb_busy: the last modprobe still runs (this shell's child, and not only waiting to be
+# collected; the number alone could be another program's by now)
+usb_busy() {
+    [ -n "$usb_loading" ] || return 1
+    read -r me _ < /proc/self/stat # (not $$: in a subshell that is another's)
+    read -r _ _ st parent _ 2> /dev/null < "/proc/$usb_loading/stat" && [ "$parent" = "$me" ] && [ "$st" != Z ] && return 0
+    wait "$usb_loading" 2> /dev/null
+    usb_loading=""
+    return 1
+}
+
+usb_there() {
+    if [ -z "$usb_model" ]; then
+        usb_model=yes
+        if [ -e "$X15MODEL" ]; then
+            read -r m 2> /dev/null < "$X15MODEL" || m=0
+            { [ "$m" -ge 49 ] && [ "$m" -le 97 ]; } 2> /dev/null || usb_model=no
+            [ $usb_model = no ] || [ -e "$USBDEVS/usb1" ] || usb_load ohci-platform
+        fi
+    fi
+    [ $usb_model = yes ]
+}
+
+# (-O: still root's, so new)
+usb_new_tty() { [ -c "$1" ] && [ ! -L "$1" ] && [ -O "$1" ]; }
+
+usb_serial() {
+    usb_there || return 0
+    now_tried=" " first="" next=""
+    for i in "$USBDEVS"/*:*; do
+        [ -e "$i/modalias" ] || continue
+        [ ! -e "$i/driver" ] || continue
+        d=${i##*/}
+        # (gone while it was looked at: the next round)
+        read -r n 2> /dev/null < "$USBDEVS/${d%%:*}/devnum" || continue
+        case "$usb_tried" in *" $d=$n "*) now_tried="$now_tried$d=$n "; continue ;; esac
+        [ -n "$first" ] || first="$d $n"
+        [ -n "$next" ] || [ ! "$d" \> "$usb_last" ] || next="$d $n"
+    done
+    # one a round, and the next after the last one: a device that comes and goes has a new number
+    # each time, and must not keep the others waiting
+    if [ -n "$first" ] && ! usb_busy; then
+        d=${next:-$first} n=${d#* } d=${d%% *}
+        if read -r a 2> /dev/null < "$USBDEVS/$d/modalias"; then
+            now_tried="$now_tried$d=$n " usb_last=$d
+            usb_load -q "$a"
+        fi
+    fi
+    usb_tried=$now_tried
+    for t in "$USBTTY"/ttyUSB[0-9]* "$USBTTY"/ttyACM[0-9]*; do
+        usb_new_tty "$t" || continue
+        chmod 0600 "$t" 2> /dev/null && chown "$USBOWNER" "$t" 2> /dev/null
+    done
+}

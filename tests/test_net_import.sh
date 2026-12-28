@@ -36,4 +36,14 @@ rm -f "$T/lib/con-ng/network.good.json" "$T/lib/con-ng/console/network.json"
 echo '{"bad":1}' > "$imp"; run
 [ -e "$T/lib/con-ng/console/network.json" ] && fail "a bad file was taken"
 [ -f "$imp.refused" ] || fail "a bad file: not set aside"
+# A link the service's account left where its file goes (dangling, so the guard lets the
+# import in): replaced by the file, and what it pointed at is not touched.
+rm -f "$T/lib/con-ng/network.good.json" "$imp.refused"
+echo keep > "$T/roots"; chmod 644 "$T/roots"; rm "$T/roots"
+ln -s "$T/roots" "$T/lib/con-ng/console/network.json"
+printf '{"hostname":"stock-unit"}\n' > "$imp"; run
+[ -L "$T/lib/con-ng/console/network.json" ] && fail "the link was left in place of the service's file"
+grep -q stock-unit "$T/lib/con-ng/console/network.json" || fail "a link in the way: not taken: $(cat "$T/calls")"
+[ -e "$T/roots" ] && fail "the file the link pointed at was made"
+[ -e "$T/lib/con-ng/.network.json.new" ] && fail "the temporary copy was left"
 echo PASS

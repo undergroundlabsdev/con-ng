@@ -1,23 +1,55 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# Start the SSH server (openssh-lean). The unit's host key lives on the state (with_state)
-# and each bank's root filesystem carries a copy, which con-update also carries over and
-# /init copies to RAM when the copy in RAM was asked for. Without the state (it cannot be
-# mounted) a key is made in place, or, on a read-only root filesystem, in /run for this
-# start.
-# A key that is there but cannot be used (empty, cut off, readable by others) is not
-# trusted: the server then starts with a key made for this start, so the unit stays
-# reachable, and says so on the console.
+# Start the SSH server (openssh-lean). The unit's host key lives on the state (with_state),
+# and that is the key the server answers with.
+#   A SquashFS system image (the images since 2026-12-09) carries no key and cannot be
+#   written: the server is started with the state's key where it is (sshd -h), and nothing
+#   is tried on the root filesystem (no write, no remount, bank 1's read-only flag stays).
+#   An ext2 image (those of before) carries a copy in /etc/ssh, which con-update carries
+#   over and /init copies to RAM when the copy in RAM was asked for: the state's key is put
+#   in its place when it is missing or differs; where that cannot be done the state's key
+#   is used where it is, as above.
+# Only without a usable key on the state (it cannot be mounted, say) does the image's own
+# key count: one is made in place if there is none and the image can be written, else in
+# /run for this start. An image's key that is there but cannot be used (empty, cut off,
+# readable by others) is never overwritten or trusted: the server then starts with a key
+# made for this start, so the unit stays reachable, and says so on the console. So too a
+# SquashFS system whose state cannot be mounted: a temporary key until the state is repaired.
+# The state's own key file is another matter: there but unusable (empty after a power cut
+# while it was made), it is replaced by a new one, made beside it and renamed over it; the
+# old file is kept beside it (.unusable), and that is said on the console, in the log and in
+# the activity record. Left alone, the unit would take a new key at every start for good.
+#
+# "again" is console-sync's, for a sshd that has ended: perhaps for want of memory, and then
+# ssh-keygen fails too. It looks at no key and makes none: the server is started with the key
+# it ran with, or not at all.
+#
+# The path of the key the server was started with is left in /run/con-ng/sshd-hostkey:
+# console-sync checks sshd's settings (sshd -t) with that same key.
 KEY=${CON_NG_HOSTKEY:-/etc/ssh/ssh_host_ed25519_key}
 RUNDIR=${CON_NG_RUNDIR:-/run/ssh}
-# The unit's own key, kept on the state (a system the con-ng installer put on the card has
-# none in its image, and its root filesystem is read-only): made there once, and put on each
-# bank's root filesystem at that bank's first start, so the unit answers with one key.
+# The unit's own key, kept on the state: made there once (a SquashFS image, and a system
+# the con-ng installer put on the card, has none in its image). An ext2 image gets a copy
+# at its bank's first start; either way the unit answers with one key.
 STATEFS=${CON_NG_STATEFS:-/usr/lib/con-ng/console-state}
 STATEKEY=${CON_NG_STATEKEY:-/var/lib/con-ng/ssh/ssh_host_ed25519_key}
 REMOUNT=${CON_NG_REMOUNT:-remount_root}
 MOUNTS=${CON_NG_MOUNTS:-/proc/mounts}
 SYSBLOCK=${CON_NG_SYSBLOCK:-/sys/class/block}
+HOSTKEYFILE=${CON_NG_SSHD_HOSTKEY_FILE:-/run/con-ng/sshd-hostkey}
+# The recovery account's Match block, which sshd_config includes last (beside the key's path).
+RECOVERYCONF=${HOSTKEYFILE%/*}/sshd-recovery.conf
+
+# closed_recovery: with no such file, the closed default is written: the device account has
+# no way to log in (no password, keyboard-interactive or key: none can be tried) and may open
+# no session. console-sync writes the same block (RCLOSED). One that is there is left as it is.
+closed_recovery() {
+    [ -e "$RECOVERYCONF" ] && return 0
+    mkdir -p "${RECOVERYCONF%/*}" 2> /dev/null
+    { printf 'Match Group recovery\n    PasswordAuthentication no\n    KbdInteractiveAuthentication no\n    PubkeyAuthentication no\n    MaxSessions 0\n' > "$RECOVERYCONF.$$" &&
+        mv -f "$RECOVERYCONF.$$" "$RECOVERYCONF"; } 2> /dev/null ||
+        { rm -f "$RECOVERYCONF.$$" 2> /dev/null; echo "sshd: $RECOVERYCONF could not be written"; }
+}
 # remount_root rw|ro. Bank 1's partition is also read-only in the kernel (/init makes the last
 # known good copy so): that flag is lifted for the write and set again afterwards, as
 # con-update and ram-once do.
@@ -38,9 +70,63 @@ remount_root() {
     esac
 }
 SSHD=${CON_NG_SSHD:-/usr/sbin/sshd}
-PIDFILE=/var/run/sshd.pid
+PIDFILE=${CON_NG_SSHD_PID:-/var/run/sshd.pid}
+SSHDKEY=${CON_NG_SSHD_KEY:-/usr/lib/con-ng/sshd-key} # says which host key sshd runs with
+CONSOLED=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+STATEDIR=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
 
-usable() { [ -s "$1" ] && ssh-keygen -y -f "$1" > /dev/null 2>&1; }
+# usable FILE: a key ssh-keygen can read. Asked up to three times: one ssh-keygen that fails (no
+# memory, killed) must not have the unit's key taken for unusable.
+usable() {
+    [ -s "$1" ] || return 1
+    for n in 1 2 3; do
+        [ $n = 1 ] || sleep "${CON_NG_KEY_PAUSE:-1}"
+        ssh-keygen -y -f "$1" > /dev/null 2>&1 < /dev/null && return 0
+    done
+    return 1
+}
+
+# alert WHAT: on the console, in the log and in the activity record.
+alert() {
+    echo "sshd: $*"
+    logger -t sshd -p user.warning "$*"
+    "$CONSOLED" -state "$STATEDIR" audit system - "ALERT ssh: $*" > /dev/null 2>&1
+}
+
+# aside FILE: the unusable key FILE stays as FILE.unusable (.unusable.2 to .9 when there are such
+# already) when a new one is renamed over it; KEPT says so. An empty one has nothing to keep.
+aside() {
+    KEPT="it was empty"
+    [ -s "$1" ] || return 0
+    a=$1.unusable n=2
+    while [ -e "$a" ] && [ $n -le 9 ]; do a=$1.unusable.$n n=$((n + 1)); done
+    if ln -f "$1" "$a" 2> /dev/null || cp "$1" "$a" 2> /dev/null; then
+        chmod 600 "$a"
+        KEPT="the old file is kept as $a"
+    else
+        KEPT="the old file could not be kept"
+    fi
+}
+
+# root_squashfs: the root filesystem is a SquashFS image (the mounts file says): it cannot
+# be written, and nothing is tried on it.
+root_squashfs() { [ "$(awk '$2 == "/" { t = $3 } END { print t }' "$MOUNTS" 2> /dev/null)" = squashfs ]; }
+
+# new_statekey: a new key in place of the state's unusable one. Made under another name in
+# the same directory and renamed over it, the public half first: a cut between the two
+# leaves the unusable private file, and the next start does this again.
+new_statekey() {
+    t=$STATEKEY.new
+    rm -f "$t" "$t.pub" 2> /dev/null
+    if ssh-keygen -q -t ed25519 -N "" -f "$t" > /dev/null 2>&1 < /dev/null && usable "$t" &&
+        chmod 600 "$t" && aside "$STATEKEY" && mv -f "$t.pub" "$STATEKEY.pub" && mv -f "$t" "$STATEKEY"; then
+        sync
+        alert "the settings' host key could not be used; a new one was made (the unit's SSH host key has changed); $KEPT"
+        return 0
+    fi
+    rm -f "$t" "$t.pub" 2> /dev/null
+    return 1
+}
 
 # put_root: the state's key onto this bank's root filesystem in place of its copy (the file
 # replaced whole), the root filesystem made writable for it if it is not.
@@ -52,7 +138,7 @@ put_root() {
     if ! put 2> /dev/null; then
         rm -f "$KEY.new" 2> /dev/null
         $REMOUNT rw > /dev/null 2>&1 || return 1
-        put || rm -f "$KEY.new"
+        put 2> /dev/null || rm -f "$KEY.new" 2> /dev/null
         sync
         $REMOUNT ro > /dev/null 2>&1
     fi
@@ -63,13 +149,18 @@ put_root() {
 # bank's copy is missing or differs (a factory reset made a new one; another bank or an
 # update brought another); the bank's key is kept there when the state has none yet (a card
 # made with the key in its image); with neither, one is made there. A key file on the bank
-# that cannot be used is left alone (the server then starts with one for this start).
+# that cannot be used is left alone. Where the bank cannot be written (a SquashFS image),
+# start uses the state's key where it is. A key file on the state that cannot be used is
+# replaced (new_statekey).
 with_state() {
     "$STATEFS" > /dev/null 2>&1 || return 0
+    state=yes
     dir=${STATEKEY%/*}
+    if [ -e "$STATEKEY" ] && ! usable "$STATEKEY"; then new_statekey || return 0; fi
     if usable "$STATEKEY"; then
         cmp -s "$STATEKEY" "$KEY" && return 0
         [ -e "$KEY" ] && ! usable "$KEY" && return 0
+        root_squashfs && return 0
         put_root && echo "sshd: the unit's host key put on this bank (from the state)"
     elif [ ! -e "$STATEKEY" ]; then
         (umask 077 && mkdir -p "$dir") && chmod 700 "$dir" || return 0
@@ -77,40 +168,100 @@ with_state() {
             (umask 077 && cat "$KEY" > "$STATEKEY") && cat "$KEY.pub" > "$STATEKEY.pub" && chmod 600 "$STATEKEY" &&
                 echo "sshd: this bank's host key kept as the unit's (on the state)"
         elif [ ! -e "$KEY" ]; then
-            ssh-keygen -q -t ed25519 -N "" -f "$STATEKEY" > /dev/null 2>&1 && usable "$STATEKEY" && put_root &&
-                echo "sshd: the unit's host key made (on the state) and put on this bank"
+            if ssh-keygen -q -t ed25519 -N "" -f "$STATEKEY" > /dev/null 2>&1 && usable "$STATEKEY"; then
+                if ! root_squashfs && put_root; then
+                    echo "sshd: the unit's host key made (on the state) and put on this bank"
+                else
+                    echo "sshd: the unit's host key made (on the state)"
+                fi
+            fi
         fi
     fi
     return 0
 }
 
 start() {
-    opts=
+    opts= state=no
     with_state
+    # A system image that cannot be written (SquashFS, since 2026-12-09) carries no copy:
+    # the server uses the unit's key where it is, on the state.
+    if usable "$STATEKEY" && ! cmp -s "$STATEKEY" "$KEY"; then
+        KEY=$STATEKEY
+        opts="-h $KEY"
+    fi
     if ! usable "$KEY"; then
-        # Make one in place only where there is none at all; never overwrite a file.
-        if [ -e "$KEY" ] || ! ssh-keygen -q -t ed25519 -N "" -f "$KEY" > /dev/null 2>&1 || ! usable "$KEY"; then
-            [ ! -e "$KEY" ] || echo "sshd: the host key $KEY cannot be used; using one made for this start"
+        # Make one in place only where there is none at all and the image can take one;
+        # never overwrite a file.
+        if [ -e "$KEY" ] || root_squashfs || ! ssh-keygen -q -t ed25519 -N "" -f "$KEY" > /dev/null 2>&1 || ! usable "$KEY"; then
+            if [ -e "$KEY" ]; then
+                alert "the host key $KEY cannot be used; using one made for this start"
+            elif [ "$state" = no ]; then
+                alert "the settings cannot be mounted, and the unit's host key is on them: answering with a temporary host key, made for this start, until the settings are repaired"
+            else
+                alert "no host key could be kept on the settings or in the system: answering with a temporary host key, made for this start"
+            fi
             mkdir -p "$RUNDIR"
             KEY=$RUNDIR/ssh_host_ed25519_key
             usable "$KEY" || { rm -f "${KEY:?}" "${KEY:?}.pub"; ssh-keygen -q -t ed25519 -N "" -f "$KEY" > /dev/null 2>&1; }
             opts="-h $KEY"
         fi
     fi
+    closed_recovery
     echo "sshd: host key $(ssh-keygen -lf "$KEY.pub" 2> /dev/null)"
+    # For console-sync: the key this server runs with (written whole, or not at all).
+    mkdir -p "${HOSTKEYFILE%/*}" 2> /dev/null
+    { echo "$KEY" > "$HOSTKEYFILE.$$" && mv -f "$HOSTKEYFILE.$$" "$HOSTKEYFILE"; } 2> /dev/null ||
+        rm -f "$HOSTKEYFILE.$$" "$HOSTKEYFILE" 2> /dev/null
+    run
+}
+
+run() {
+    # For console-sync: sshd is wanted from now on, until stop.
+    { mkdir -p "${HOSTKEYFILE%/*}" && : > "${HOSTKEYFILE%/*}/sshd.started"; } 2> /dev/null
     printf 'Starting sshd: '
     # shellcheck disable=SC2086 # opts is empty or two words
-    if "$SSHD" $opts; then echo OK; else echo FAIL; fi
+    if "$SSHD" $opts; then echo OK; else echo FAIL; return 1; fi
+    rm -f "${HOSTKEYFILE%/*}/sshd.refused"
+}
+
+# refuse WHY: again starts nothing, and that is said once, until sshd runs again.
+refuse() {
+    told=${HOSTKEYFILE%/*}/sshd.refused
+    if [ -e "$told" ] || ! { : > "$told"; } 2> /dev/null; then return 1; fi
+    alert "$1: the SSH server is not started again"
+    return 1
+}
+
+# again: see above. Which key: sshd-key's rule, but where the path of one was left, that one only.
+again() {
+    opts=
+    named=$(cat "$HOSTKEYFILE" 2> /dev/null)
+    key=$(CON_NG_SSHD_HOSTKEY_FILE="$HOSTKEYFILE" CON_NG_SSHD_IMAGEKEY="$KEY" CON_NG_SSHD_STATEKEY="$STATEKEY" \
+        CON_NG_SSHD_RUNKEY="$RUNDIR/ssh_host_ed25519_key" "$SSHDKEY")
+    if [ -z "$key" ] || [ "$key" != "${named:-$key}" ]; then
+        refuse "the host key it ran with (${named:-not known}) is not there"
+        return 1
+    fi
+    [ "$key" = "$KEY" ] || opts="-h $key"
+    closed_recovery
+    run
 }
 
 stop() {
+    rm -f "${HOSTKEYFILE%/*}/sshd.started"
     printf 'Stopping sshd: '
-    if [ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2> /dev/null; then echo OK; else echo "not running"; fi
+    p=$(head -c 16 "$PIDFILE" 2> /dev/null)
+    case "$p" in *[!0-9]*) p="" ;; esac
+    # (the number of an sshd that had died may be another program's by now)
+    if [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2> /dev/null)" = sshd ] && kill "$p" 2> /dev/null; then echo OK; else echo "not running"; fi
+    # (sshd takes it away itself; one that had died has left it, and console-sync would start it again)
+    rm -f "$PIDFILE"
 }
 
 case "$1" in
 start) start ;;
+again) again ;;
 stop) stop ;;
 restart | reload) stop; sleep 1; start ;;
-*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+*) echo "Usage: $0 {start|again|stop|restart}"; exit 1 ;;
 esac

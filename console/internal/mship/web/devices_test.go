@@ -36,7 +36,7 @@ func TestDevicesList(t *testing.T) {
 	}
 	// A viewer administers nothing: no Add a unit.
 	wantNotIn(t, page, `action="/devices"`)
-	wantStatus(t, f.browser("192.0.2.77").get("/devices"), http.StatusSeeOther)
+	wantRedirect(t, f.browser("192.0.2.77").get("/devices"), "/login")
 }
 
 func TestAddUnitDefaultsToRoot(t *testing.T) {
@@ -56,7 +56,9 @@ func TestAddUnitDefaultsToRoot(t *testing.T) {
 		t.Fatalf("no code on the page:\n%s", page)
 	}
 	wantIn(t, page, testLinkAddress, testFingerprint,
-		"doas con-mothership join "+testLinkAddress+" unit-7 "+code+" "+testFingerprint)
+		"doas con-mothership join "+testLinkAddress+" unit-7 "+code+" "+testFingerprint+"</pre>\n<p>"+JoinOpengear+"</p>",
+		"<th>Mothership's address</th>", "<th>This unit's name there</th>", "<th>Join code</th>", "<th>CA fingerprint</th>")
+	wantNotIn(t, strings.ToLower(page), "enrol")
 	d, ok := f.deviceByName("unit-7")
 	if !ok || d.Branch != f.root || d.Enrolled || d.CodeHash == "" || strings.Contains(d.CodeHash, code) {
 		t.Fatalf("the device %+v %v", d, ok)

@@ -1,0 +1,757 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>con-ng · unit-7</title>
+<link rel="icon" href="/static/favicon.svg?v=3f2a9c0d1e4b5a67" type="image/svg+xml">
+<script src="/static/term/guard.js?v=3f2a9c0d1e4b5a67"></script>
+<script src="/static/theme.js?v=3f2a9c0d1e4b5a67"></script>
+<script src="/static/first.js?v=3f2a9c0d1e4b5a67" async></script>
+<link rel="stylesheet" href="/static/app.css?v=3f2a9c0d1e4b5a67">
+<link rel="stylesheet" href="/static/term/term.css?v=3f2a9c0d1e4b5a67">
+<script src="/static/term/logic.js?v=3f2a9c0d1e4b5a67" defer></script>
+<script src="/static/ui.js?v=3f2a9c0d1e4b5a67" defer></script>
+<script src="/static/term/keys.js?v=3f2a9c0d1e4b5a67" defer></script>
+<script src="/static/console.js?v=3f2a9c0d1e4b5a67" defer></script>
+</head>
+<body class="console" data-user="admin" data-role="admin" data-offers="aaa accept-ra alerts backup bank con-crypto crypto devices dhcp-server dhcp-server-eth1 doas findspeed fips fpga ldap logcard mothership mship-systems neighbours network offbox-backup panel password-policy port-syslog power proxy recovery-tftp snapshots snmp-traps systems telnet temperature update ups usb-consoles" data-assets="3f2a9c0d1e4b5a67">
+<header>
+<span><a class="brand" href="/"><img src="/static/logo.svg?v=3f2a9c0d1e4b5a67" alt="" width="24" height="24">con-ng</a> <span class="crumb" id="host">unit-7</span></span>
+<span class="status" id="status"></span> <button type="button" class="alert" id="alerts" data-needs="alerts" hidden></button>
+<form method="post" action="/logout" class="user"><button type="button" class="plain" id="activity-open" title="Who did what">Activity</button> <button type="button" class="plain" id="users-open" title="Users">⚙ Users</button> <button type="button" class="plain" id="settings-open" title="Network, systems, alerts, crypto, backup, update">⚙ Settings</button> <button type="button" class="plain" id="theme"></button> <span class="who">admin</span> <a class="plain" id="password-link" href="/password">Password</a> <button type="submit" class="plain">Log out</button></form>
+</header>
+<div id="trial" class="trial" hidden role="status"><span id="trial-text"></span> <button type="button" id="trial-confirm">Confirm</button> <button type="button" class="plain" id="trial-show">Network…</button></div>
+<div id="start" class="trial" hidden role="alert"><span id="start-text"></span> <button type="button" id="start-hold" hidden>Do not restart for an hour</button></div>
+<div id="shutdown" class="trial" data-needs="ups" hidden role="alert"><span id="shutdown-text"></span> <button type="button" class="plain" id="shutdown-ups">Settings, UPS…</button></div>
+<div id="fp-banner" class="trial" hidden role="status" data-needs="panel"><span id="fp-banner-text"></span></div>
+<section id="strip" class="strip" aria-label="Ports"></section>
+<section id="openings" class="openings" aria-label="Systems you have open" data-needs="proxy" hidden></section>
+<div class="bar">
+<div id="tabs" class="tabs" role="tablist" aria-label="Open ports"></div>
+<div class="views" role="group" aria-label="View">
+<button type="button" class="view" data-view="1" title="One port">▣</button>
+<button type="button" class="view" data-view="2" title="Two side by side">◫</button>
+<button type="button" class="view" data-view="2v" title="Two, top and bottom">⊟</button>
+<button type="button" class="view" data-view="4" title="Four">⊞</button>
+<button type="button" class="view" id="strip-mode" aria-pressed="false" aria-controls="strip" aria-label="Compact port icons" title="Compact port icons: the number alone, the rest in each one's tooltip">▤</button>
+</div>
+</div>
+<main id="panes" class="panes"><p class="hint" id="hint">Click a port above to open it.</p></main>
+
+<aside id="panel" class="panel" hidden aria-labelledby="panel-title">
+<form id="settings" autocomplete="off">
+<h2 id="panel-title">Port</h2>
+<p class="error" id="panel-error" role="alert" hidden></p>
+<p class="dim" id="panel-usb" data-needs="usb-consoles" hidden></p>
+<p class="note" id="panel-note" hidden>Only someone who manages this port can change its settings.</p>
+<div data-tabs>
+<div class="tabbar"><button data-tab="port">Port</button><button data-tab="access">Access</button><button data-tab="alerts">Log and alerts</button></div>
+<div data-pane="port">
+<label>Name <span class="dim">(the device's host name)</span><input name="name" maxlength="32" spellcheck="false" placeholder="port N"></label>
+<label class="check"><input type="checkbox" name="on"> Port on</label>
+<div class="row">
+<label>Speed<select name="baud">
+<option>300</option><option>600</option><option>1200</option><option>2400</option><option>4800</option>
+<option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option><option>230400</option>
+</select></label>
+<label>Data<select name="data_bits"><option>8</option><option>7</option></select></label>
+<label>Parity<select name="parity"><option value="N">none</option><option value="E">even</option><option value="O">odd</option></select></label>
+<label>Stop<select name="stop_bits"><option>1</option><option>2</option></select></label>
+</div>
+<label>Flow control<select name="flow"><option value="none">none</option><option value="rtscts">RTS/CTS</option></select></label>
+<label data-needs="devices">Device type <select name="device"><option value="">not said</option></select></label>
+</div>
+<div data-pane="access">
+<div class="row ssh">
+<label class="check"><input type="checkbox" name="ssh"> SSH to this port</label>
+<label>TCP port<input name="ssh_port" type="number" min="1" max="65535"></label>
+</div>
+<p class="dim">Who may use this port is set in Users.</p>
+<label>End sessions idle for <span class="dim">(minutes without typing; 0: never)</span><input name="idle" type="number" min="0" max="1440"></label>
+</div>
+<div data-pane="alerts">
+<p><button type="button" class="plain" id="panel-log">Read the log</button></p>
+<label class="check"><input type="checkbox" name="log"> Keep a log of this port</label>
+<div data-needs="port-syslog"><label class="check"><input type="checkbox" name="syslog"> Send this port's output to the syslog server</label>
+<p class="dim" id="syslog-warn"><b>Not encrypted:</b> anyone on the way to the server can read it, and a device's output can hold passwords (typed where it echoes them, or shown in its configuration). Use it only on a network you trust. The server is the one in Settings, Network, General; whole lines, at most 20 a second for long.</p>
+<p class="dim" id="syslog-dropped"></p></div>
+<p class="dim" data-needs="alerts">Alert when a line from the device holds one of these (case ignored; up to 16), such as %SYS-2-, Traceback:</p>
+<input type="hidden" name="alerts"><div class="listedit" data-needs="alerts" data-name="alerts" data-max="16" data-placeholder="%SYS-2-"></div>
+<div class="suggest" id="suggest" data-needs="alerts" hidden><span class="dim">For this device type (Port tab):</span> <button type="button" class="plain small" id="suggest-add">add the recommended texts</button> <span id="suggest-more"></span></div>
+<p class="dim" id="panel-snap" data-needs="snapshots">At an alert the unit keeps what the port showed around it. That can hold passwords the device echoed, and it is not removed by age, as the log's days are. Turning the log off turns this off for the port too.</p>
+</div>
+
+</div>
+<p class="dim" id="panel-state"></p>
+<div class="actions">
+<button type="submit" id="panel-save">Save</button>
+<button type="button" class="plain" id="panel-cancel">Cancel</button>
+</div>
+</form>
+</aside>
+<aside id="logs" class="panel wide" hidden aria-labelledby="logs-title">
+<div class="phead"><h2 id="logs-title">Log</h2><button type="button" class="plain" id="logs-close">Close</button></div>
+<p class="note" id="logs-note" hidden></p>
+<div class="row2"><label>Day (UTC)<select id="logs-day"></select></label><label>Find in this day<input id="logs-q" type="search" placeholder="text to find, then Enter" spellcheck="false"></label></div>
+<div id="logs-snap" data-needs="snapshots" hidden><a id="logs-download" class="plain small button" download>Download</a> <button type="button" class="plain small" id="logs-again" title="Load the snapshot again: while it is recorded, it grows">Load again</button> <button type="button" class="plain small" id="logs-delete">Delete</button></div>
+<pre id="logs-text" class="logtext"></pre>
+</aside>
+
+<aside id="users" class="panel wide" hidden aria-labelledby="users-title">
+<div class="phead"><h2 id="users-title">Users</h2><button type="button" class="plain" id="users-close">Close</button></div>
+<p class="error" id="users-error" role="alert" hidden></p>
+<div data-tabs>
+<div class="tabbar"><button data-tab="list">Users</button><button data-tab="pw">Passwords</button><button data-tab="aaa" data-needs="aaa">Login servers</button><button data-tab="notice">Login notice</button></div>
+<div data-pane="list">
+<table class="users"><thead><tr><th>Name</th><th>Role</th><th>Ports</th><th>Keys</th><th></th></tr></thead><tbody id="users-list"></tbody></table>
+<p><button type="button" id="user-add">Add user</button></p>
+<form id="user-form" hidden autocomplete="off">
+<h3 id="user-title">Add user</h3>
+<p class="error" id="user-error" role="alert" hidden></p>
+<label id="user-name-label">Name <span class="dim">(lower case: letters, digits, _ and -)</span><input name="name" maxlength="32" spellcheck="false" autocapitalize="off"></label>
+<div class="row2">
+<label>Password <span class="dim" id="user-pw-hint"></span><input name="password" type="password" autocomplete="new-password"></label>
+<label>The password again<input name="again" type="password" autocomplete="new-password"></label>
+</div>
+<label>Role<select name="role"><option value="user">user</option><option value="admin" data-text-without-doas="administrator (all ports, settings, users; may become the superuser, root)">administrator (all ports, settings, users; may become the superuser, root, with doas)</option></select></label>
+<fieldset id="user-ports"><legend>Ports</legend>
+<label class="check"><input type="checkbox" name="all"> all ports</label>
+<input name="ports" placeholder="such as 1-4, 9" spellcheck="false">
+<p class="dim">No port named, here or below: all ports. For someone who is to get no port at all (only systems, say), write <code>none</code>.</p></fieldset>
+<div class="row2" id="user-levels">
+<label>Watch only <span class="dim">(see, not type)</span><input name="watch" placeholder="such as 10-12" spellcheck="false"></label>
+<label>Manage <span class="dim">(use, settings, sessions, speed)</span><input name="manage" placeholder="such as 5" spellcheck="false"></label>
+</div>
+<label>SSH keys <span class="dim">(for SSH to the ports; ssh-ed25519, one a line)</span><textarea name="keys" rows="4" spellcheck="false"></textarea></label>
+<div class="actions"><button type="submit">Save</button><button type="button" class="plain" id="user-cancel">Cancel</button><span class="grow"></span><button type="button" class="plain danger" id="user-delete">Remove this user</button></div>
+</form>
+</div>
+<div data-pane="pw">
+<label class="check"><input type="checkbox" id="ssh-passwords"> Passwords for SSH <span class="dim">(to the ports; to port 22 for administrators. Keys always work; a password that must be changed never does)</span> (saved at once) <span class="dim" id="ssh-passwords-state" role="status"></span></label>
+<form id="policy-form" autocomplete="off" data-needs="password-policy">
+<p class="dim">What this unit's own passwords must be, asked whenever one is set: here, on the Password page and by con-users. Passwords checked by a TACACS+ or RADIUS server are not touched.</p>
+<p class="error" id="policy-error" role="alert" hidden></p>
+<div class="row2">
+<label>Shortest password <span class="dim">(characters, 8-64)</span><input name="min_length" type="number" min="8" max="64"></label>
+<label>Kinds of characters <span class="dim">(1-4 of: lower case, upper case, digits, others)</span><input name="classes" type="number" min="1" max="4"></label>
+</div>
+<div class="row2">
+<label>A password lasts <span class="dim">(days; 0: for ever)</span><input name="max_age_days" type="number" min="0" max="3650"></label>
+<label>Not one of the last <span class="dim">(passwords, the current one included; 0-10)</span><input name="history" type="number" min="0" max="10"></label>
+</div>
+<p class="dim">The days count from when the password was set, or from when this is turned on if that is later: nobody is cut off at once. An expired password logs in to the web page only to be changed, and not by SSH; SSH keys, open sessions and the serial console go on working, so an administrator can always get in. Each recent password to compare with takes this unit about a second when a password is changed.</p>
+<div class="actions"><button type="submit">Save</button><span class="dim" id="policy-state" role="status"></span></div>
+</form>
+</div>
+<div data-pane="aaa" data-needs="aaa">
+<form id="aaa-form" autocomplete="off">
+<fieldset><legend>Passwords from a TACACS+<span data-needs="!ldap"> or RADIUS server</span><span data-needs="ldap">, RADIUS or LDAP server</span></legend>
+<p class="dim">For the web login and SSH. The users stay this unit's (role and ports are set here<span id="aaa-rights-word" hidden>, unless the server gives them: below</span>); the server says whether a password is right, and its no is final. SSH keys never ask it.</p>
+<label>Server type<select name="mode"><option value="off">none: this unit's own passwords</option><option value="tacacs">TACACS+</option><option value="radius">RADIUS</option><option value="ldap" data-needs="ldap">LDAP directory</option></select></label>
+<div id="aaa-more">
+<p class="dim">If no server answers, the unit's own passwords work: make them strong.</p>
+<p class="dim">Locked out? On the serial console: <code>con-users login-servers off</code></p>
+<label id="aaa-own" data-needs="ldap">Always by the unit's own password <span class="dim">(no server is asked about this administrator, so there is a way in when a directory answers wrongly or its setting is bad. Give a password of 14 characters or more)</span><select name="own"></select></label>
+<p class="error" id="aaa-own-void" data-needs="ldap" role="alert" hidden></p>
+<label id="ldap-kind" data-needs="ldap" hidden>Kind of directory <span class="dim">(fills in the fields below)</span><select name="ldap_kind"><option value="ad">Active Directory</option><option value="ipa">FreeIPA</option><option value="openldap">OpenLDAP or 389 Directory Server</option></select></label>
+<label id="aaa-transport">Transport<select name="transport"><option value="">classic: MD5 and the shared secret only</option><option value="tls">TLS: RadSec (RADIUS over TLS) or TACACS+ over TLS 1.3</option></select></label>
+<p class="dim" id="aaa-hint"></p>
+<p class="dim">Servers, tried in order, each with its port (up to 3):</p>
+<input type="hidden" name="servers"><div class="listedit" data-name="servers" data-max="3" data-placeholder="10.0.0.9:1812"></div>
+<div class="row2"><label id="aaa-secret">Shared secret <span class="dim" id="aaa-secret-state"></span><input name="secret" type="password" autocomplete="new-password"></label>
+<label>Wait for a server <span class="dim">(seconds, 1-10)</span><input name="timeout" type="number" min="1" max="10" value="3"></label></div>
+<label class="check" id="aaa-ma"><input type="checkbox" name="ma_optional"> Believe RADIUS answers without a Message-Authenticator <span class="dim">(only for a server that does not sign its answers; open to the Blast-RADIUS attack, CVE-2024-3596)</span></label>
+<div id="ldap-fields" data-needs="ldap" hidden>
+<label>Encryption<select name="ldap_encryption"><option value="ldaps">LDAPS (port 636)</option><option value="starttls">StartTLS (port 389)</option></select></label>
+<label>Search account <span class="dim">(its full name; a read-only account)</span><input name="ldap_account" spellcheck="false" autocapitalize="off" placeholder="cn=con-ng,ou=services,dc=example,dc=com"></label>
+<label>Its password <span class="dim" id="ldap-password-state"></span><input name="ldap_password" type="password" autocomplete="new-password"></label>
+<label>Search base <span class="dim">(where the users are)</span><input name="ldap_base" spellcheck="false" autocapitalize="off"></label>
+<label>User filter <span class="dim">({user} once, as a whole value; only "and" around it)</span><input name="ldap_filter" spellcheck="false" autocapitalize="off"></label>
+<label>Group the user must be in <span class="dim">(optional; its full name)</span><input name="ldap_group" spellcheck="false" autocapitalize="off"></label>
+<label class="check"><input type="checkbox" name="ldap_keys"> Look up SSH keys in LDAP <span class="dim">(ssh-ed25519)</span></label>
+<div class="row2" id="ldap-keys"><label>Field with the keys<input name="ldap_key_field" spellcheck="false" autocapitalize="off"></label>
+<label>Keys work without a server for <span class="dim">(hours, 0-168; 0: not at all)</span><input name="ldap_keep_hours" type="number" min="0" max="168" value="24"></label></div>
+</div>
+<div id="aaa-tls">
+<label>Server name to check <span class="dim">(in the servers' certificates; empty: each server's address as given)</span><input name="server_name" spellcheck="false"></label>
+<p class="dim" id="aaa-tls-state"></p>
+<label>The servers' CA <span class="dim">(PEM; the CA that signed the AAA servers' certificates)</span><textarea name="ca" rows="3" spellcheck="false"></textarea></label>
+<div class="actions" id="aaa-ca-actions"><button type="button" class="plain" id="aaa-ca-save">Save the CA</button></div>
+<p class="dim" id="ldap-ca" data-needs="ldap" hidden>Or the server's own certificate. It is tested and saved with the rest; empty: the one there is.</p>
+<div id="aaa-unit-cert">
+<p class="dim">The unit's own certificate (the servers check it): make a key and request here and have the request signed by a CA the servers trust, or paste a key and certificate made elsewhere.</p>
+<div class="actions"><button type="button" class="plain" id="aaa-request">Make a new key and request</button></div>
+<textarea id="aaa-csr" rows="4" readonly hidden></textarea>
+<label>The unit's certificate <span class="dim">(PEM, with its chain)</span><textarea name="cert" rows="3" spellcheck="false"></textarea></label>
+<label>Its key <span class="dim">(only if it was made elsewhere; PEM)</span><textarea name="key" rows="2" spellcheck="false" autocomplete="off"></textarea></label>
+<div class="actions"><button type="button" class="plain" id="aaa-cert-save">Save the certificate</button><span class="dim" id="aaa-cert-state" role="status"></span></div>
+</div>
+</div>
+<div id="aaa-classic">
+<p class="dim">The password is protected only by MD5 and the shared secret: use TLS where the server has it. Microsoft NPS: see the guide.</p>
+</div>
+<fieldset id="aaa-rights" hidden><legend>Rights from the server</legend>
+<label class="check"><input type="checkbox" name="rights_on"> The server's answer gives a user's role and ports, in place of those set here</label>
+<div id="aaa-rights-more">
+<p class="dim">RADIUS: a Filter-Id such as <code>con-ng:role=user;use=1-4,7;watch=8;manage=9</code>. TACACS+: the service <code>con-ng</code> with the attributes role, use, watch, manage. An answer without them, or not understood, gives no rights at all. Test shows what a user would get.</p>
+<p class="dim">A user has the server's rights from the next login with a password on; until then, and after a login while no server answers, those set here. <b>So set here no more than each user may have without the server.</b> An older con-ng release does not know this setting and goes by the rights set here: update both banks before switching it on.</p>
+<label class="check"><input type="checkbox" name="rights_admin"> It may make administrators <span class="dim">(of the web pages, with no shell of their own; but they can change every setting and user, so also give one)</span></label>
+<div class="row2"><label>At most<select name="rights_level"><option value="watch">watch</option><option value="use">use</option><option value="manage">manage</option></select></label>
+<label>On the ports <span class="dim">(all: the serial ports; systems only by number, 101-116<span data-needs="usb-consoles">; USB consoles too, 201-216</span>)</span><input name="rights_ports" spellcheck="false"></label></div>
+<label>Users who keep the rights set here <span class="dim">(at least one administrator, who can then not be removed. Their rights are kept, not their logins: the server still decides their passwords, so name one it accepts)</span><input name="rights_except" placeholder="such as admin" spellcheck="false" autocapitalize="off"></label>
+<p class="dim" id="aaa-rights-tac"><b>Classic TACACS+ answers are not protected on the way</b>: anyone on the network path could give themselves rights. Use TLS, or a network you trust end to end.</p>
+</div>
+</fieldset>
+</div>
+<div class="actions"><button type="submit">Save</button><span class="dim" id="aaa-state" role="status"></span></div>
+<div id="aaa-try">
+<div class="row2"><label>Test with a user<input name="test_user" spellcheck="false"></label><label>and password<input name="test_password" type="password" autocomplete="off"></label></div>
+<div class="actions"><button type="button" class="plain" id="aaa-test">Test (the settings above)</button><span class="dim" id="aaa-test-state" role="status"></span></div>
+<div id="ldap-test" data-needs="ldap" hidden>
+<ul id="ldap-steps" class="plainlist"></ul>
+<p class="dim">Saving needs a test that went well with these values, for an administrator of this unit, password included. Test once with a disabled account as well: a field that the search account may not read looks the same as one that is not set.</p>
+</div>
+<div id="ldap-state" data-needs="ldap" hidden>
+<h3>The directory now</h3>
+<p id="ldap-now" role="status"></p>
+<div class="actions"><button type="button" class="plain" id="ldap-fetch">Fetch now</button><button type="button" class="plain" id="ldap-gone" hidden>They are really gone</button></div>
+</div>
+</div>
+</fieldset>
+</form>
+</div>
+<div data-pane="notice">
+<form id="notice-form" autocomplete="off">
+<label>Login notice <span class="dim">(on the login page; by SSH before the password; at the serial console above the login prompt. Plain text, at most 20 lines; empty for none)</span><textarea id="notice-text" rows="6" maxlength="2048"></textarea></label>
+<div class="actions"><button type="submit">Save notice</button><span class="dim" id="notice-state" role="status"></span></div>
+</form>
+</div>
+</div>
+</aside>
+<aside id="activity" class="panel wide" hidden aria-labelledby="activity-title">
+<div class="phead"><h2 id="activity-title">Activity</h2><button type="button" class="plain" id="activity-close">Close</button></div>
+<p class="dim">Times are the unit's: UTC.</p>
+<label>Find<input id="activity-q" type="search" placeholder="a user, a port, a word; then Enter" spellcheck="false"></label>
+<pre id="activity-text" class="logtext"></pre>
+</aside>
+<aside id="setup" class="panel wide" hidden aria-labelledby="setup-title">
+<div class="phead"><h2 id="setup-title">Settings</h2><button type="button" class="plain" id="setup-close">Close</button></div>
+<div data-tabs>
+<div class="tabbar"><button data-tab="network" data-needs="network">Network</button><button data-tab="systems" data-needs="systems">Systems</button><button data-tab="usb" data-needs="usb-consoles">USB consoles</button><button data-tab="recovery" data-needs="recovery-tftp">Recovery (TFTP)</button><button data-tab="alerts" data-needs="snapshots|snmp-traps">Alerts</button><button data-tab="mothership" data-needs="mothership">Mothership</button><button data-tab="crypto" data-needs="crypto">Crypto</button><button data-tab="backup" data-needs="backup">Backup</button><button data-tab="update" data-needs="update">Update</button><button data-tab="update-image" data-needs="update-image">Update</button><button data-tab="ups" data-needs="ups">UPS</button><button data-tab="power" data-needs="power|panel">Restart and reset</button></div>
+<div data-pane="network" id="network" data-needs="network">
+<form id="net-form" autocomplete="off">
+<p class="error" id="net-error" role="alert" hidden></p>
+<p class="note" id="net-note" data-seen hidden></p>
+<div data-tabs>
+<div class="tabbar"><button data-tab="general">General</button><button data-tab="eth0">eth0</button><button data-tab="eth1">eth1</button><button data-tab="routes">Routes</button><button data-tab="dns">DNS and time</button></div>
+<div data-pane="general">
+<label>Host name<input name="hostname" maxlength="253" spellcheck="false"></label>
+<label>Rollback time <select name="rollback_minutes"><option value="2">2 minutes</option><option value="4">4 minutes</option><option value="6">6 minutes</option><option value="8">8 minutes</option><option value="10">10 minutes</option></select></label>
+<label>Syslog server <span class="dim">(the unit's log and its alerts are sent there too; address or name, :port if not 514)</span><input name="syslog" spellcheck="false"></label>
+<div data-needs="joined">
+<label>Ethernet bonding <span class="dim">(eth0 and eth1 as one)</span><select name="joined"><option value="">off</option><option value="failover">Failover</option><option value="lacp">LACP (LAG)</option></select></label>
+<div id="joined-before" hidden>
+<p class="note"><b>eth1 is no longer an emergency port:</b> if the network fails, only the serial console and the front panel are left.</p>
+<p class="dim">eth0 and eth1 work as one, with eth0's settings; eth1's own address and DHCP server are not used until it is taken out of the bond. <span data-joined="failover">Both cables must lead to the same network and the same router; any switch will do, two switches as well. eth1 is used only while the gateway known from eth0 answers there: with two different routers there is no failover (two with one virtual address, VRRP or HSRP, are one).</span> At the change the network is away for about a minute, and the page may stand still for a minute while the second cable is tried. Unconfirmed, it is undone after 4 minutes or more (LACP: 6).</p>
+<p class="dim" data-joined="lacp">LACP, in this order: apply it here, then make the group of the two ports on the switch, then confirm. The switch must let a port of the group work alone (<code>no lacp suspend-individual</code>, "LACP fallback" or "individual"), for every way back leads to a plain port; if it cannot, use Failover. A static group without LACP cuts the unit off.</p>
+</div>
+<p class="note" id="joined-by-eth1" hidden></p>
+<ul id="joined-now"></ul>
+<p><button type="button" id="router-learn" hidden>Learn the router anew</button></p>
+</div>
+</div>
+<div data-pane="eth0">
+<p class="dim">eth0 (the top socket) <span class="dim" id="net-now-eth0"></span></p>
+<label>IPv4<select name="eth0_mode"><option value="dhcp">by DHCP</option><option value="static">fixed</option><option value="both" data-needs="net-both">DHCP and a fixed address</option><option value="off">off</option></select></label>
+<div class="row2 fixed" data-for="eth0"><label>Address/prefix<input name="eth0_address" placeholder="192.0.2.10/24" spellcheck="false"></label><label>Gateway<input name="eth0_gateway" placeholder="optional" spellcheck="false"></label></div>
+<label>IPv6<select name="eth0_v6"><option value="">as IPv4: off when IPv4 is off, else automatic</option><option value="auto">automatic (router advertisements)</option><option value="static">fixed</option><option value="off">off</option></select></label>
+<div data-needs="accept-ra"><label class="check"><input type="checkbox" name="eth0_accept_ra"> Accept IPv6 router advertisements</label><p class="dim">Off on a port where you plug in a laptop that shares its connection, so the unit does not route through it.</p></div>
+<div class="row2 dhcpsrv" data-for="eth0" data-needs="dhcp-server"><label>DHCP server from<input name="eth0_dhcp_from" placeholder="optional, first address" spellcheck="false"></label><label>DHCP server to<input name="eth0_dhcp_to" placeholder="optional, last address" spellcheck="false"></label></div>
+<div class="row2 fixed6" data-for="eth0"><label>IPv6 address/prefix<input name="eth0_v6_address" placeholder="2001:db8::10/64" spellcheck="false"></label><label>IPv6 gateway<input name="eth0_v6_gateway" placeholder="optional, may be fe80::1" spellcheck="false"></label></div>
+</div>
+<div data-pane="eth1">
+<p class="dim">eth1 <span class="dim" id="net-now-eth1"></span></p>
+<p class="note" id="eth1-joined" data-needs="joined" hidden>Not used: bonded with eth0 (General tab). These settings are kept for when eth1 is taken out of the bond.</p>
+<label>IPv4<select name="eth1_mode"><option value="dhcp">by DHCP</option><option value="static">fixed</option><option value="both" data-needs="net-both">DHCP and a fixed address</option><option value="off">off</option></select></label>
+<div class="row2 fixed" data-for="eth1"><label>Address/prefix<input name="eth1_address" placeholder="192.168.1.2/24" spellcheck="false"></label><label>Gateway<input name="eth1_gateway" placeholder="optional" spellcheck="false"></label></div>
+<label>IPv6<select name="eth1_v6"><option value="">as IPv4: off when IPv4 is off, else automatic</option><option value="auto">automatic (router advertisements)</option><option value="static">fixed</option><option value="off">off</option></select></label>
+<div data-needs="accept-ra"><label class="check"><input type="checkbox" name="eth1_accept_ra"> Accept IPv6 router advertisements</label><p class="dim">Off on a port where you plug in a laptop that shares its connection, so the unit does not route through it.</p></div>
+<div class="row2 dhcpsrv" data-for="eth1" data-needs="dhcp-server"><label>DHCP server from<input name="eth1_dhcp_from" placeholder="optional, e.g. 192.168.250.100" spellcheck="false"></label><label>DHCP server to<input name="eth1_dhcp_to" placeholder="optional, e.g. 192.168.250.199" spellcheck="false"></label></div>
+<div class="row2 fixed6" data-for="eth1"><label>IPv6 address/prefix<input name="eth1_v6_address" placeholder="2001:db8:1::2/64" spellcheck="false"></label><label>IPv6 gateway<input name="eth1_v6_gateway" placeholder="optional" spellcheck="false"></label></div>
+</div>
+<div data-pane="routes">
+<p class="dim">Static routes: networks behind another gateway than the default one (the socket's own gateway), up to 16, IPv4 or IPv6. For the unit's own traffic; it forwards nothing between its sockets.</p>
+<div class="routeedit"><div class="rows" id="routes-list"></div><button type="button" class="plain" id="routes-add">+ add</button></div>
+</div>
+<div data-pane="dns">
+<p class="dim">DNS servers, the first asked first: IPv4 or IPv6, up to 3. Used when no socket uses DHCP.</p>
+<input type="hidden" name="dns"><div class="listedit" data-name="dns" data-max="3" data-placeholder="192.0.2.1 or 2001:db8::53"></div>
+<p class="dim">Time servers (NTP), addresses or names, up to 3. None: those DHCP offers<span data-needs="ntp-default">, else pool.ntp.org</span>.</p>
+<input type="hidden" name="ntp"><div class="listedit" data-name="ntp" data-max="3" data-placeholder="pool.ntp.org or 192.0.2.1"></div>
+</div>
+</div>
+<p class="dim">Unless you press Confirm within <span id="net-rollback">2</span> minutes, the old settings come back. Host name, rollback time, syslog, time servers and what is sent to neighbours are kept at once.</p>
+<div class="actions" id="net-actions"><button type="submit">Apply with rollback</button><button type="button" class="plain" id="net-cancel">Cancel</button></div>
+</form>
+</div>
+<div data-pane="systems" id="systems" data-needs="systems">
+<p class="error" id="sys-error" role="alert" hidden></p>
+<p class="dim">Other machines this unit connects to: SSH<span data-needs="telnet">, Telnet</span><span data-needs="screen-vnc">, VNC</span><span data-needs="screen-rdp">, Remote Desktop</span><span data-needs="proxy">, web pages</span>. Each is shown as a port, NET-A to NET-P, to the users given it (Users). Their passwords and the keys' private halves stay on this unit: never shown again, never in a backup.</p>
+<details id="key-sect"><summary>Keys <span class="dim" id="key-count"></span></summary>
+<p class="dim">The keys the unit logs in to systems with, made here or pasted; each system chooses one by name. Put a key's public key on the systems it is for.</p>
+<table class="users fit"><colgroup><col class="k-name"><col class="k-type"><col class="k-used"><col class="k-acts"></colgroup><thead><tr><th>Name</th><th>Type</th><th>Used by</th><th></th></tr></thead><tbody id="key-list"></tbody></table>
+<div id="key-public" hidden><label>Public key of <span id="key-public-name"></span><textarea id="key-public-line" rows="4" readonly spellcheck="false"></textarea></label>
+<div class="actions wrap"><button type="button" id="key-copy-one">Copy (one line)</button><button type="button" id="key-copy-wrapped">Copy (wrapped lines)</button><button type="button" id="key-copy-ssh2">Copy (SSH2 block)</button><button type="button" class="plain" id="key-public-close">Close</button></div>
+<p class="dim">An old device may cut off a long pasted line: use the wrapped lines.</p></div>
+<p><button type="button" id="key-add">Add key</button></p>
+<form id="key-form" hidden autocomplete="off">
+<h3>Add key</h3>
+<p class="error" id="key-form-error" role="alert" hidden></p>
+<label>Name <span class="dim">(letters, digits, '.', '-' and '_')</span><input name="key_name" maxlength="32" spellcheck="false"></label>
+<label>Type<select name="key_type"></select></label>
+<p class="dim">An ECDSA key is made in a few seconds; an RSA key takes up to several minutes on this unit.</p>
+<label class="check"><input type="checkbox" name="key_paste"> Paste an existing key</label>
+<label id="key-paste-box" hidden>Private key <span class="dim">(PEM, as ssh-keygen writes it; without a passphrase)</span><textarea name="key_private" rows="4" spellcheck="false" autocomplete="off" placeholder="-----BEGIN OPENSSH PRIVATE&#32;KEY-----"></textarea></label>
+<div class="actions"><button type="submit">Add</button><button type="button" class="plain" id="key-cancel">Cancel</button></div>
+</form>
+</details>
+<h3>Systems</h3>
+<table class="users fit"><colgroup><col class="s-port"><col class="s-name"><col class="s-proto"><col class="s-pres"><col class="s-state"><col class="s-acts"></colgroup><thead><tr><th>Port</th><th>Name</th><th>Protocol</th><th>Opens as</th><th>State</th><th></th></tr></thead><tbody id="sys-list"></tbody></table>
+<p><button type="button" id="sys-add">Add system</button></p>
+<form id="sys-form" hidden autocomplete="off">
+<h3 id="sys-title">Add system</h3>
+<div class="row2"><label>Port<select name="sys_n"></select></label><label>Name <span class="dim">(letters, digits, '.', '-' and '_')</span><input name="sys_name" maxlength="32" spellcheck="false"></label></div>
+<label>Address <span class="dim">(IP address or host name)</span><input name="sys_host" spellcheck="false" autocapitalize="off"></label>
+<div class="row2"><label>Protocol<select name="sys_type"><optgroup label="Terminal"><option value="ssh">SSH</option><option value="telnet" data-needs="telnet">Telnet (not encrypted)</option></optgroup><optgroup label="Web page" data-needs="proxy"><option value="web-tls">HTTP over TLS</option><option value="web-oldtls">HTTP over old SSL/TLS (insecure)</option><option value="web-tcp">HTTP (not encrypted)</option></optgroup><optgroup label="Screen" data-needs="screen-vnc"><option value="vnc">VNC</option></optgroup><optgroup label="Screen of a Windows" data-needs="screen-rdp"><option value="rdp">Remote Desktop (RDP)</option></optgroup><optgroup label="Other" data-needs="proxy"><option value="tls">TLS</option><option value="oldtls">Old SSL/TLS (insecure)</option><option value="tcp">TCP (not encrypted)</option></optgroup></select></label><label>TCP port<input name="sys_tcp_port" type="number" min="1" max="65535"></label></div>
+<p class="dim" data-needs="!telnet">Telnet is left out of this unit's software: too little memory.</p>
+<p class="caution" id="sys-telnet" hidden><b>Not encrypted.</b> Only the stretch from con-ng to the device is Telnet; from you to con-ng it is encrypted as ever. Whatever is typed, passwords too, can be read on the network between con-ng and the device. People log in by hand: no user name or password is saved. <span id="sys-from-ssh" hidden>Save deletes this system's saved password, choice of key, accepted host key and chosen algorithms, and everybody who may use it now may still use it, unencrypted.</span></p>
+<p class="caution" id="sys-oldtls" hidden><b>Old encryption.</b> From you to con-ng is always modern TLS. From con-ng to the device, others on that network may be able to read or change the traffic.</p>
+<p class="caution" id="sys-plain" hidden><b>Not encrypted.</b> From you to con-ng is always modern TLS. From con-ng to the device, others on that network can read and change the traffic.</p>
+<p class="caution" id="sys-was-ssh" hidden>Save deletes this system's saved password, choice of key, accepted host key and chosen algorithms, and everybody who may use it now may then open it.</p>
+<p class="caution" id="sys-newer" hidden>A newer con-ng defined this system, with a protocol that this one does not know. This unit does not connect to it and saves no change to it, unless you make it SSH or Telnet here. It can be removed.</p>
+<div class="conn" id="sys-conn">
+<div class="connline"><span id="sys-conn-state"></span><button type="button" id="sys-connect">First connection</button></div>
+<div id="sys-steps" role="status"></div>
+<div class="actions"><button type="button" id="sys-apply" hidden>Apply these choices</button><button type="button" id="sys-accept" hidden>Accept this key and test the login</button></div>
+</div>
+<div class="conn by-screen" hidden><div class="connline"><span id="sys-screen-state"></span> <button type="button" id="sys-screen-ask">First connection</button> <a class="button" id="sys-screen-open" target="_blank" hidden>Open the screen</a></div>
+<label class="check"><input type="checkbox" name="sys_screen_old"> An old device: also TLS 1.0 and 1.1, and small keys</label>
+<div id="sys-screen-offer" role="status"></div>
+<div class="actions"><button type="button" id="sys-screen-accept" hidden>Accept</button></div>
+<p class="dim">The screen is drawn in the browser, on a page of its own. Clipboard, files, sound: off. con-ng records who opened it and when, not what is on it.</p>
+<div class="by-rdp" hidden>
+<p class="dim">Windows makes a new certificate by itself, once or twice a year. The unit then refuses to connect until an administrator accepts the new one here; from 45 days before, the system's tile says so. People with only "watch" cannot open a Remote Desktop.</p>
+<details><summary>Which Windows can be reached</summary>
+<ul>
+<li>Windows Vista to 11, Server 2008 and newer: yes. The oldest need "An old device", above.</li>
+<li>Without the update of March 2018: yes, with the mark "old login (server not updated)".</li>
+<li>Server 2003: only from SP1, with a certificate installed by hand and TLS switched on; and "An old device".</li>
+<li>Windows 2000 and XP: no. They have only the old Remote Desktop encryption, which anybody on the path can read.</li>
+<li>Any that refuses NTLM: no. con-ng has no Kerberos, smart cards or Entra ID.</li>
+</ul></details></div></div>
+<fieldset id="sys-present"><legend>Opens as</legend>
+<div class="by-proxy" hidden>
+<div class="by-web">
+<label class="check"><input type="radio" name="sys_show" value="link"> <span>Pop-out link <span class="dim">(a click opens a new browser tab)</span></span></label>
+<label class="check"><input type="radio" name="sys_show" value="port"> <span>Passthrough port <span class="dim">(shows the address for your own program)</span></span></label>
+<label class="check"><input type="radio" name="sys_show" value="both"> <span>Both</span></label>
+</div>
+<div class="row2"><label>Port on this unit <span class="dim" id="sys-proxy-who"></span><input name="sys_proxy_port" type="number" min="1024" max="65535"></label><label>Open for <span class="dim">(minutes after a click)</span><input name="sys_open_min" type="number" min="5" max="1440"></label></div>
+<p class="dim" id="sys-proxy-at"></p>
+<p class="dim by-web">con-ng passes the page on as it is. Pages that name their own address may not work.</p>
+<p class="dim">While it is open, everybody at your address can reach this device.</p>
+</div>
+<div class="by-screen" hidden>
+<label class="check"><input type="checkbox" checked disabled> <span>HTML5 screen in con-ng <span class="dim">(always)</span></span></label>
+</div>
+<div class="by-terminal">
+<label class="check"><input type="checkbox" checked disabled> <span>HTML5 terminal in con-ng <span class="dim">(always)</span></span></label>
+<label>Port on this unit <span class="dim">(SSH with your own program, usually <span id="sys-port-usual">3101</span>; empty: none)</span><input name="sys_ssh_port" type="number" min="1" max="65535"></label>
+</div>
+</fieldset>
+<div data-tabs id="sys-tabs">
+<div class="tabbar"><button data-tab="sys-login">Login</button><button data-tab="sys-logs">Log and alerts</button><button data-tab="sys-hostkeys">Host key</button><button data-tab="sys-algos">Algorithms</button><button data-tab="sys-cert" hidden>Certificate</button></div>
+<div data-pane="sys-login">
+<div class="by-login">
+<label>User name <span class="dim by-screen" hidden>(at the device<span class="by-vnc" hidden>; VNC often has none</span>)</span><input name="sys_user" spellcheck="false" autocapitalize="off"></label>
+<div class="row2"><label>Password <span class="dim" id="sys-pw-state"></span><input name="sys_password" type="password" autocomplete="new-password"></label><label class="check"><input type="checkbox" name="sys_pw_clear"> Clear the saved password</label></div>
+<label class="by-rdp" hidden>Domain <span class="dim">(empty: a user of the machine itself)</span><input name="sys_domain" maxlength="256" spellcheck="false" autocapitalize="off"></label>
+<label class="by-ssh">Key for logging in <span class="dim">(Keys, above)</span><select name="sys_key"></select></label>
+</div>
+<label class="check by-vnc" hidden><input type="checkbox" name="sys_view_only"> View only: nobody can type or click, whatever their right</label>
+<label>End sessions idle for <span class="dim">(minutes without typing; 0: never<span class="by-screen" hidden>, but a screen after 60; at least 5</span>)</span><input name="sys_idle" type="number" min="0" max="1440"></label>
+</div>
+<div data-pane="sys-hostkeys">
+<p id="sys-key-now"></p>
+<p class="dim">The unit connects only to the host key accepted here; if the system's key changes, it refuses until a new one is accepted. First connection, above, fetches it for you to accept.</p>
+</div>
+<div data-pane="sys-algos" id="sys-algo-list">
+<p class="dim">Nothing ticked: the defaults. Tick only what the system needs: a <b>legacy (insecure)</b> one only for a device that has nothing better.</p>
+<h3>Host key types</h3>
+<div class="cgroup" data-list="hostkeys"></div>
+<h3>Key exchange</h3>
+<div class="cgroup" data-list="kex"></div>
+<h3>Ciphers</h3>
+<div class="cgroup" data-list="ciphers"></div>
+<h3>MACs</h3>
+<div class="cgroup" data-list="macs"></div>
+</div>
+<div data-pane="sys-cert">
+<p id="sys-cert-now"></p>
+<p class="dim">con-ng connects only to a device that shows the certificate accepted here. If it shows another one, nobody can open the system until an administrator has looked at it.</p>
+</div>
+<div data-pane="sys-logs">
+<p><button type="button" class="plain" id="sys-log-read">Read the log</button></p>
+<label class="check"><input type="checkbox" name="sys_log"> Keep a log of this system</label>
+<p class="dim" data-needs="alerts">Alert when a line from the system holds one of these (case ignored; up to 16):</p>
+<input type="hidden" name="sys_alerts" data-needs="alerts"><div class="listedit" data-needs="alerts" data-name="sys_alerts" data-max="16" data-placeholder="%SYS-2-"></div>
+<p class="dim" data-needs="alerts">Such a line is recorded in the activity record and the unit's log, and reaches whatever the unit forwards those to. It puts no mark on the tile.</p>
+</div>
+</div>
+<p class="error" id="sys-form-error" role="alert" hidden></p>
+<div class="actions"><button type="submit">Save</button><button type="button" class="plain" id="sys-cancel">Cancel</button><span class="grow"></span><button type="button" class="plain danger" id="sys-delete">Remove this system</button></div>
+</form>
+</div>
+<div data-pane="usb" id="usb" data-needs="usb-consoles">
+<p class="error" id="usb-error" role="alert" hidden></p>
+<p class="note" id="usb-done" role="status" data-seen hidden></p>
+<p class="dim">Devices with a USB console port, and USB serial cables, plugged into this unit: each is shown as a port, USB-1 to USB-16, to the users given it (Users). A new one stays closed until you set it up here.</p>
+<p class="dim">Where a device has an RJ45 console port too, that one is better: when a device powered by itself loses power, its USB port goes with it, and its first boot messages can be missed.</p>
+<div class="note" id="usb-mship" hidden>Mothership does not see these. Show them there?
+<span class="dim">People on mothership who may use this unit's ports can then open these too, and type on them.</span>
+<button type="button" class="small" id="usb-mship-yes">Show them</button> <button type="button" class="plain small" id="usb-mship-no">No</button></div>
+<h3>New adapters <button type="button" class="plain small" id="usb-again">Look again</button></h3>
+<div id="usb-new"></div>
+<p class="note" id="usb-ignored" hidden></p>
+<h3>Ports <span class="dim" id="usb-count"></span></h3>
+<p class="dim">Unplugged, a port keeps its name, settings, rights and log until you forget it. Without a usable serial number an adapter is recognized by its socket: always plug it into the same one.</p>
+<table class="users"><thead><tr><th>Port</th><th>Name</th><th>Adapter</th><th>State</th><th></th></tr></thead><tbody id="usb-ports"></tbody></table>
+</div>
+<div data-pane="recovery" id="recovery" data-needs="recovery-tftp">
+<p class="trial" id="rec-banner" hidden role="status"></p>
+<p class="dim">Images for devices being rescued, and the configurations they save, in a store of their own (on the log card, or on the internal USB drive).</p>
+<form id="rec-form" autocomplete="off">
+<label class="check"><input type="checkbox" name="rec_enabled"> Serve files by TFTP</label>
+<fieldset><legend>Listen on</legend>
+<label class="check"><input type="checkbox" name="rec_eth0"> eth0 (the top socket)</label>
+<label class="check"><input type="checkbox" name="rec_eth1"> eth1</label>
+<p class="dim" data-needs="joined">While the two are bonded (Network, General tab), eth0 stands for both, and with eth1 alone the store is served nowhere.</p>
+</fieldset>
+<h3>Files</h3>
+<label>Upload a file <input type="file" id="rec-upload-file"></label>
+<p class="error" id="rec-file-error" role="alert" hidden></p>
+<div class="actions"><button type="button" id="rec-upload" disabled>Upload</button><span class="dim" id="rec-file-note" role="status"></span></div>
+<p class="dim" id="rec-usage" role="status"></p>
+<table class="users"><thead><tr><th>Name</th><th>Size</th><th>Date</th><th></th></tr></thead><tbody id="rec-files"></tbody></table>
+<h3>More settings</h3>
+<label>Size of the store in MiB <span class="dim">(16 to 4096)</span><input name="rec_cap" type="number" min="16" max="4096"></label>
+<label class="check"><input type="checkbox" name="rec_slow"> Slow clients (old boot loaders)</label>
+<label class="check"><input type="checkbox" name="rec_upload"> Allow TFTP upload (no password: anyone who can reach it can write)</label>
+<label class="check"><input type="checkbox" name="rec_sftp"> Allow scp/sftp for devices (account: recovery)</label>
+<div id="rec-account" hidden>
+<label>Password of the account recovery <span class="dim" id="rec-pw-state"></span><input name="rec_password" type="password" autocomplete="new-password"></label>
+<label>SSH keys of the account <span class="dim">(public keys, one a line)</span><textarea name="rec_keys" rows="3" spellcheck="false"></textarea></label>
+</div>
+<p class="error" id="rec-error" role="alert" hidden></p>
+<div class="actions"><button type="submit">Save</button><span class="dim" id="rec-state" role="status"></span></div>
+</form>
+</div>
+<div data-pane="alerts" id="alert-setup" data-needs="snapshots|snmp-traps">
+<p class="dim" data-needs="network">Alerts also go to the syslog server: Settings, Network, General.</p>
+<div data-tabs>
+<div class="tabbar"><button data-tab="automation" data-needs="snapshots"></button><button data-tab="snmp" data-needs="snmp-traps">SNMP traps</button></div>
+<div data-pane="automation" id="automation" data-needs="snapshots">
+<h3 id="auto-name"></h3>
+<p class="dim">When a port or a system shows one of its alert texts, the unit keeps what it showed just before and after, and who was connected. Nothing is sent to the device. Open one from the alert, or in the port's log.</p>
+<form id="auto-form" autocomplete="off">
+<label class="check"><input type="checkbox" name="snap_on"> Keep snapshots, for every port that has alert texts and keeps a log</label>
+<div class="row2"><label>Lines before the alert <span class="dim">(10 to 500)</span><input name="snap_lines" type="number" min="10" max="500"></label><label>Seconds after it <span class="dim">(10 to 600)</span><input name="snap_seconds" type="number" min="10" max="600"></label></div>
+<label>Snapshots kept <span class="dim">(10 to 200; past that the port with the most loses its oldest)</span><input name="snap_keep" type="number" min="10" max="200"></label>
+<p class="dim" id="auto-reach"></p>
+<p class="dim">They hold what the device showed, also passwords it echoed. They are not removed by age, as the log's days are.</p>
+<p class="dim" id="auto-state" role="status"></p>
+<p class="error" id="auto-error" role="alert" hidden></p>
+<div class="actions"><button type="submit">Save</button></div>
+</form>
+</div>
+<div data-pane="snmp" id="snmp" data-needs="snmp-traps">
+<p class="dim">Tells a monitoring system of the unit's events. Send only: there is no SNMP agent and nothing listens. SNMPv3 with authentication (SHA-512) and privacy (AES-256).</p>
+<form id="snmp-form" autocomplete="off">
+<label class="check"><input type="checkbox" name="snmp_on"> Send SNMP traps</label>
+<p class="dim">Receivers, up to 3: an address or name, with :port if not 162.</p>
+<input type="hidden" name="snmp_receivers"><div class="listedit" data-name="snmp_receivers" data-max="3" data-placeholder="192.0.2.5"></div>
+<fieldset><legend>Send a trap for</legend>
+<label class="check"><input type="checkbox" name="snmp_start"> The service or the unit started</label>
+<label class="check"><input type="checkbox" name="snmp_link"> The link to the mothership</label>
+<label class="check"><input type="checkbox" name="snmp_login"> A login refused</label>
+<label class="check"><input type="checkbox" name="snmp_alert"> Port and unit alerts <span class="dim">(the text a device sent goes with it)</span></label>
+<label class="check"><input type="checkbox" name="snmp_logcard"> The log card put in or released</label>
+<label class="check"><input type="checkbox" name="snmp_temperature"> Temperature</label>
+</fieldset>
+<label>User <span class="dim">(SNMPv3)</span><input name="snmp_user" maxlength="32" spellcheck="false" autocapitalize="none"></label>
+<label>Authentication password <span class="dim">(SHA-512; 12 to 64 characters)</span><input type="password" name="snmp_auth" maxlength="64" autocomplete="new-password"></label>
+<label>Privacy password <span class="dim">(AES-256; 12 to 64 characters, not the same)</span><input type="password" name="snmp_priv" maxlength="64" autocomplete="new-password"></label>
+<p class="dim" id="snmp-keys"></p>
+<p>Engine ID, for the receiver's user: <code id="snmp-engine"></code></p>
+<p class="dim" id="snmp-state" role="status"></p>
+<p class="error" id="snmp-error" role="alert" hidden></p>
+<div class="actions"><button type="submit">Save</button> <button type="button" class="plain" id="snmp-test">Send a test trap</button></div>
+</form>
+</div>
+</div>
+</div>
+<div data-pane="mothership" id="mothership" data-needs="mothership">
+<p id="mship-state" class="dim"></p>
+<dl id="mship-detail" hidden></dl>
+<ul id="mship-links"></ul>
+<p class="error" id="mship-error" role="alert" hidden></p>
+<p class="note" id="mship-note" data-seen hidden></p>
+<form id="mship-join" hidden autocomplete="off">
+<p class="dim">Join a mothership: on mothership, add this unit; it shows the address, the one-use join code (good for 24 hours) and its CA's fingerprint.</p>
+<label>Mothership's address <span class="dim">(name or address, :port if not 7022)</span><input id="mship-address" placeholder="192.0.2.10" spellcheck="false" autocomplete="off"></label>
+<label>This unit's name there<input id="mship-name" spellcheck="false" autocomplete="off"></label>
+<label>Join code<input id="mship-code" spellcheck="false" autocomplete="off"></label>
+<label>CA fingerprint<input id="mship-fingerprint" spellcheck="false" autocomplete="off"></label>
+<label class="check"><input type="checkbox" id="mship-internet"> This unit reaches mothership over the Internet</label>
+<fieldset data-needs="usb-consoles"><legend>Show USB consoles on mothership?</legend>
+<label class="check"><input type="radio" name="mship-usb" value="yes" autocomplete="off"> Yes <span class="dim">(people on mothership who may use this unit's ports can then open these too, and type on them)</span></label>
+<label class="check"><input type="radio" name="mship-usb" value="no" autocomplete="off"> No</label>
+</fieldset>
+<div class="actions"><button type="submit" id="mship-join-go">Join</button></div>
+</form>
+<div id="mship-joined" hidden>
+<label class="check"><input type="checkbox" id="mship-internet-on"> This unit reaches mothership over the Internet <span class="dim">(saved at once; the link is made again within 10 seconds)</span></label>
+<div class="actions"><button type="button" class="plain" id="mship-leave">Leave</button></div>
+</div>
+<details id="mship-may"><summary id="mship-may-title">Before you join: what mothership may do</summary>
+<p class="dim">Set here only: mothership cannot change it, whoever it acts for.</p>
+<label>Ports <span class="dim">(watch: see the output; use: type as well; manage: port settings, alerts and sessions as well)</span><select id="mship-pol-ports"><option value="">default (use)</option><option value="none">none</option><option value="watch">watch</option><option value="use">use</option><option value="manage">manage</option></select></label>
+<div data-needs="mship-systems">
+<label>Defined systems <span class="dim">(NET-A to NET-P)</span><select id="mship-sys"><option value="">default (none)</option><option value="none">none</option><option value="watch">watch</option><option value="use">use</option><option value="manage">manage</option></select></label>
+<p class="dim">none: mothership does not see them. watch: listed, output visible. use: typing too. manage: also addresses and full activity. From watch on, this unit logs in with the saved login; mothership never gets it.</p>
+</div>
+<label hidden>Shell<select id="mship-pol-shell"><option value="">default</option><option value="off">off</option><option value="on">on</option></select></label>
+<label hidden>Settings restore from mothership<select id="mship-pol-restore"><option value="">default (off)</option><option value="off">off</option><option value="on">on</option></select></label>
+<div id="mship-switches" hidden>
+<label class="check" data-needs="usb-consoles"><input type="checkbox" id="mship-usb"> Show USB consoles on mothership <span class="dim">(people on mothership who may use this unit's ports can then open these too, and type on them; each is shown only while it is plugged in and working)</span></label>
+<label class="check"><input type="checkbox" id="mship-restart"> Mothership may restart this unit <span class="dim">(never a shutdown)</span></label>
+<p class="note" id="mship-restart-why" hidden></p>
+<label>Updates of con-ng <span class="dim">(brought by mothership)</span><select id="mship-take"><option value="off">off</option><option value="once">once: one update, then off by itself</option><option value="on">on</option></select></label>
+<p class="note" id="mship-take-why" hidden></p>
+<p>While this is on, whoever controls mothership can replace all software on this unit, and so gets everything on it: passwords, keys and all ports. Best leave it off, and choose "once" when an update is due.</p>
+<p class="dim">Off by default, and off again after a leave or a join.</p>
+</div>
+<p class="dim" id="mship-pol-note"></p>
+<div class="actions"><button type="button" id="mship-pol-save">Save</button></div>
+</details>
+<fieldset id="mship-users" hidden><legend>People from mothership may log in on this unit</legend>
+<label>With their name and password, or SSH key, from mothership; also while mothership is not reached<select id="mship-users-level"><option value="off">Off</option><option value="ordinary">Ordinary users only</option><option value="administrators">Administrators too</option></select></label>
+<p class="note" id="mship-users-full" hidden>Whoever controls mothership then has full control of this unit. Every administrator of this unit's branch there becomes root here, and can read the password hashes of all people in the list. Removing one of them there does not undo what he set up here.</p>
+<label class="check" id="mship-users-ask" hidden><input type="checkbox" id="mship-users-same"> <span>I have compared the fingerprint of the CA with the one that mothership shows, and it is the same: <code id="mship-users-ca"></code></span></label>
+<div id="mship-users-state" class="dim"></div>
+<p class="dim">This unit's own users come first: one from mothership with the name of one of them is not used. Off again after a leave or a join.</p>
+<div class="actions"><button type="button" id="mship-users-save">Save</button></div>
+</fieldset>
+<p class="dim">On the unit: <code><span data-needs="doas">doas </span>con-mothership</code> with <code>join</code>, <code>status</code>, <code>leave</code> or <code>policy</code>.</p>
+</div>
+<div data-pane="crypto" id="crypto" data-needs="crypto">
+<p class="dim">Which algorithms the unit offers. <b>PQ</b>: post-quantum (each a hybrid with a classic one, so it is no weaker than that one). The strongest comes first; a client takes the first it also has. This browser's connection: <span id="crypto-this"></span>.</p>
+<div class="actions"><button type="button" class="plain" id="crypto-pq">Post-quantum only</button> <button type="button" class="plain" id="crypto-default">The defaults</button></div>
+<div data-tabs>
+<div class="tabbar"><button data-tab="tls">Web UI (TLS)</button><button data-tab="ssh">SSH</button></div>
+<div data-pane="tls">
+<p class="dim">This page's certificate: <code>con-cert show</code> and <code>con-cert install</code> on the unit (user guide, section 8).</p>
+<label class="check"><input type="checkbox" checked disabled> TLS 1.3</label>
+<label class="check"><input type="checkbox" id="crypto-tls12"> TLS 1.2 as well <span class="dim">(older clients; AES-GCM with ECDHE only; post-quantum groups are TLS 1.3's)</span></label>
+<div class="cgroup" id="crypto-tls_groups"></div>
+<div class="cgroup" id="crypto-tls_ciphers"></div>
+<p class="dim">The ciphers hold for TLS 1.3 and, if it is on, TLS 1.2. AES with GCM only; ChaCha20 is never offered.</p>
+</div>
+<div data-pane="ssh">
+<p class="dim">Port 22 and the device ports.</p>
+<div class="cgroup" id="crypto-ssh_kex"></div>
+<div class="cgroup" id="crypto-ssh_ciphers"></div>
+<div class="cgroup" id="crypto-ssh_macs"></div>
+<p class="dim">Host key: Ed25519 (the only one this SSH server has). The device ports' SSH takes a change at its next connection, port 22 within seconds.</p>
+</div>
+</div>
+<ul class="warn" id="crypto-warn"></ul>
+<p class="error" id="crypto-error" role="alert" hidden></p>
+<p class="note" id="crypto-note" data-seen hidden></p>
+<div class="actions"><button type="button" id="crypto-save">Save</button></div>
+<p class="dim">Locked out? On the serial console: <code><span data-needs="doas">doas </span>con-crypto default</code>.</p>
+</div>
+<div data-pane="backup" id="backup" data-needs="backup">
+<p class="error" id="backup-error" role="alert" hidden></p>
+<p>A backup holds the users (with their password hashes and SSH keys), the port and network settings, the login notice, and the web certificate with its private key: keep it somewhere safe.</p>
+<p><a class="button" href="/api/settings/backup">Download a backup</a></p>
+<label>Restore a backup <input type="file" id="backup-file" accept=".gz,application/gzip"></label>
+<p class="dim" id="backup-choices-text"><b>Defined systems<span data-needs="usb-consoles"> and USB consoles</span> are not restored unless ticked.</b> Leave these off unless you need them. They bring back old settings and old access rights. If another device has been connected under the same number since the backup, people could reach one they should not. After restoring, check who has access<span data-needs="usb-consoles">, and for USB consoles which adapter is plugged in where</span>.</p>
+<fieldset id="backup-systems" data-needs="systems" aria-describedby="backup-choices-text"><legend>Defined systems</legend>
+<label><input type="checkbox" name="systems_settings" autocomplete="off" aria-describedby="backup-choices-text"> Settings</label>
+<label><input type="checkbox" name="systems_rights" autocomplete="off" aria-describedby="backup-choices-text"> Access rights</label></fieldset>
+<fieldset id="backup-usb" data-needs="usb-consoles" aria-describedby="backup-choices-text"><legend>USB consoles</legend>
+<label><input type="checkbox" name="usb_settings" autocomplete="off" aria-describedby="backup-choices-text"> Settings</label>
+<label><input type="checkbox" name="usb_rights" autocomplete="off" aria-describedby="backup-choices-text"> Access rights</label></fieldset>
+<div class="actions"><button type="button" id="backup-restore" disabled>Restore</button></div>
+<p class="note" id="backup-note" data-seen hidden></p>
+<p class="dim">After a restore the service starts again with those settings; network settings in it are applied with rollback (confirm them within the rollback time). <span data-needs="logcard">Copies are also kept on the log card whenever the settings change (con-settings on the unit).</span></p>
+<fieldset data-needs="offbox-backup"><legend>Copies on a server</legend>
+<form id="ob-form" autocomplete="off">
+<p class="dim">The same backup of this unit's own settings, sent to a server on a schedule or on demand. It is not encrypted at the server: use a folder only you can read.</p>
+<details><summary>What it leaves out</summary><p class="dim" id="ob-leftout"></p></details>
+<div class="row2">
+<label>Server <span class="dim">(address or name)</span><input name="host" maxlength="253"></label>
+<label>TCP port <input name="port" type="number" min="1" max="65535"></label>
+<label>User <input name="user" maxlength="64" autocomplete="off"></label>
+</div>
+<div class="row2">
+<label>Folder <span class="dim">(empty: where the login starts)</span><input name="dir" maxlength="200"></label>
+<label>By <select name="method"><option value="sftp">SFTP</option><option value="scp">SCP</option></select></label>
+</div>
+<div class="row2"><label>Password at the server <span class="dim" id="ob-pw-state"></span><input name="ob_password" type="password" autocomplete="new-password"></label>
+<div class="actions"><button type="button" class="plain" id="ob-pw-forget">Forget it</button></div></div>
+<p>Or a key of the unit's own (ECDSA P-384), for the server's authorized_keys: <code id="ob-public">none made</code></p>
+<div class="actions"><button type="button" class="plain" id="ob-key-make">Make a key</button><button type="button" class="plain" id="ob-key-remove">Remove the key</button></div>
+<p>Host key: <span id="ob-hostkey">none accepted</span> <button type="button" class="plain" id="ob-fetch">Fetch it</button></p>
+<div class="row2">
+<label>When <select name="schedule"><option value="off">on demand only</option><option value="daily">every day</option><option value="weekly">every week</option></select></label>
+<label id="ob-day">On<select name="weekday"><option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option></select></label>
+<label id="ob-at">At <span class="dim">(HH:MM, the unit's clock: UTC)</span><input name="at" maxlength="5" placeholder="02:30"></label>
+<label>Copies to keep <span class="dim">(1-100)</span><input name="keep" type="number" min="1" max="100"></label>
+</div>
+<p class="error" id="ob-error" role="alert" hidden></p>
+<div class="actions"><button type="submit">Save</button><span class="dim" id="ob-state" role="status"></span></div>
+</form>
+<p><button type="button" id="ob-run">Send a copy now</button> <span id="ob-last" role="status"></span></p>
+</fieldset>
+</div>
+<div data-pane="update" id="update" data-needs="update">
+<p id="up-state" role="status"></p>
+<p class="dim">A release is a kernel and a system image, written to the bank that is not running; the settings are not touched. Copy both SHA-256 from one release's manifest (both are needed even to write one of the two again), got from where you trust it: the unit checks that the file is the one with that sum, not who made it.</p>
+<div id="up-mship" hidden>
+<p id="up-mship-state" role="status"></p>
+<p><button type="button" class="plain" id="up-mship-drop">Drop the update from mothership</button></p>
+</div>
+<p class="error" id="up-error" role="alert" hidden></p>
+<form id="up-form" autocomplete="off">
+<label>Kernel file <span class="dim" id="up-kernel-state"></span><input type="file" name="kernel"></label>
+<label>Its SHA-256 <input name="kernel_sha256" maxlength="64" spellcheck="false"></label>
+<label>System file (rootfs) <span class="dim" id="up-rootfs-state"></span><input type="file" name="rootfs"></label>
+<label>Its SHA-256 <input name="rootfs_sha256" maxlength="64" spellcheck="false"></label>
+<div class="actions"><button type="submit" id="up-write">Write to the other bank</button><span class="dim" id="up-note" role="status"></span></div>
+</form>
+<p>Then <button type="button" id="up-restart" disabled>Restart into the other bank</button></p>
+<p class="dim">A restart ends every session and stops the port logs for a few minutes. If the new system does not come up, the boot loader starts the present one again by itself after four starts that nothing confirmed.</p>
+<div id="up-back" hidden><button type="button" class="plain" id="up-back-go" hidden>Go back: restart into the other bank</button> <span class="dim" id="up-back-why" role="status"></span></div>
+</div>
+<div data-pane="update-image" id="update-image" data-needs="update-image">
+<p id="fw-state" role="status"></p>
+<p id="fw-drive" class="dim"></p>
+<p class="error" id="fw-doubt" role="alert" hidden></p>
+<div id="fw-mship" hidden>
+<p id="fw-mship-state" role="status"></p>
+<p><button type="button" class="plain" id="fw-mship-drop">Drop the update from mothership</button></p>
+</div>
+<p class="dim">An update is one file, image.bin. Take it, and its SHA-256, only from where you trust it: the unit checks that the file is whole, that it is the one with that sum and that it is an Opengear image of con-ng, not who made it.</p>
+<p class="error" id="fw-error" role="alert" hidden></p>
+<form id="fw-form" autocomplete="off">
+<label>Image (image.bin) <input type="file" name="image"></label>
+<label>Its SHA-256 <input name="image_sha256" maxlength="64" spellcheck="false"></label>
+<div class="actions"><button type="submit" id="fw-send">Send and check</button><span class="dim" id="fw-note" role="status"></span></div>
+</form>
+<p class="dim">Sending changes nothing in the flash, and nobody's session ends.</p>
+<p id="fw-ready"></p>
+<div class="actions"><button type="button" id="fw-try" hidden>Restart into it once</button> <button type="button" id="fw-write" disabled>Write to the flash and restart</button></div>
+<p class="dim">Writing ends every session, and this page is gone for about five minutes. The power must stay on: the boot loader starts the flash's image alone, and one half written needs the network recovery (the Erase button held at power-on). The settings are not touched.</p>
+</div>
+<div data-pane="ups" id="ups" data-needs="ups">
+<p class="dim">A UPS over the network: a NUT server (upsd), as many NAS and Linux servers run it, says how the UPS is. The unit only reads: it never sends a command to the UPS.</p>
+<div class="note" id="ups-down" hidden><span id="ups-down-text" role="status"></span> <button type="button" id="ups-stop" hidden>Stop the shutdown</button><button type="button" id="ups-allow" hidden>Allow it again</button></div>
+<ul class="note" id="ups-warn" hidden></ul>
+<form id="ups-form" autocomplete="off">
+<fieldset><legend>UPS 1</legend>
+<label class="check"><input type="checkbox" name="u1_on"> Follow this UPS</label>
+<div id="ups-more-1">
+<div class="row2"><label>NUT server <span class="dim">(address or name)</span><input name="u1_server" maxlength="253" autocomplete="off" spellcheck="false"></label><label>TCP port<input name="u1_port" type="number" min="1" max="65535"></label></div>
+<div class="row2"><label>The UPS's name there<input name="u1_name" maxlength="63" autocomplete="off" spellcheck="false"></label><label>Link<select name="u1_link"><option value="tls">encrypted (TLS)</option><option value="clear">in clear</option></select></label></div>
+<label class="check"><input type="checkbox" name="u1_feeds"> It feeds this unit</label>
+<div class="row2"><label>User <span class="dim">(optional)</span><input name="u1_user" maxlength="63" autocomplete="off" spellcheck="false"></label><label>Password <span class="dim" id="ups-pw-1"></span><input name="u1_password" type="password" maxlength="128" autocomplete="new-password"></label></div>
+<label class="check" id="ups-clear-1"><input type="checkbox" name="u1_clear_password"> The password may be sent over a link in clear</label>
+<p id="ups-state-1" role="status"></p>
+<p class="dim" id="ups-test-1" role="status"></p>
+<div class="actions"><button type="button" class="plain" id="ups-try-1">Test</button> <span class="dim" id="ups-first-1" hidden>Save first: the test uses the saved setting.</span> <button type="button" id="ups-accept-1" hidden>Accept this certificate</button> <button type="button" class="plain" id="ups-forget-1" hidden>Forget the password</button></div>
+</div>
+</fieldset>
+<fieldset><legend>UPS 2</legend>
+<label class="check"><input type="checkbox" name="u2_on"> Follow a second UPS: that of the other power supply, not another server for the same one</label>
+<div id="ups-more-2">
+<div class="row2"><label>NUT server <span class="dim">(address or name)</span><input name="u2_server" maxlength="253" autocomplete="off" spellcheck="false"></label><label>TCP port<input name="u2_port" type="number" min="1" max="65535"></label></div>
+<div class="row2"><label>The UPS's name there<input name="u2_name" maxlength="63" autocomplete="off" spellcheck="false"></label><label>Link<select name="u2_link"><option value="tls">encrypted (TLS)</option><option value="clear">in clear</option></select></label></div>
+<label class="check"><input type="checkbox" name="u2_feeds"> It feeds this unit</label>
+<div class="row2"><label>User <span class="dim">(optional)</span><input name="u2_user" maxlength="63" autocomplete="off" spellcheck="false"></label><label>Password <span class="dim" id="ups-pw-2"></span><input name="u2_password" type="password" maxlength="128" autocomplete="new-password"></label></div>
+<label class="check" id="ups-clear-2"><input type="checkbox" name="u2_clear_password"> The password may be sent over a link in clear</label>
+<p id="ups-state-2" role="status"></p>
+<p class="dim" id="ups-test-2" role="status"></p>
+<div class="actions"><button type="button" class="plain" id="ups-try-2">Test</button> <span class="dim" id="ups-first-2" hidden>Save first: the test uses the saved setting.</span> <button type="button" id="ups-accept-2" hidden>Accept this certificate</button> <button type="button" class="plain" id="ups-forget-2" hidden>Forget the password</button></div>
+</div>
+</fieldset>
+<div id="ups-rest">
+<p class="dim">The user is only needed so that the server waits for this unit before it cuts the power. Reading needs none, and the unit logs in only with the safe shutdown on. The server waits 15 seconds by default and this unit takes up to 90 to shut down: raise HOSTSYNC there. The password is kept encrypted with the unit's master key, or not at all.</p>
+<fieldset><legend>Alerts</legend>
+<label class="check"><input type="checkbox" name="al_battery"> On battery</label>
+<label class="check"><input type="checkbox" name="al_mains"> Back on mains</label>
+<label class="check"><input type="checkbox" name="al_low"> Battery low</label>
+<label class="check"><input type="checkbox" name="al_replace"> Battery to be replaced</label>
+<label class="check"><input type="checkbox" name="al_overload"> Overload</label>
+<label class="check"><input type="checkbox" name="al_silent"> The server does not answer</label>
+<label class="check"><input type="checkbox" name="al_answers"> It answers again</label>
+<p class="dim">"Battery low" is told when the server says so, or at one of these (0: not by it):</p>
+<div class="row2"><label>Percent left<input name="alert_percent" type="number" min="0" max="95"></label><label>Minutes left<input name="alert_minutes" type="number" min="0" max="240"></label></div>
+<p class="dim">Of each UPS at most seven alerts at once, then one an hour.</p>
+</fieldset>
+<fieldset><legend>Safe shutdown</legend>
+<label class="check"><input type="checkbox" name="shutdown"> Shut the unit down when the battery is low</label>
+<p class="dim">Off, the unit stays on to the end: it is there for the outage. On, it shuts down when every UPS that feeds it is on battery and its server says that the battery is low.</p>
+<div id="ups-when">
+<p class="dim">If you choose percent or minutes, those count too (0: not chosen):</p>
+<div class="row2"><label>Percent left<input name="percent" type="number" min="0" max="95"></label><label>Minutes left<input name="minutes" type="number" min="0" max="240"></label></div>
+<label>Seconds to wait before it <span class="dim">(30 to 600; mains back calls it off)</span><input name="wait" type="number" min="30" max="600"></label>
+<label class="check"><input type="checkbox" name="again"> Start again after 30 minutes <span class="dim">(only after a shutdown by the UPS, at most 3 times until the mains was back)</span></label>
+<p class="dim" id="ups-after"></p>
+<p class="dim">If the unit loses contact with the server before the battery is low, it stays on: in an outage the network often goes first, and then the consoles are needed.</p>
+</div>
+</fieldset>
+</div>
+<p class="dim" id="ups-saved" role="status"></p>
+<p class="error" id="ups-error" role="alert" hidden></p>
+<div class="actions"><button type="submit">Save</button></div>
+</form>
+</div>
+<div data-pane="power" id="power" data-needs="power|panel">
+<p class="error" id="pw-error" role="alert" hidden></p>
+<p class="note" id="pw-note" role="status" hidden></p>
+<fieldset data-needs="power"><legend>Restart</legend>
+<p class="dim">Every session ends, on the ports too, and the unit starts again. It is back in a few minutes. Not while an update is written, a card or drive is prepared or settings are restored: the unit then says so.</p>
+<div class="actions"><button type="button" id="pw-restart">Restart the unit</button></div>
+</fieldset>
+<fieldset data-needs="power"><legend>Shut down</legend>
+<p><strong>The unit does not come back by itself.</strong> Someone must unplug its power and plug it in again. For moving it or taking it out of use.</p>
+<p class="dim">Every session ends, settings and logs are saved and the drives are put away. The unit's serial console <span data-needs="!erase-button">and its front panel say</span><span data-needs="erase-button">says</span> when it is safe to unplug; this page cannot, as the network is off by then.</p>
+<label>The unit's name, to confirm <span class="dim">(<span id="pw-name"></span>)</span><input id="pw-typed" maxlength="253" autocomplete="off" spellcheck="false"></label>
+<div class="actions"><button type="button" id="pw-shutdown" disabled>Shut the unit down</button></div>
+</fieldset>
+<fieldset data-needs="panel"><legend><span data-needs="!erase-button">Front panel</span><span data-needs="erase-button">Erase button</span></legend>
+<p class="error" id="fp-error" role="alert" hidden></p>
+<label class="check"><input type="checkbox" id="fp-factory-reset"> <span data-needs="!erase-button">Front panel</span><span data-needs="erase-button">Erase button</span>: factory reset allowed <span class="dim" data-needs="!erase-button">(its "Factory reset?" screen, SELECT held 5 seconds; the log card is not wiped: the port logs, the copies of the settings and the recovery store stay on it, until con-logcard format)</span><span class="dim" data-needs="erase-button">(the Erase button: pressed once, let go, then pressed again within 30 seconds, held for 10 and let go)</span></label>
+<label class="check" data-needs="!erase-button"><input type="checkbox" id="fp-reset-users"> Front panel: reset users allowed <span class="dim">(its "Reset users?" screen: every user removed, admin / admin back; an outside password check stays set, and its server decides while it answers)</span></label>
+<label class="check" data-needs="!erase-button"><input type="checkbox" id="fp-restart"> Front panel: restart allowed <span class="dim">(its "Restart?" screen, SELECT held 5 seconds)</span></label>
+<p class="dim"><span data-needs="!erase-button">Turned off, that screen says it is disabled by the administrator and SELECT does nothing there. The panel is the way back in when every password is lost: with Reset users off (above all with both off), keep a backup or root's SSH key. eth0 / eth1 to DHCP always work. These settings are in the backup; a factory reset turns them all on again.</span><span data-needs="erase-button">Turned off, a press of the button is logged and does nothing. The button is the way back in when every password is lost: with it off, keep a backup. This setting is in the backup; a factory reset turns it on again. The button held while the unit is powered on or restarts starts the boot loader's own network recovery: this does not change it.</span> <span class="dim" id="fp-state" role="status"></span></p>
+</fieldset>
+</div>
+</div>
+</aside>
+
+</body>
+</html>

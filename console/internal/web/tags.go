@@ -35,8 +35,8 @@ import (
 
 // DefaultUplinkSocket is where con-uplink takes the console service's requests to the
 // primary (its default for -uplink-socket as well): in the directory S70console makes for
-// the service's account.
-const DefaultUplinkSocket = "/run/con-ng/console/uplink.sock"
+// con-uplink's account.
+const DefaultUplinkSocket = "/run/con-ng/uplink/uplink.sock"
 
 // What is copied from packages this program does not link (link, uplink): con-uplink's
 // test pins each to its original.
@@ -122,6 +122,9 @@ type tagCache struct {
 // enrolled says whether the unit is enrolled with a mothership (con-uplink's mothership.json
 // is in the state directory), as the Mothership panel decides it.
 func (s *Server) enrolled() bool {
+	if s.UplinkAccount != nil && s.UplinkAccount.leaving() {
+		return false
+	}
 	_, err := os.Lstat(filepath.Join(s.NetDir, joinedFile))
 	return !os.IsNotExist(err)
 }
@@ -281,7 +284,7 @@ func (s *Server) getTags(w http.ResponseWriter, r *http.Request, user string) {
 		fail(w, http.StatusNotFound, "the unit is not enrolled with a mothership")
 		return
 	}
-	for n := 1; n <= len(s.Hubs); n++ {
+	for n := 1; n <= s.Hubs.Serial(); n++ { // tags are the serial ports'
 		if s.mayWatch(user, n) {
 			writeJSON(w, http.StatusOK, map[string]any{"version": ut.version, "tags": ut.list})
 			return
@@ -317,9 +320,14 @@ func (s *Server) setPortTags(w http.ResponseWriter, r *http.Request, user string
 	if !decodeN(w, r, &req, maxTagsBody) {
 		return
 	}
-	if req.Tags == nil {
-		req.Tags = []uint16{}
+	// Each once, where it is first named: a request has room for hundreds of repeats.
+	tags := []uint16{}
+	for _, id := range req.Tags {
+		if !slices.Contains(tags, id) {
+			tags = append(tags, id)
+		}
 	}
+	req.Tags = tags
 	if !s.tagAskMu.TryLock() {
 		fail(w, http.StatusServiceUnavailable, "busy: another tag change is on its way to mothership; try again in a moment")
 		return
@@ -354,12 +362,12 @@ func (s *Server) setPortTags(w http.ResponseWriter, r *http.Request, user string
 	if len(names) == 0 {
 		names = []string{"none"}
 	}
-	s.record(r, user, fmt.Sprintf("port %d tags set through mothership: %s", n, strings.Join(names, ", ")))
+	s.recordChange(r, user, fmt.Sprintf("port %d tags set through mothership: %s", n, strings.Join(names, ", ")), n)
 	writeJSON(w, http.StatusOK, map[string]string{"message": "mothership took the change: the port's tags change when the unit receives its new database, within seconds"})
 }
 
 // askUplink sends req to con-uplink's socket and gives its answer. The socket must be
-// con-uplink's, which runs as this service's account. The caller sends one at a time:
+// con-uplink's account's (UplinkAccount; this service's without one). The caller sends one at a time:
 // con-uplink answers each within 5 s, so none waits its turn there past this one's limit
 // (and a request given up is not sent).
 func (s *Server) askUplink(req UplinkRequest) (UplinkReply, error) {
@@ -372,7 +380,11 @@ func (s *Server) askUplink(req UplinkRequest) (UplinkReply, error) {
 		return UplinkReply{}, err
 	}
 	defer c.Close()
-	if uid, err := unixsock.PeerUID(c); err != nil || uid != uint32(os.Geteuid()) {
+	want := uint32(os.Geteuid())
+	if s.UplinkAccount != nil {
+		want = s.UplinkAccount.UID
+	}
+	if uid, err := unixsock.PeerUID(c); err != nil || uid != want {
 		return UplinkReply{}, errors.New("the uplink socket is not con-uplink's")
 	}
 	b, err := json.Marshal(req)

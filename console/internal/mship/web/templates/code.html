@@ -1,7 +1,7 @@
 {{template "head" "log in"}}
 <body class="login">
 <main>
-<img class="logo" src="/static/logo.svg" alt="" width="96" height="96">
+<img class="logo" src="{{static "/static/logo.svg"}}" alt="" width="96" height="96">
 <h1>Two-step login</h1>
 <form method="post" action="/login/code" autocomplete="off">
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}

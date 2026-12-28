@@ -17,6 +17,8 @@ drivers/net/ethernet/amd/au1000_eth.c
 drivers/ata/pata_platform.c
 drivers/i2c/busses/i2c-gpio.c
 drivers/rtc/rtc-max6900.c
+drivers/rtc/rtc-ds1307.c
+drivers/watchdog/softdog.c
 drivers/hwmon/ad7414.c
 drivers/misc/eeprom/at24.c
 drivers/mtd/maps/physmap-core.c

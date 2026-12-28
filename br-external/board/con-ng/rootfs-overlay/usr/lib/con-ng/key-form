@@ -1,0 +1,245 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Whether the logins con-ng stores for other devices are kept encrypted with the unit's master
+# key (con-key), or in clear. As root. The rule (docs/superpowers/specs/
+# 2026-12-24-master-key-design.md, section 6):
+#
+#   a con-ng image that cannot read encrypted logins can be started only while they are in clear.
+#
+# So they are encrypted once the other bank holds an image that reads them (or none that
+# starts), and put back in clear before an older one is made startable. The service's own
+# account changes the files (con-consoled reform), whether or not the service runs.
+#
+#   key-form look           at the start, after con-key create and after an update: looks at
+#                           the other bank and has the logins put in the form that follows
+#   key-form incoming BANK kernel|rootfs FILE
+#                           for con-update, before it makes what it has written startable: FILE is
+#                           the kernel image, or the system image's last 4096 bytes
+#   key-form boot BANK      for con-update boot: whether BANK may start with what is stored
+#   key-form encrypt        for con-key encrypt: look, and what came of it
+#
+# incoming and boot say why not, and end with 1: nothing may be made startable then.
+#
+# One lock, RUN/con-key.lock, covers a look, a change of form and the whole of a con-update,
+# which holds it already (CON_NG_KEY_LOCKED). What is left here for others, in RUN/key:
+#   form     "sealed" or "clear", then why it is clear, or why it is not sure that the other bank
+#            reads sealed ones. The service asks at each write.
+#   unread   the stored logins that the master key does not open, a line each (root's alone)
+# An image that can read them carries MARKER in its system, "reads-sealed-1" in the last 4096
+# bytes of its system image (con-update cannot mount an image before its first block is
+# there), and the flash driver's name in its kernel.
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+RUN=${CON_NG_RUN:-/run/con-ng}
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+ACCOUNT=${CON_NG_ACCOUNT-consoled}
+DEVDIR=${CON_NG_DEVDIR:-/dev}
+CMDLINE=${CON_NG_CMDLINE:-/proc/cmdline}
+MNT=${CON_NG_KEY_MNT:-/run/con-key.mnt}
+KERNELS=${CON_NG_KERNELS:-/var/lib/con-ng/bank-kernels} # HEADER yes|no: kernels looked into before
+MARKER=usr/lib/con-ng/reads-sealed-1
+DRIVER=x15-keyflash
+KEY=$RUN/key
+KEYWAIT=${CON_NG_KEY_WAIT:-60} # for the lock, seconds
+
+say() { echo "$*"; logger -t con-key "$*" 2> /dev/null; }
+hx() { hexdump -v -s "$2" -n "$3" -e '1/1 "%02x"' "$1" 2> /dev/null; }
+
+# kernel_reads FILE: yes or no: the kernel in the uImage FILE has the driver of the key's place in
+# the flash; none: no kernel. Unpacking one takes seconds: the answer is kept by the image's
+# header, which has the checksum of the rest.
+kernel_reads() {
+    h=$(hx "$1" 0 64)
+    case "$h" in 27051956*) ;; *) echo none; return ;; esac
+    known=$(sed -n "s/^$h //p" "$KERNELS" 2> /dev/null | tail -n 1)
+    case "$known" in yes | no) echo "$known"; return ;; esac
+    case "$(hx "$1" 31 1)" in 01) unpack="gunzip -c" ;; *) unpack=cat ;; esac
+    ans=no
+    head -c $((0x$(hx "$1" 12 4) + 64)) "$1" 2> /dev/null | tail -c +65 | $unpack 2> /dev/null | tr '\0' '\n' | LC_ALL=C grep -q "$DRIVER" && ans=yes
+    { tail -n 3 "$KERNELS"; echo "$h $ans"; } > "$KERNELS.new" 2> /dev/null && mv -f "$KERNELS.new" "$KERNELS" 2> /dev/null
+    echo $ans
+}
+
+# system_reads BANK: the same of the bank's system; unknown: something is there and cannot be looked
+# at. $version: which one it is.
+system_reads() {
+    version=
+    if [ "$1" = 1 ]; then d=$DEVDIR/sda1; else d=$DEVDIR/sda5; fi
+    if [ "$(hx "$d" 0 4)" = 68737173 ]; then fs=squashfs
+    elif [ "$(hx "$d" 1080 2)" = 53ef ]; then fs=ext2
+    else sys=none; return; fi
+    sys=unknown
+    mkdir -p "$MNT" && mount -t $fs -o ro "$d" "$MNT" 2> /dev/null || return
+    sys=none # (the stock firmware, or anything else that knows nothing of con-ng's settings)
+    for m in con-ng-root slc-ng-root slc16-root; do
+        [ -f "$MNT/etc/$m" ] && [ ! -L "$MNT/etc/$m" ] || continue
+        version=$(head -c 40 "$MNT/etc/$m" | head -n 1 | cut -d ' ' -f 1 | tr -cd '0-9A-Za-z._+-' | cut -c 1-24)
+        sys=no
+        [ ! -f "$MNT/$MARKER" ] || sys=yes
+        break
+    done
+    umount "$MNT" 2> /dev/null
+}
+
+# both KERNEL SYSTEM: what the two make together.
+both() {
+    case "$1/$2" in
+    none/* | */none) echo none ;;
+    no/* | */no) echo no ;;
+    yes/yes) echo yes ;;
+    *) echo unknown ;;
+    esac
+}
+
+# bank BANK: reads (yes, no, none: nothing of con-ng's that starts, unknown) and what it holds, in $holds.
+bank() {
+    system_reads "$1"
+    kern=none
+    [ "$sys" = none ] || if [ "$1" = 1 ]; then kern=$(kernel_reads "$DEVDIR/sda3"); else kern=$(kernel_reads "$DEVDIR/sda6"); fi
+    reads=$(both "$kern" "$sys")
+    holds="bank $1 holds ${version:-a con-ng system}"
+}
+
+key_word() { sed -n '1s/ .*//p' "$KEY/state" 2> /dev/null; }
+form() { sed -n 1p "$KEY/form" 2> /dev/null; }
+# unread_do: what to do about logins that cannot be read. The key is not lost because the chip could not be read once.
+unread_do() {
+    case "$(key_word)" in
+    unusable) echo "The master key cannot be read now, and may be again after a restart (con-key status)" ;;
+    *) echo "Enter them again, or remove them" ;;
+    esac
+}
+
+# put_form WORD WHY: the form wanted from now on, and every stored login put in it. 0: they are; 3: but for
+# those that the key does not open (RUN/key/unread); 1: not all, with the reason.
+put_form() {
+    mkdir -p "$KEY" && ( umask 022; printf '%s\n%s\n' "$1" "$2" > "$KEY/form.new" ) && mv -f "$KEY/form.new" "$KEY/form" ||
+        { echo "the form of the stored logins could not be set"; return 1; }
+    # No key, and nothing encrypted: nothing to change (and a start that does not wait for it).
+    if [ "$(key_word)" = none ] || [ ! -d "$STATE" ]; then rm -f "$KEY/unread"; return 0; fi
+    # shellcheck disable=SC2086
+    out=$("$BIN" -state "$STATE" -key-run "$RUN" ${ACCOUNT:+-user $ACCOUNT} reform 2> "$KEY/reform.err")
+    rc=$?
+    ( umask 077; printf '%s' "${out:+$out
+}" > "$KEY/unread.new" ) && mv -f "$KEY/unread.new" "$KEY/unread"
+    case $rc in
+    0 | 3) ;;
+    *) echo "the stored logins could not all be written again: $(tail -n 1 "$KEY/reform.err")"; rc=1 ;;
+    esac
+    rm -f "$KEY/reform.err"
+    return $rc
+}
+
+# in_clear WHY: the logins in clear, or the reason and 1.
+in_clear() {
+    why=$(put_form clear "$1")
+    case $? in
+    0) return 0 ;;
+    3) why="these stored logins cannot be read, so they cannot be put back in clear for it: $(tr '\n' ';' < "$KEY/unread" | sed 's/;$//; s/;/; /g'). $(unread_do), and then try again" ;;
+    esac
+    echo "$why"
+    return 1
+}
+
+look() {
+    was=$(form)
+    # Encrypted now? At the first look after a start by what con-key load found; later that is old.
+    held=no
+    [ "$was" != sealed ] && { [ -n "$was" ] || [ ! -s "$KEY/stored" ]; } || held=yes
+    word=$(key_word)
+    case "$word" in
+    ok | weak)
+        me=2
+        grep -qw 'x15.bank=1' "$CMDLINE" 2> /dev/null && me=1
+        bank $((3 - me))
+        case "$reads" in
+        yes | none) want=sealed why= ;;
+        no) want=clear why="$holds, which could not read them" ;;
+        *) # it stays as it is
+            want=clear why="it cannot be told what bank $((3 - me)) holds"
+            [ $held = no ] || want=sealed ;; # (and why: for boot-confirm's warning)
+        esac ;;
+    none | "") want=clear why="this unit has no master key (con-key create makes one)" ;;
+    lost) want=clear why="this unit's master key is lost (con-key create makes a new one)" ;;
+    *) want=clear why="this unit's master key cannot be used (con-key status)" ;;
+    esac
+    first=no
+    [ "$want" != sealed ] || [ $held = yes ] || first=yes
+    err=$(put_form "$want" "$why")
+    case $? in
+    1) say "ALERT: $err" ;;
+    *)
+        if [ "$first" = yes ]; then
+            said="the stored logins for other devices are encrypted with this unit's master key from now on; copies of the settings on the log card from before hold the login servers' shared secret in clear until they are replaced"
+            say "$said"
+        fi ;;
+    esac
+    [ ! -s "$KEY/unread" ] || say "ALERT: stored logins that cannot be read: $(tr '\n' ';' < "$KEY/unread" | sed 's/;$//; s/;/; /g'). $(unread_do)"
+    return 0
+}
+
+encrypt() {
+    look > /dev/null
+    if [ "$(form)" = sealed ]; then
+        echo "The stored logins are encrypted with the unit's master key."
+    else
+        echo "The stored logins are not encrypted: $(sed -n 2p "$KEY/form")."
+        [ "${reads:-}" != no ] || echo "Update that bank to an image of this version or later, and they will be."
+        return 1
+    fi
+}
+
+# incoming BANK kernel|rootfs FILE
+incoming() {
+    bank "$1"
+    if [ "$2" = kernel ]; then
+        kern=$(kernel_reads "$3")
+        [ "$sys" != none ] || sys=yes # (none that starts: when one is written, it is asked again)
+    else
+        sys=no
+        tr -d '\0' < "$3" | grep -qx reads-sealed-1 && sys=yes
+        if [ "$1" = 1 ]; then kern=$(kernel_reads "$DEVDIR/sda3"); else kern=$(kernel_reads "$DEVDIR/sda6"); fi
+        [ "$kern" != none ] || kern=yes
+    fi
+    [ "$(both "$kern" "$sys")" != yes ] || return 0
+    [ "$(key_word)" != none ] || return 0 # (no word: con-key load did not end; not known is not "none")
+    in_clear "bank $1 gets an image that could not read them" || return 1
+    echo "note: bank $1 will hold an image that cannot read encrypted logins: this unit's stored logins are kept in clear as long as it does"
+}
+
+may_boot() {
+    bank "$1"
+    case "$reads" in
+    yes | none) return 0 ;;
+    no) in_clear "$holds, which could not read them" ;;
+    *)
+        [ "$(form)" = sealed ] || [ -s "$KEY/unread" ] || return 0
+        echo "bank $1's system cannot be looked at, and it may not be able to read this unit's encrypted logins"
+        return 1 ;;
+    esac
+}
+
+# lock: RUN/con-key.lock, waited for at most KEYWAIT: nothing that has it is to hold a start or a reset up
+# for ever. Whoever has it (an update, con-key create) has the form looked at again when it ends.
+lock() {
+    n=0
+    until flock -n 8; do
+        [ $n -lt "$KEYWAIT" ] || { say "con-key, or an update, is at work: the form of the stored logins was not looked at" >&2; return 1; }
+        n=$((n + 1))
+        sleep 1
+    done
+}
+
+if [ -z "${CON_NG_KEY_LOCKED:-}" ]; then
+    mkdir -p "$RUN"
+    ( umask 077; : >> "$RUN/con-key.lock" ) 2> /dev/null || { echo "key-form: no lock in $RUN" >&2; exit 1; }
+    exec 8>> "$RUN/con-key.lock"
+    lock || exit 1
+fi
+case "${1:-}/$#" in
+look/1) look ;;
+encrypt/1) encrypt ;;
+created/1) encrypt; exit 0 ;; # (con-key create: the key is there, whatever came of this)
+incoming/4) incoming "$2" "$3" "$4" ;;
+boot/2) may_boot "$2" ;;
+*) echo "usage: key-form look | encrypt | incoming BANK kernel|rootfs FILE | boot BANK" >&2; exit 2 ;;
+esac

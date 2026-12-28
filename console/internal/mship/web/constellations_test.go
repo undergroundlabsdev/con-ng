@@ -329,7 +329,7 @@ func TestConstellationBranchAdminScoped(t *testing.T) {
 	dana := f.person("dana", l.dcAdmins)
 	vera := f.person("vera", l.primaryViewers)
 
-	// The new form offers dana her branches only, not the whole tree nor Lab.
+	// The new form offers dana the own branches only, not the whole tree nor Lab.
 	w := dana.get("/c/new")
 	wantStatus(t, w, http.StatusOK)
 	wantIn(t, w.Body.String(), `<option value="`+l.dc+`"`, `<option value="`+l.primary+`"`)
@@ -343,16 +343,16 @@ func TestConstellationBranchAdminScoped(t *testing.T) {
 	wantStatus(t, dana.post("/c/new", form("")), http.StatusForbidden)
 	wantStatus(t, dana.post("/c/new", form(l.lab)), http.StatusForbidden)
 	if _, ok := f.constellationByName("Dana's"); ok {
-		t.Fatal("made outside her branch")
+		t.Fatal("made outside the own branch")
 	}
 	w = dana.post("/c/new", form(l.primary))
 	c, ok := f.constellationByName("Dana's")
 	if !ok || c.Scope != l.primary {
-		t.Fatalf("not made in her branch: %d %s", w.Code, w.Body)
+		t.Fatalf("not made in the own branch: %d %s", w.Code, w.Body)
 	}
 	wantRedirect(t, w, "/c/"+c.ID)
 
-	// Her own: edit and delete; Root's: neither, and no Manage link.
+	// The own: edit and delete; Root's: neither, and no Manage link.
 	wantIn(t, dana.get("/c/"+c.ID).Body.String(), `href="/c/`+c.ID+`/edit"`)
 	wantNotIn(t, dana.get("/c/"+rootOnly).Body.String(), `href="/c/`+rootOnly+`/edit"`)
 	wantStatus(t, dana.get("/c/"+rootOnly+"/edit"), http.StatusForbidden)
@@ -362,7 +362,7 @@ func TestConstellationBranchAdminScoped(t *testing.T) {
 	if x, _ := f.getConstellation(rootOnly); x.Name != "Root's" || x.Scope != "" {
 		t.Fatalf("dana changed Root's constellation: %+v", x)
 	}
-	// Nor may she move hers out of her branch.
+	// Nor may dana move the own ones out of the branch.
 	wantStatus(t, dana.post("/c/"+c.ID+"/edit", form("")), http.StatusForbidden)
 	w = dana.post("/c/"+c.ID+"/delete", url.Values{})
 	wantStatus(t, w, http.StatusBadRequest)
@@ -418,13 +418,13 @@ func TestConstellationInTreeAndPinnedInStrip(t *testing.T) {
 		t.Fatalf("the pinned API: %+v", got)
 	}
 	// Someone who cannot see Datacenters sees neither of its constellations, pinned or not;
-	// Root's, unpinned, is on his Constellations page (Root is only his way to Lab).
+	// Root's, unpinned, is on lars's Constellations page (Root is only the way to Lab).
 	lars := f.person("lars", l.labViewer)
 	if got := treeConsts(t, lars, f.root); len(got) != 0 {
 		t.Fatalf("lars at Root: %v", got)
 	}
 	if got := pinnedTiles(t, lars); len(got) != 0 {
-		t.Fatalf("lars sees a pinned constellation of a branch he cannot see: %+v", got)
+		t.Fatalf("lars sees a pinned constellation of a branch that lars cannot see: %+v", got)
 	}
 	list := lars.get("/c").Body.String()
 	wantIn(t, list, `href="/c/`+inRoot+`"`)
@@ -596,7 +596,7 @@ func TestConstellationNoteOnlyWithALevel(t *testing.T) {
 		Scope: l.dc, Note: "dc-only note"})
 	atRoot := f.constellation(l.rootID, store.Constellation{Name: "Everything", Tags: []uint16{l.fw, l.web},
 		Note: "root-only note"})
-	vera := f.person("vera", l.primaryViewers) // Primary only: Datacenters and Root are her way there
+	vera := f.person("vera", l.primaryViewers) // Primary only: Datacenters and Root are the way there
 	dana := f.person("dana", l.dcAdmins)       // admin of Datacenters, nothing on Root
 
 	body := vera.get("/c/" + inDC).Body.String()

@@ -3,67 +3,23 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"crypto/tls"
 	"errors"
-	"io"
+	"fmt"
 	"net"
+	"net/http"
+	"net/http/cookiejar"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
-)
 
-// The listener holds at most so many connections at once, and fewer from one address;
-// more are closed at once instead of being served.
-func TestLimitListener(t *testing.T) {
-	inner, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	l := newLimitListener(inner, 3, 2)
-	defer l.Close()
-	accepted := make(chan net.Conn, 10)
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			accepted <- c
-		}
-	}()
-	var clients []net.Conn
-	for i := 0; i < 3; i++ {
-		c, err := net.Dial("tcp", inner.Addr().String())
-		if err != nil {
-			t.Fatal(err)
-		}
-		clients = append(clients, c)
-	}
-	time.Sleep(200 * time.Millisecond)
-	if n := len(accepted); n != 2 {
-		t.Errorf("%d connections from one address accepted, want 2", n)
-	}
-	// The third is closed by the listener: its read ends.
-	clients[2].SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, err := clients[2].Read(make([]byte, 1)); err != io.EOF {
-		t.Errorf("the connection past the limit: %v, want it closed", err)
-	}
-	// A connection ending frees its place.
-	(<-accepted).Close()
-	time.Sleep(100 * time.Millisecond)
-	c, _ := net.Dial("tcp", inner.Addr().String())
-	defer c.Close()
-	select {
-	case <-accepted:
-	case <-time.After(2 * time.Second):
-		t.Error("a freed place was not given to the next connection")
-	}
-	for _, c := range clients {
-		c.Close()
-	}
-}
+	"con-ng/console/internal/guard/guardtest"
+)
 
 // A request header past 8 KB is refused, not read into memory.
 func TestHeaderLimit(t *testing.T) {
@@ -93,7 +49,7 @@ func TestNoNewPrivs(t *testing.T) {
 // The TLS key and certificate are read without following a link.
 func TestCertNotThroughLink(t *testing.T) {
 	dir := stateDir(t, true)
-	if _, err := loadOrMakeCert(dir); err != nil {
+	if _, _, err := loadOrMakeCert(dir); err != nil {
 		t.Fatal(err)
 	}
 	other := filepath.Join(t.TempDir(), "elsewhere.pem")
@@ -101,7 +57,92 @@ func TestCertNotThroughLink(t *testing.T) {
 	os.WriteFile(other, data, 0o600)
 	os.Remove(filepath.Join(dir, "tls-key.pem"))
 	os.Symlink(other, filepath.Join(dir, "tls-key.pem"))
-	if _, err := loadOrMakeCert(dir); err == nil {
+	// The service starts, with a certificate for this run; nothing of the link is touched.
+	linked, err := tls.LoadX509KeyPair(filepath.Join(dir, "tls-cert.pem"), other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, note, err := loadOrMakeCert(dir)
+	if err != nil || note == "" {
+		t.Fatalf("a TLS key behind a link: %v, note %q", err, note)
+	}
+	if bytes.Equal(got.Certificate[0], linked.Certificate[0]) {
 		t.Error("a TLS key behind a link was used")
+	}
+	if to, _ := os.Readlink(filepath.Join(dir, "tls-key.pem")); to != other {
+		t.Error("the link was replaced")
+	}
+}
+
+// from opens a connection to addr from an address of loopback.
+func from(t *testing.T, ip, addr string) net.Conn {
+	t.Helper()
+	c, err := (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(ip)}}).Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+func closed(c net.Conn) bool {
+	c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	_, err := c.Read(make([]byte, 1))
+	return !errors.Is(err, os.ErrDeadlineExceeded)
+}
+
+// Idle connections, as many as there may be and from many addresses, keep nobody out, and
+// do not push out who is logged in.
+func TestIdleConnectionsKeepNobodyOut(t *testing.T) {
+	addr := serve(t, stateDir(t, true))
+	person := func(ip string) (*http.Client, *int) {
+		dials := new(int)
+		d := &net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(ip)}}
+		jar, _ := cookiejar.New(nil)
+		return &http.Client{Jar: jar, Timeout: 30 * time.Second, Transport: guardtest.Transport{Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, ForceAttemptHTTP2: true,
+			DialContext: func(ctx context.Context, network, a string) (net.Conn, error) {
+				*dials++
+				return d.DialContext(ctx, network, a)
+			}}}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, dials
+	}
+	login := func(c *http.Client) {
+		t.Helper()
+		req, _ := http.NewRequest("POST", "https://"+addr+"/login", strings.NewReader("name=admin&password=a+password"))
+		req.Header.Set("Origin", "https://"+addr)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("login: %d", resp.StatusCode)
+		}
+	}
+	first, dials := person("127.0.0.2")
+	login(first)
+	var idle []net.Conn
+	for i := range 2 * maxConns {
+		idle = append(idle, from(t, fmt.Sprintf("127.0.1.%d", i%8+1), addr))
+	}
+	second, _ := person("127.0.0.3")
+	login(second)
+	resp, err := first.Get("https://" + addr + "/password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || *dials != 1 {
+		t.Errorf("who was logged in: %d, %d connections", resp.StatusCode, *dials)
+	}
+	open := 0
+	for _, c := range idle {
+		if !closed(c) {
+			open++
+		}
+	}
+	if open > maxConns-2 || open < maxConns/2 {
+		t.Errorf("%d idle connections open", open)
 	}
 }

@@ -1,0 +1,8 @@
+# console-c port settings: port.Settings.String() by the Go code. Generated.
+# baud data_bits parity stop_bits rtscts<TAB>the short form
+9600 8 N 1 false	9600 8N1
+115200 8 N 1 true	115200 8N1 RTS/CTS
+300 7 E 2 false	300 7E2
+230400 7 O 2 true	230400 7O2 RTS/CTS
+9600 8 N 1 false	9600 8N1
+57600 8 E 1 true	57600 8E1 RTS/CTS

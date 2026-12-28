@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	unit "con-ng/console/internal/events"
+	"con-ng/console/internal/portset"
+	"con-ng/console/internal/unitid"
 )
 
 // The limits on what a unit may send. A unit is not trusted: it has at most a few dozen
@@ -43,6 +45,9 @@ func validEvent(e unit.Event) (unit.Event, error) {
 	}
 	if e.Count < 0 || e.Count > maxCount {
 		return e, fmt.Errorf("%w: count %d", ErrBadEvent, e.Count)
+	}
+	if !portset.IsUSB(e.Port) || unitid.Valid(e.USB) == "" {
+		e.USB = "" // kept without: nobody is shown another adapter's name for it
 	}
 	e.Text = cleanText(e.Text)
 	e.User = clip(cleanText(e.User), maxName)

@@ -1,0 +1,25 @@
+From: con-ng project
+Subject: sshkey.h: accept RSA keys from 512 bits (the outbound client only)
+
+con-ng's outbound client (package openssh-outbound) reaches old devices,
+some of which still have RSA host or user keys shorter than OpenSSH's floor
+of 1024 bits. Every check of an RSA key's size (signing, verifying, the
+length check of host and user keys, key generation) uses this one constant,
+and RequiredRSASize's default is this constant too (no other lower bound is
+checked when the option is read), so the floor falls to 512 bits in one
+place. A connection that wants OpenSSH's floor back passes -o
+RequiredRSASize=1024.
+The unit's own sshd (openssh-lean) is built from its own copy of the source
+and keeps OpenSSH's values.
+
+--- a/sshkey.h
++++ b/sshkey.h
+@@ -44,7 +44,7 @@
+ #define SSH_OPENSSL_VERSION "without OpenSSL"
+ #endif /* WITH_OPENSSL */
+ 
+-#define SSH_RSA_MINIMUM_MODULUS_SIZE	1024
++#define SSH_RSA_MINIMUM_MODULUS_SIZE	512
+ #define SSH_KEY_MAX_SIGN_DATA_SIZE	(1 << 20)
+ 
+ struct sshbuf;

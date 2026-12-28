@@ -19,8 +19,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"con-ng/console/internal/auth"
 )
 
 // pki is a throwaway CA with a server certificate (for 127.0.0.1 and "aaa.test") and a
@@ -363,5 +366,75 @@ func TestNewRequestKeepsTheOldUntilItsCertificate(t *testing.T) {
 	}
 	if _, err := SetCert(dir, newPKI(t).clientCert, nil); err == nil {
 		t.Fatal("a certificate for no key of the unit's was taken")
+	}
+}
+
+// What is written is tried as it will be read: a key pasted into the certificate's field comes
+// first in the file, and no login could use that. The file that works stays.
+func TestSetCertTriesWhatItWrites(t *testing.T) {
+	p, other := newPKI(t), newPKI(t)
+	dir := t.TempDir()
+	writeTLSFiles(t, dir, p)
+	before, _ := os.ReadFile(filepath.Join(dir, ClientFile))
+	both := append(append([]byte(nil), p.clientCert...), other.clientKey...)
+	_, err := SetCert(dir, both, p.clientKey)
+	if err == nil || !strings.HasPrefix(err.Error(), "the certificate cannot be used as given: ") {
+		t.Fatalf("%v", err)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, ClientFile)); string(after) != string(before) {
+		t.Fatal("the file has changed")
+	}
+	if _, err := SetCert(dir, append(append([]byte(nil), p.clientCert...), p.clientKey...), p.clientKey); err != nil {
+		t.Fatalf("its own key beside it: %v", err)
+	}
+}
+
+// expiredCert is a certificate (and key) for 127.0.0.1 from p's CA that ended an hour ago.
+func expiredCert(t *testing.T, p pki) ([]byte, []byte) {
+	t.Helper()
+	k, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(9), Subject: pkix.Name{CommonName: "old"},
+		NotBefore: time.Now().Add(-2 * time.Hour), NotAfter: time.Now().Add(-time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}}, p.caCert, &k.PublicKey, p.caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kd, _ := x509.MarshalECPrivateKey(k)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kd})
+}
+
+// A server whose certificate has expired is as one that does not answer: the next one is asked,
+// and with none left the unit's own password decides (the setting is not at fault, and no
+// password is refused for it).
+func TestExpiredServerCertificateIsNoAnswer(t *testing.T) {
+	good := newPKI(t)
+	old := good
+	old.serverCert, old.serverKey = expiredCert(t, good)
+	expired, up := fakeRadSec(t, old), fakeRadSec(t, good)
+	dir := t.TempDir()
+	writeTLSFiles(t, dir, good)
+	users, err := auth.OpenStore(filepath.Join(dir, "users.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	users.Create("alice", "the unit's", auth.RoleUser, nil, nil, false)
+	ch := &Checker{Users: users, Path: filepath.Join(dir, File), Log: func(string) {}}
+	for _, x := range []struct {
+		servers  []string
+		password string
+		ok       bool
+		how      string
+	}{
+		{[]string{expired}, "the unit's", true, "the unit's own password (no RADIUS server answered)"},
+		{[]string{expired}, "right", false, "the unit's own password (no RADIUS server answered)"},
+		{[]string{expired, up}, "right", true, "RADIUS server " + up},
+		{[]string{expired, up}, "the unit's", false, "RADIUS server " + up},
+	} {
+		if err := Save(ch.Path, Config{Mode: "radius", Transport: "tls", Servers: x.servers, TimeoutS: 3}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, how := ch.Login(context.Background(), "alice", x.password, ""); ok != x.ok || how != x.how {
+			t.Errorf("%d servers, %q: %v, %q", len(x.servers), x.password, ok, how)
+		}
 	}
 }

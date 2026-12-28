@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
+source "$BR2_EXTERNAL_SLC_INSTALLER_PATH/package/slc-verify/Config.in"
+source "$BR2_EXTERNAL_SLC_INSTALLER_PATH/package/slc-bootsel/Config.in"

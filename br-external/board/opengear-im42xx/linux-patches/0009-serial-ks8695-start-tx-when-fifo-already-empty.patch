@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Tue, 22 Dec 2026 00:00:03 +0000
+Subject: [PATCH] serial: ks8695: start_tx sends at once when the TX FIFO is
+ already empty (the TX interrupt is an edge, and an edge taken with nothing to
+ send left output stuck)
+
+On the IM4248 the console (ttyAM0) stopped printing a minute or two after
+boot, which looked like a hard hang. It was not one: the kernel still
+answered pings, took console input (UART RX, IRQ 9, kept counting) and
+its timer ran, but the UART TX interrupt (KS8695_IRQ_UART_TX, IRQ 8)
+stood at 7 in /proc/interrupts from early boot on, and tty output piled
+up. A printk, which writes to the UART by polling in
+ks8695_console_write(), later let it all out at once (the burst at
+"random: crng init done", 123 s).
+
+KS8695_IRQ_UART_TX is edge-triggered (handle_edge_irq in
+arch/arm/mach-ks8695/irq.c): it fires when the TX FIFO becomes empty.
+start_tx only called enable_irq() when tx_enabled() was false. When the
+FIFO was already empty at that point - its edge taken by a handler run
+that found nothing to send and called stop_tx - no new edge ever came,
+and output waited for good.
+
+Now:
+- start_tx, after making sure the interrupt is on, looks at the line
+  status and, when the FIFO is empty (URLS_URTHRE), sends at once
+  through the handler's own path, ks8695uart_tx_chars(). It runs with
+  port->lock held and interrupts off (the handler takes no lock and
+  this SoC is UP), so the handler cannot run alongside. This also
+  covers the paths that come back through start_tx: an XON/XOFF
+  (uart_send_xchar() sets x_char and calls start_tx) and the end of
+  flow control (uart_start() and uart_handle_cts_change() call
+  start_tx once uart_tx_stopped() is false), where the handler had
+  taken the edge, called stop_tx and returned.
+- ks8695uart_tx_chars() writes only into an empty FIFO. A run that
+  finds it busy - an edge pending while start_tx filled it, or the
+  IRQ core's resend of an edge seen while the interrupt was off -
+  returns at once, instead of writing 16 more characters over the
+  ones in the FIFO; the edge of its emptying is still to come. The
+  8250 driver tests THRE before sending in the same way.
+---
+ drivers/tty/serial/serial_ks8695.c | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/drivers/tty/serial/serial_ks8695.c b/drivers/tty/serial/serial_ks8695.c
+index b461d7911..64df6283b 100644
+--- a/drivers/tty/serial/serial_ks8695.c
++++ b/drivers/tty/serial/serial_ks8695.c
+@@ -113,12 +113,25 @@ static void ks8695uart_stop_tx(struct uart_port *port)
+ 	}
+ }
+ 
++static irqreturn_t ks8695uart_tx_chars(int irq, void *dev_id);
++
+ static void ks8695uart_start_tx(struct uart_port *port)
+ {
+ 	if (!tx_enabled(port)) {
+ 		enable_irq(KS8695_IRQ_UART_TX);
+ 		tx_enable(port, 1);
+ 	}
++
++	/*
++	 * The TX interrupt is an edge, raised when the FIFO becomes empty.
++	 * If the FIFO is empty already, its edge has been taken (while there
++	 * was nothing to send) and no other one comes until something is
++	 * written: send now.  The caller holds port->lock with interrupts off,
++	 * so the handler cannot run meanwhile; if an edge is still pending,
++	 * its run finds the FIFO busy and leaves it.
++	 */
++	if (UART_GET_LSR(port) & URLS_URTHRE)
++		ks8695uart_tx_chars(KS8695_IRQ_UART_TX, port);
+ }
+ 
+ static void ks8695uart_stop_rx(struct uart_port *port)
+@@ -206,6 +219,14 @@ static irqreturn_t ks8695uart_tx_chars(int irq, void *dev_id)
+ 	struct circ_buf *xmit = &port->state->xmit;
+ 	unsigned int count;
+ 
++	/*
++	 * Write only into an empty FIFO.  A run that finds it busy (start_tx
++	 * has filled it, or the core resends an edge seen while the interrupt
++	 * was off) would overrun it; the edge of its emptying is still to come.
++	 */
++	if (!(UART_GET_LSR(port) & URLS_URTHRE))
++		return IRQ_HANDLED;
++
+ 	if (port->x_char) {
+ 		KS8695_CLR_TX_INT();
+ 		UART_PUT_CHAR(port, port->x_char);

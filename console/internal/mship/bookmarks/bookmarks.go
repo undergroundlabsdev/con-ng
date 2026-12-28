@@ -13,6 +13,7 @@ import (
 
 	"con-ng/console/internal/mship/rights"
 	"con-ng/console/internal/mship/store"
+	"con-ng/console/internal/unitid"
 )
 
 const (
@@ -26,6 +27,7 @@ const (
 var (
 	ErrTooMany  = errors.New("You have 256 bookmarks, the most there can be.")
 	ErrBadPort  = fmt.Errorf("There is no such port (ports are 1 to %d).", MaxPort)
+	ErrNoUSB    = errors.New("There is no such USB console.")
 	ErrNoRights = errors.New("You may not see that unit.")
 	// ErrNoDevice is ErrNoRights: a missing unit is refused as an unseen one is.
 	ErrNoDevice = ErrNoRights
@@ -64,12 +66,86 @@ func Set(db *store.DB, userID, deviceID string, port int, on bool) error {
 		if i >= 0 {
 			return nil
 		}
-		if len(u.Bookmarks) >= Most {
+		if len(u.Bookmarks)+len(u.USBBookmarks) >= Most {
 			return ErrTooMany
 		}
 		u.Bookmarks = append(u.Bookmarks, b)
 		return tx.Put(u)
 	})
+}
+
+// SetUSB is Set for a USB console, by its id.
+func SetUSB(db *store.DB, userID, deviceID, usb string, on bool) error {
+	return db.Update(userID, func(tx *store.Tx) error {
+		u, ok := tx.User(userID)
+		if !ok {
+			return ErrNoUser
+		}
+		b := store.USBBookmark{Device: deviceID, USB: usb}
+		i := slices.Index(u.USBBookmarks, b)
+		if !on {
+			if i < 0 {
+				return nil
+			}
+			u.USBBookmarks = orNil(slices.Delete(u.USBBookmarks, i, i+1))
+			return tx.Put(u)
+		}
+		if rights.DeviceLevel(&tx.View, userID, deviceID) == rights.None {
+			return ErrNoRights
+		}
+		if unitid.Valid(usb) == "" {
+			return ErrNoUSB
+		}
+		if i >= 0 {
+			return nil
+		}
+		if len(u.Bookmarks)+len(u.USBBookmarks) >= Most {
+			return ErrTooMany
+		}
+		u.USBBookmarks = append(u.USBBookmarks, b)
+		return tx.Put(u)
+	})
+}
+
+func orNil[T any](s []T) []T {
+	if len(s) == 0 {
+		return nil
+	}
+	return s
+}
+
+// VisibleUSB is Visible for USB consoles. Whether one is there now is for the caller to ask: one
+// that is not is not shown.
+func VisibleUSB(v *store.View, userID string) []store.USBBookmark {
+	u, ok := v.User(userID)
+	if !ok {
+		return nil
+	}
+	var out []store.USBBookmark
+	for _, b := range u.USBBookmarks {
+		if rights.DeviceLevel(v, userID, b.Device) != rights.None {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// KeepUSBTx drops everyone's bookmarks of the device's USB consoles that are not among those
+// known: the ids its unit remembers.
+func KeepUSBTx(tx *store.Tx, deviceID string, known []string) error {
+	for _, u := range tx.Users() {
+		n := len(u.USBBookmarks)
+		u.USBBookmarks = orNil(slices.DeleteFunc(slices.Clone(u.USBBookmarks), func(b store.USBBookmark) bool {
+			return b.Device == deviceID && !slices.Contains(known, b.USB)
+		}))
+		if len(u.USBBookmarks) == n {
+			continue
+		}
+		if err := tx.Put(u); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Visible is the person's bookmarks whose device they may see now, in the order they were
@@ -91,6 +167,9 @@ func Visible(v *store.View, userID string) []store.Bookmark {
 // DropDeviceTx removes every person's bookmarks of the device, as a part of the change
 // that removes it.
 func DropDeviceTx(tx *store.Tx, deviceID string) error {
+	if err := KeepUSBTx(tx, deviceID, nil); err != nil {
+		return err
+	}
 	for _, u := range tx.Users() {
 		n := len(u.Bookmarks)
 		u.Bookmarks = slices.DeleteFunc(slices.Clone(u.Bookmarks), func(b store.Bookmark) bool { return b.Device == deviceID })

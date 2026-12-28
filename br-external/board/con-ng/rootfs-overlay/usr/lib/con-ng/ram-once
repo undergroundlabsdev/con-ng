@@ -2,21 +2,22 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # A one-shot mark that makes the next start stay in RAM (the copy of the system that comes
 # with the kernel), as the word x15.rescue on the kernel command line does. It is how a new
-# root filesystem is installed without kexec: mark, restart through the boot loader, write
-# partition 5 from RAM, restart.
+# system image is installed without kexec: mark, restart through the boot loader, write
+# the bank's system partition from RAM, restart.
 #
 #   ram-once set DEVICE     put the mark on the partition
 #   ram-once check DEVICE   exit 0 if it is there, 1 if not
 #   ram-once clear DEVICE   take it away (zeros)
 #
 # The mark is the first bytes of the partition's last 4096-byte block, far beyond the end
-# of the root filesystem image, so the filesystem is not touched. /usr/lib/con-ng/choose-root
+# of the system image, so the filesystem is not touched. /usr/lib/con-ng/choose-root
 # looks for it at each start and clears it at once: it works one time.
 #
-# "set" makes sure of that before it writes: the partition must hold an ext2 filesystem
-# (as the root filesystem image is) that ends before the last block. An image grown to the
-# partition's whole size, or a partition holding something else, is refused. con-update
-# for its part never writes an image into that block.
+# "set" makes sure of that before it writes: the partition must hold a system image's
+# filesystem that ends before the last block: SquashFS (the images since 2026-12-09), whose
+# superblock gives its size in bytes, or ext2 (those of before), whose superblock gives its
+# blocks. An image that reaches the last block, or a partition holding something else, is
+# refused. con-update for its part never writes an image into that block.
 #
 # Exit status: 0 done (or, for check, set); 1 not set or failed; 2 wrong usage.
 mark=SLC16-RAM-ONCE
@@ -53,14 +54,45 @@ check)
     [ "$got" = "$mark" ]
     ;;
 set)
-    # The ext2 superblock is at byte 1024: its magic number at +56, the count of blocks at
-    # +4, the block size (as a power of two above 1024) at +24; all little-endian.
     hx() { hexdump -v -s "$1" -n "$2" -e '1/1 "%02x"' "$dev" 2> /dev/null; }
-    [ "$(hx 1080 2)" = 53ef ] || { echo "ram-once: $dev holds no ext2 filesystem; the mark would mean nothing there" >&2; exit 1; }
-    b3=$(hx 1031 1) b2=$(hx 1030 1) b1=$(hx 1029 1) b0=$(hx 1028 1) lg=$(hx 1048 1)
-    case "$b3$b2$b1$b0$lg" in *[!0-9a-f]* | "") echo "ram-once: cannot read the filesystem's size on $dev" >&2; exit 1 ;; esac
-    [ ${#b3} -eq 2 ] && [ ${#lg} -eq 2 ] || { echo "ram-once: cannot read the filesystem's size on $dev" >&2; exit 1; }
-    fs=$(( (0x$b3 << 24 | 0x$b2 << 16 | 0x$b1 << 8 | 0x$b0) * (1024 << 0x$lg) ))
+    nosize() { echo "ram-once: cannot read the filesystem's size on $dev" >&2; exit 1; }
+    if [ "$(hx 0 4)" = 68737173 ]; then
+        # SquashFS: "hsqs" at byte 0, and at 40 the bytes it uses, 8 bytes, little-endian.
+        # The image is padded to whole 4096-byte blocks, so its size counts rounded up.
+        # No partition of ours comes near 2 GiB: a size that large is refused as it stands,
+        # which keeps the arithmetic within what any shell's can hold.
+        b3=$(hx 43 1) b2=$(hx 42 1) b1=$(hx 41 1) b0=$(hx 40 1) high=$(hx 44 4)
+        case "$b3$b2$b1$b0$high" in *[!0-9a-f]* | "") nosize ;; esac
+        [ ${#b3} -eq 2 ] && [ ${#b2} -eq 2 ] && [ ${#b1} -eq 2 ] && [ ${#b0} -eq 2 ] && [ ${#high} -eq 8 ] || nosize
+        case "$high/$b3" in
+        00000000/[0-7]?) ;;
+        *)
+            echo "ram-once: the filesystem on $dev (2 GiB or more, by its superblock) reaches the partition's last block; the mark is not written into a filesystem" >&2
+            exit 1
+            ;;
+        esac
+        fs=$((0x$b3 << 24 | 0x$b2 << 16 | 0x$b1 << 8 | 0x$b0))
+        [ "$fs" -gt 0 ] || nosize
+        # Rounded up in blocks, and compared before any byte count is made of it: a size
+        # just under 2 GiB plus a block would pass 31 bits.
+        fsblocks=$((fs / block))
+        [ $((fs % block)) -eq 0 ] || fsblocks=$((fsblocks + 1))
+        [ "$fsblocks" -le "$last" ] || {
+            echo "ram-once: the filesystem on $dev ($fs bytes) reaches the partition's last block; the mark is not written into a filesystem" >&2
+            exit 1
+        }
+        fs=$((fsblocks * block))
+    elif [ "$(hx 1080 2)" = 53ef ]; then
+        # The ext2 superblock is at byte 1024: its magic number at +56, the count of blocks
+        # at +4, the block size (as a power of two above 1024) at +24; all little-endian.
+        b3=$(hx 1031 1) b2=$(hx 1030 1) b1=$(hx 1029 1) b0=$(hx 1028 1) lg=$(hx 1048 1)
+        case "$b3$b2$b1$b0$lg" in *[!0-9a-f]* | "") nosize ;; esac
+        [ ${#b3} -eq 2 ] && [ ${#lg} -eq 2 ] || nosize
+        fs=$(( (0x$b3 << 24 | 0x$b2 << 16 | 0x$b1 << 8 | 0x$b0) * (1024 << 0x$lg) ))
+    else
+        echo "ram-once: $dev holds neither a SquashFS nor an ext2 filesystem; the mark would mean nothing there" >&2
+        exit 1
+    fi
     [ "$fs" -le $((last * block)) ] || {
         echo "ram-once: the filesystem on $dev ($fs bytes) reaches the partition's last block; the mark is not written into a filesystem" >&2
         exit 1

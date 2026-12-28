@@ -1,0 +1,61 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Start the network, for the Opengear: in place of Buildroot's S40network (ifup -a). The
+# good network settings (network.good.json, the last change confirmed in the web UI), or,
+# with none, the Opengear's defaults (ruling R1: eth0 with both the fixed address
+# 192.168.0.1/24 and a DHCP client, as the stock firmware has it, so that a unit is always
+# reachable on a cable from a laptop; eth1, the emergency management port, at
+# 192.168.250.1/24 with no DHCP server, which an admin may turn on: the owner, 2026-12-22),
+# made into files by con-consoled network-files and applied by usr/lib/con-ng/net-apply, the
+# same steps console-sync takes for a change. When con-consoled cannot make them, the factory
+# settings (net-apply factory: the same defaults) are applied instead and that is logged (tag
+# network). console-sync boot (S70console) applies the good settings again: nothing changes
+# then, unless a change on trial is to be dropped.
+# The surroundings come from variables so that tests can replace them.
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+RUN=${CON_NG_RUN:-/run/con-ng}
+GOOD=${CON_NG_NET_GOOD:-/var/lib/con-ng/network.good.json}
+NETAPPLY=${CON_NG_NET_APPLY:-/usr/lib/con-ng/net-apply}
+IP=${CON_NG_IP:-ip}
+
+# summary IFACE: "IFACE: MODE [ADDRESS]" as it runs now.
+summary() {
+    m=$(sed -n 's/^mode=//p' "$RUN/net/$1" 2> /dev/null)
+    a=$(sed -n 's/^address=//p' "$RUN/net/$1" 2> /dev/null)
+    echo "$1: ${m:-?}${a:+ $a}"
+}
+
+start() {
+    printf 'Starting network: '
+    "$IP" link set lo up
+    mkdir -p "$RUN"
+    # con-consoled wants the service's directory there and private (S70console makes it the
+    # service's); after a factory reset or on the first start it is not there yet.
+    [ -d "$STATE" ] || install -d -m 0700 "$STATE"
+    rm -rf "$RUN/net.new"
+    mkdir -p "$RUN/net.new"
+    how=""
+    if ! why=$("$BIN" -state "$STATE" network-files "$GOOD" "$RUN/net.new" 2>&1); then
+        logger -t network "the network settings could not be made ($why): the factory settings instead"
+        rm -rf "$RUN/net.new"
+        mkdir -p "$RUN/net.new"
+        "$NETAPPLY" factory "$RUN/net.new"
+        how="factory settings; "
+    fi
+    "$NETAPPLY" "$RUN/net.new"
+    echo "OK ($how$(summary eth0), $(summary eth1))"
+}
+
+stop() {
+    printf 'Stopping network: '
+    "$NETAPPLY" stop
+    echo OK
+}
+
+case "$1" in
+start) start ;;
+stop) stop ;;
+restart | reload) stop; start ;;
+*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac

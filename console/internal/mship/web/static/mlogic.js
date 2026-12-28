@@ -10,7 +10,20 @@ var M = (function () {
   // server's label; this one only where there is none yet (a window opened before the
   // unit's first answer).
   M.portLabel = function (unit, name, n) {
-    return unit + " – " + (name ? name : "port " + n) + " (" + n + ")";
+    var l = M.portNumberLabel(n);
+    return unit + " – " + (name ? name : l === String(n) ? "port " + n : l) + " (" + l + ")";
+  };
+
+  // portNumberLabel is what a person sees a port called by, as the unit's page has it
+  // (logic.js portLabel, the same table): a serial port's number ("3"); a defined system's
+  // letter, 101 to 116 being "NET-A" to "NET-P". kind is the port's kind ("serial" or
+  // "system"); without one a system's number is taken for a system. Anything not a number is
+  // given back as it is. The wire and the URLs keep the number.
+  M.portNumberLabel = function (n, kind) {
+    var x = Number(n);
+    if (kind !== "serial" && String(x) === String(n) && x >= 101 && x <= 116) return "NET-" + String.fromCharCode(65 + x - 101);
+    if (kind !== "serial" && String(x) === String(n) && x >= 201 && x <= 216) return "USB-" + (x - 200);
+    return String(n);
   };
 
   // colorOK says whether c is #rrggbb: only such a colour goes into a style.
@@ -69,14 +82,29 @@ var M = (function () {
     return st;
   };
 
+  // A defined system (a network device the unit reaches by SSH) is port 101 to 116: it has
+  // no break, no tags and no bookmark.
+  M.isSystem = function (n) { return typeof n === "number" && n >= 101 && n <= 116; };
+
+  // A USB console (201 to 216) is named by its permanent id, "usb-ID", never by its number, which
+  // another adapter may get. portRef is what the pages name a port by: its number, or that.
+  // refOf reads one from an attribute.
+  M.portRef = function (n, usb) { return usb ? "usb-" + usb : n; };
+  M.refOf = function (s) { return /^[0-9]+$/.test(s) ? Number(s) : String(s); };
+  M.isUSB = function (port) { return typeof port === "string" && port.indexOf("usb-") === 0; };
+  // isAway says whether a terminal ended because its USB console is not there (web/usb.go).
+  M.isAway = function (why) { return why === "unplugged" || why === "this USB console is not there"; };
+
   // A terminal window is named by its port: "ID:N" (winKey). parseWinKey reads one (from
-  // ?open= or ms.windows): a device id of letters, digits, _ and -, a port 1 to 48 as
-  // written by winKey; null for anything else.
+  // ?open= or ms.windows): a device id of letters, digits, _ and -, a port 1 to 48 or a
+  // system 101 to 116 as written by winKey, or a USB console by its id; null for anything else.
   M.MAX_PORT = 48;
   M.winKey = function (device, port) { return device + ":" + port; };
   M.parseWinKey = function (s) {
-    var m = typeof s === "string" ? /^([A-Za-z0-9_-]{1,64}):([1-9][0-9]?)$/.exec(s) : null;
-    if (!m || Number(m[2]) > M.MAX_PORT) return null;
+    var u = typeof s === "string" ? /^([A-Za-z0-9_-]{1,64}):(usb-[0-9a-f]{32})$/.exec(s) : null;
+    if (u) return { device: u[1], port: u[2], key: s };
+    var m = typeof s === "string" ? /^([A-Za-z0-9_-]{1,64}):([1-9][0-9]{0,2})$/.exec(s) : null;
+    if (!m || (Number(m[2]) > M.MAX_PORT && !M.isSystem(Number(m[2])))) return null;
     return { device: m[1], port: Number(m[2]), key: s };
   };
 

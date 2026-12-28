@@ -1,0 +1,3 @@
+con-ng-rdp 1.0.0
+ironrdp-connector 0.14.0, ironrdp-session 0.15.0, ironrdp-pdu 0.12.0 and the others of Cargo.lock (published 2026-12-18)
+Rust 1.94.1, wasm-bindgen 0.2.129, binaryen 125

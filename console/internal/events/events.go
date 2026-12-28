@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"con-ng/console/internal/portlabel"
 )
 
 // Kinds of event.
@@ -45,6 +47,17 @@ type Event struct {
 	Text  string    `json:"text,omitempty"`
 	Count int       `json:"count,omitempty"`
 	Level string    `json:"level,omitempty"`
+	// USB is the id of the USB console the event is about (Port 201-216), for a mothership that
+	// says link.CanUSB: the number alone does not say which adapter.
+	USB string `json:"usb,omitempty"`
+
+	// What the event is about, for its readers outside the unit (audit.Mark's fields; never
+	// in its JSON): the defined system, its text without what only an administrator sees,
+	// its text without the systems it names, and whether it never leaves the unit.
+	System   int    `json:"-"`
+	Safe     string `json:"-"`
+	Plain    string `json:"-"`
+	UnitOnly bool   `json:"-"`
 }
 
 // First tells a reader what the ring holds: the run, the oldest number and the next one.
@@ -58,6 +71,9 @@ type First struct {
 type Ring struct {
 	run  string
 	size int
+	// USB, if set (before the first event), gives a USB console's id, which each event about
+	// one gets. It must not wait.
+	USB func(port int) string
 
 	mu   sync.Mutex
 	buf  []Event
@@ -93,6 +109,15 @@ func (r *Ring) Add(e Event) {
 	}
 	e.Time = e.Time.UTC().Truncate(time.Second)
 	e.Text = clean(e.Text)
+	if e.Safe != "" {
+		e.Safe = clean(e.Safe)
+	}
+	if e.Plain != "" {
+		e.Plain = clean(e.Plain)
+	}
+	if portlabel.IsUSB(e.Port) && e.USB == "" && r.USB != nil {
+		e.USB = r.USB(e.Port)
+	}
 	r.mu.Lock()
 	e.Seq = r.next
 	r.buf[int((e.Seq-1)%uint64(r.size))] = e

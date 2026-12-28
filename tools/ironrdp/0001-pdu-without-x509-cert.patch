@@ -1,0 +1,110 @@
+ironrdp-pdu 0.12.0 without x509-cert.
+
+The crate reads one thing of a certificate, the server's public key in the licence exchange, and
+takes x509-cert for it, which brings der's flagset. That one is under Apache-2.0 alone, which does
+not go with GPL-2.0-only. pkcs1, which ironrdp-pdu has already, has the DER reader for it too.
+Written for con-ng; under MIT or Apache-2.0, as IronRDP.
+
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -123,11 +123,6 @@
+ [dependencies.tap]
+ version = "1.0.1"
+ 
+-[dependencies.x509-cert]
+-version = "0.3"
+-features = ["std"]
+-default-features = false
+-
+ [dependencies.zeroize]
+ version = "1.8"
+ features = ["derive"]
+--- a/src/rdp/server_license/mod.rs
++++ b/src/rdp/server_license/mod.rs
+@@ -243,7 +243,7 @@
+     InvalidChallengeResponseDataClientType,
+     InvalidChallengeResponseDataLicenseDetail,
+     InvalidX509Certificate {
+-        source: x509_cert::der::Error,
++        source: pkcs1::der::Error,
+         cert_der: Vec<u8>,
+     },
+     InvalidCertificateVersion,
+--- a/src/rdp/server_license/server_license_request/mod.rs
++++ b/src/rdp/server_license/server_license_request/mod.rs
+@@ -219,7 +219,6 @@
+ 
+     pub fn get_public_key(&self) -> Result<Vec<u8>, ServerLicenseError> {
+         use pkcs1::der::Encode as _;
+-        use x509_cert::der::Decode as _;
+ 
+         match &self.certificate {
+             CertificateType::Proprietary(certificate) => {
+@@ -243,26 +242,59 @@
+                     .last()
+                     .ok_or_else(|| ServerLicenseError::InvalidX509CertificatesAmount)?;
+ 
+-                let cert = x509_cert::Certificate::from_der(cert_der).map_err(|source| {
++                let public_key = subject_public_key(cert_der).map_err(|source| {
+                     ServerLicenseError::InvalidX509Certificate {
+                         source,
+                         cert_der: cert_der.clone(),
+                     }
+                 })?;
+ 
+-                let public_key = cert
+-                    .tbs_certificate()
+-                    .subject_public_key_info()
+-                    .subject_public_key
+-                    .raw_bytes()
+-                    .to_owned();
+-
+                 Ok(public_key)
+             }
+         }
+     }
+ }
+ 
++/// The bits of a certificate's subjectPublicKey (RFC 5280, 4.1). Nothing else of it is used.
++fn subject_public_key(cert_der: &[u8]) -> pkcs1::der::Result<Vec<u8>> {
++    use pkcs1::der::asn1::{AnyRef, BitStringRef};
++    use pkcs1::der::{Decode as _, Reader as _, SliceReader, Tag, TagNumber};
++
++    #[allow(single_use_lifetimes)] // '_ is not stable here
++    fn skip<'a>(reader: &mut impl pkcs1::der::Reader<'a>, count: usize) -> pkcs1::der::Result<()> {
++        for _ in 0..count {
++            AnyRef::decode(reader)?;
++        }
++        Ok(())
++    }
++
++    let mut reader = SliceReader::new(cert_der)?;
++    let public_key = reader.sequence(|cert| -> pkcs1::der::Result<Vec<u8>> {
++        let public_key = cert.sequence(|tbs| -> pkcs1::der::Result<Vec<u8>> {
++            let version = Tag::ContextSpecific {
++                constructed: true,
++                number: TagNumber(0),
++            };
++            if Tag::peek(tbs)? == version {
++                skip(tbs, 1)?;
++            }
++            skip(tbs, 5)?; // serialNumber, signature, issuer, validity, subject
++            let public_key = tbs.sequence(|info| -> pkcs1::der::Result<Vec<u8>> {
++                skip(info, 1)?; // algorithm
++                Ok(BitStringRef::decode(info)?.raw_bytes().to_vec())
++            })?;
++            while !tbs.is_finished() {
++                skip(tbs, 1)?; // unique identifiers, extensions
++            }
++            Ok(public_key)
++        })?;
++        skip(cert, 2)?; // signatureAlgorithm, signatureValue
++        Ok(public_key)
++    })?;
++    reader.finish()?;
++    Ok(public_key)
++}
++
+ impl Encode for ServerCertificate {
+     fn encode(&self, dst: &mut WriteCursor<'_>) -> EncodeResult<()> {
+         ensure_size!(in: dst, size: self.size());

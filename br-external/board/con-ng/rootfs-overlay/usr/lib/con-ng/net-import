@@ -26,8 +26,12 @@ if ! why=$("$BIN" -state "$STATE" network-files "$imp" "$tmp" 2>&1); then
     exit 0
 fi
 rm -rf "$tmp"
+# The service's copy is made in root's folder and renamed into the service's: written there
+# directly, install's chmod would follow a link the service's account put in its place.
+own=$(dirname "$STATE")/.network.json.new
 cp "$imp" "$GOOD.new" && chmod 600 "$GOOD.new" && mv -f "$GOOD.new" "$GOOD" &&
-    install -o "${OWNER%%:*}" -g "${OWNER##*:}" -m 0600 "$imp" "$STATE/network.json" &&
+    rm -f "$own" && install -o "${OWNER%%:*}" -g "${OWNER##*:}" -m 0600 "$imp" "$own" &&
+    mv -f "$own" "$STATE/network.json" &&
     mv -f "$imp" "$imp.done" &&
     logger -t console "the network settings of the stock firmware are the unit's (from the installer)"
 exit 0

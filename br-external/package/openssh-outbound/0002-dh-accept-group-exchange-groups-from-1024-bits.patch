@@ -1,0 +1,25 @@
+From: con-ng project
+Subject: dh.h: accept Diffie-Hellman group-exchange groups from 1024 bits
+
+con-ng's outbound client (package openssh-outbound) reaches old devices
+whose diffie-hellman-group-exchange-* offers only 1024-bit groups. The
+client asks for groups of at least DH_GRP_MIN bits and refuses a smaller
+one ("DH_GEX group out of range", kexgexc.c); the server side (kexgexs.c)
+uses the same constant but is not built here. The fixed groups
+(diffie-hellman-group1-sha1, group14) do not use it. The unit's own sshd
+(openssh-lean) keeps OpenSSH's value.
+
+--- a/dh.h
++++ b/dh.h
+@@ -51,9 +51,9 @@
+ 
+ /*
+  * Max value from RFC4419.
+- * Min value from RFC8270.
++ * Min value: RFC8270's 2048, lowered to 1024 in con-ng's outbound client.
+  */
+-#define DH_GRP_MIN	2048
++#define DH_GRP_MIN	1024
+ #define DH_GRP_MAX	8192
+ 
+ /*

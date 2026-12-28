@@ -1,0 +1,78 @@
+{
+  "users": [
+    {
+      "name": "admin",
+      "hash": "$6$rounds=2500$VvWBewdrU1pcXTzj$7JUQptG.af4LzpDPVUJsOjYN1Sc9ZJgWkGsw7oD6CwKOsb5jq4X2ZN8quNQSXaWPMq9HbsAnssDK1kisk79OV0",
+      "role": "admin",
+      "uid": 2000,
+      "must_change": true,
+      "ports": null
+    },
+    {
+      "name": "alice",
+      "hash": "$6$rounds=2500$c77KYQN46zHVUEKn$OL6RixtEpK8BULYFgC1wzvFrbry2.cD0hgScuvil8bafViXYjYvXzKNDr7jp94TCIlq3rhk1wU/57CRFTp/wb0",
+      "role": "user",
+      "uid": 2001,
+      "keys": [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJico spaced comment x",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygp"
+      ],
+      "ports": [
+        1,
+        2,
+        3
+      ],
+      "watch": [
+        4,
+        5
+      ],
+      "manage": [
+        7
+      ]
+    },
+    {
+      "name": "bob",
+      "hash": "$6$rounds=2500$9KRmSWtCbZsUU4Of$LywyUs1v5XhBGqUYtUAVIPLGRSGC2JArdtxbS85TCZlbrVYJM.LbvK5PE0kHooXlzc8T308fr0o8QfgqJkKsu0",
+      "role": "user",
+      "uid": 2002,
+      "keys": [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEi bøb’s key"
+      ],
+      "ports": null
+    },
+    {
+      "name": "carol",
+      "hash": "$6$rounds=2500$KPqZvgB/MqSdNe1Z$nGmzjnsuFykQx2sP70L4pN4uC3XIllJ.n3eyq0PfOrOxKyqj0kKDxgBBXo7IDZLsA0XM4j07mYvD7JefpINUb1",
+      "role": "admin",
+      "uid": 2003,
+      "must_change": true,
+      "ports": []
+    },
+    {
+      "name": "erin",
+      "hash": "$6$rounds=2500$268gGXhKnn8hyqcX$Z0f5DCfozW.YYk0IbW8okZEbf7nZEV.0TRbHmOwo34r6mGipNovqGh1ZQPQXVvZF8mm90gk8uz0Hlax0lju5/.",
+      "role": "user",
+      "uid": 2005,
+      "ports": [],
+      "watch": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "frank",
+      "hash": "$6$rounds=2500$bslWyTJtRImk/scO$XKG4KKt0tRYNbDlqIcJTrh/CW8GAGZp5wg9bjB6ONiBiqPOIrJRdz28tB9x9iWoPyGn/nVG9SAjKcOGRWLvvY1",
+      "role": "user",
+      "uid": 2006,
+      "must_change": true,
+      "ports": [
+        16,
+        48
+      ]
+    }
+  ],
+  "next_uid": 2007,
+  "no_ssh_passwords": true
+}

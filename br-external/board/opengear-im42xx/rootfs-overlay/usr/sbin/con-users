@@ -1,0 +1,37 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Manage the console service's users, as root on the unit:
+#
+#   con-users [list]               the users: role, ports, number of SSH keys
+#   con-users passwd NAME          make a user, or give one a new password (asked twice)
+#   con-users ports NAME all|none|1-4,9
+#                                  the serial ports an ordinary user may use; without a list: show them
+#   con-users keys NAME            set the user's SSH keys (ssh-ed25519, one a line): typed, or < FILE
+#   con-users keys NAME off        remove them all
+#   con-users role NAME admin|user make a user an administrator, or an ordinary user
+#   con-users deluser NAME         remove a user (the last administrator, and root, are kept)
+#   con-users login-servers [off]  the login servers (LDAP, RADIUS, TACACS+) that decide the passwords;
+#                                  off: back to the unit's own passwords
+#   con-users ssh-passwords [on|off]
+#                                  whether SSH to the serial ports takes passwords as well as keys
+#   con-users password-policy [KEY NUMBER ...]
+#                                  show the password policy, or set min-length (8-64), classes
+#                                  (1-4 kinds of characters), max-age (days, 0: for ever) and
+#                                  history (0-10 recent passwords refused); what is not named stays
+#
+# A unit with no users has the administrator root (password default, which must be changed
+# before SSH or the serial console takes it; con-users passwd root changes it); users made
+# here are ordinary users until given the role admin. A change holds at once, for SSH to the
+# ports too.
+#:
+case "${1:-list}" in
+help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;;
+list | passwd | ports | keys | role | deluser | login-servers | ssh-passwords | password-policy) ;;
+*) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0" >&2; exit 1 ;;
+esac
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+RUN=${CON_NG_RUN:-/run/con-ng}
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+[ -d "$STATE" ] || { echo "con-users: the console service's state is not there (see the log, tag console)" >&2; exit 1; }
+[ $# -gt 0 ] || set -- list
+exec "$BIN" -state "$STATE" -accounts-out "$RUN/accounts" "$@"

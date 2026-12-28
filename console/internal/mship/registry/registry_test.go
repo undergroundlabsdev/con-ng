@@ -587,7 +587,7 @@ func TestEnrolRefusalBySentinel(t *testing.T) {
 		if !errors.Is(err, ErrEnrolRefused) {
 			t.Errorf("%s: %v is not ErrEnrolRefused", what, err)
 		}
-		if err != nil && !strings.HasPrefix(err.Error(), "enrolment refused") {
+		if err != nil && !strings.HasPrefix(err.Error(), "join refused") {
 			t.Errorf("%s: message %q", what, err)
 		}
 	}
@@ -727,4 +727,53 @@ func TestLiveAddr(t *testing.T) {
 	if a := e.r.Live(id).Addr; a != "[2001:db8::7]:40003" {
 		t.Fatalf("after a late older link: %q", a)
 	}
+}
+
+// Joined is when the unit joined last: set by a good join alone.
+func TestJoined(t *testing.T) {
+	e := setup(t)
+	is := func(when string, want int64) {
+		t.Helper()
+		if got := e.device("u").Joined; got != want {
+			t.Errorf("%s: %d, not %d", when, got, want)
+		}
+	}
+	enrol := func(code, name string, at time.Time) error {
+		_, err := e.r.Enrol(link.EnrolRequest{Code: code, Name: name, CSR: csr(t, "u")}, at)
+		return err
+	}
+	code, err := e.r.AddDevice("a", "u", "", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	is("added", 0)
+	if enrol("AAAA-BBBB-CCCC-DDDD", "u", t0) == nil || enrol(code, "u", t0.Add(25*time.Hour)) == nil {
+		t.Fatal("a wrong or a late code was taken")
+	}
+	if _, err := e.r.Enrol(link.EnrolRequest{Code: code, Name: "u", CSR: []byte("x")}, t0); err == nil {
+		t.Fatal("a bad request was taken")
+	}
+	is("refused", 0)
+	first := t0.Add(time.Hour)
+	if err := enrol(code, "u", first); err != nil {
+		t.Fatal(err)
+	}
+	is("joined", first.Unix())
+	if enrol(code, "u", first.Add(time.Hour)) == nil {
+		t.Fatal("a spent code was taken")
+	}
+	id := e.device("u").ID
+	if _, err := e.r.Renew(id, csr(t, "u"), t0.Add(60*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	is("renewed", first.Unix())
+	again := t0.Add(90 * 24 * time.Hour)
+	if code, err = e.r.NewJoinCode("a", id, again); err != nil {
+		t.Fatal(err)
+	}
+	is("a new code", first.Unix())
+	if err := enrol(code, "u", again.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	is("joined again", again.Unix()+60)
 }

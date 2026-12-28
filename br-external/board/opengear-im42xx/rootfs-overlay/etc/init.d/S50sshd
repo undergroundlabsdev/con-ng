@@ -1,0 +1,153 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Start the SSH server (openssh-lean) on port 22, for the Opengear: in place of the package's
+# S50sshd, which serves the SLC's card. The unit's host key is
+# /var/lib/con-ng/ssh/ssh_host_ed25519_key (both sshd_config and sshd_config_ports name it):
+# made here when there is none, or when the file there cannot be used (empty after a power
+# cut while it was made, say), under another name and renamed over it; the old file is kept
+# beside it (.unusable), and that is said on the console, in the log and the activity record. A
+# factory reset (con-reset) removes it, so the next start makes a new one: the unit's SSH
+# identity changes. Until phase 2 gives the internal flash its settings partition the
+# directory is in RAM, and each start makes a new key.
+#
+# The path of the key is left in /run/con-ng/sshd-hostkey, as on the SLC.
+#
+# "again" is console-sync's, for a sshd that has ended: perhaps for want of memory, and then
+# ssh-keygen fails too. It looks at no key and makes none: the server is started with the key
+# that is there, or not at all.
+# The surroundings come from variables so that tests can replace them.
+KEY=${CON_NG_HOSTKEY:-/var/lib/con-ng/ssh/ssh_host_ed25519_key}
+SSHD=${CON_NG_SSHD:-/usr/sbin/sshd}
+KEYGEN=${CON_NG_KEYGEN:-ssh-keygen}
+HOSTKEYFILE=${CON_NG_SSHD_HOSTKEY_FILE:-/run/con-ng/sshd-hostkey}
+PIDFILE=${CON_NG_SSHD_PID:-/var/run/sshd.pid}
+CONSOLED=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+STATEDIR=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+
+# The recovery account's Match block, which sshd_config includes last (beside the key's path).
+RECOVERYCONF=${HOSTKEYFILE%/*}/sshd-recovery.conf
+
+# closed_recovery: with no such file, the closed default is written: the device account has
+# no way to log in and may open no session. recovery-store writes the same block (RCLOSED).
+# One that is there is left as it is.
+closed_recovery() {
+    [ -e "$RECOVERYCONF" ] && return 0
+    mkdir -p "${RECOVERYCONF%/*}" 2> /dev/null
+    { printf 'Match Group recovery\n    PasswordAuthentication no\n    KbdInteractiveAuthentication no\n    PubkeyAuthentication no\n    MaxSessions 0\n' > "$RECOVERYCONF.$$" &&
+        mv -f "$RECOVERYCONF.$$" "$RECOVERYCONF"; } 2> /dev/null ||
+        echo "sshd: $RECOVERYCONF could not be written"
+}
+
+# usable FILE: a key ssh-keygen can read. Asked up to three times: one ssh-keygen that fails (no
+# memory, killed) must not have the unit's key taken for unusable.
+usable() {
+    [ -s "$1" ] || return 1
+    for n in 1 2 3; do
+        [ $n = 1 ] || sleep "${CON_NG_KEY_PAUSE:-1}"
+        "$KEYGEN" -y -f "$1" > /dev/null 2>&1 < /dev/null && return 0
+    done
+    return 1
+}
+
+# alert WHAT: on the console, in the log and in the activity record.
+alert() {
+    echo "sshd: $*"
+    logger -t sshd -p user.warning "$*"
+    "$CONSOLED" -state "$STATEDIR" audit system - "ALERT ssh: $*" > /dev/null 2>&1
+}
+
+# aside FILE: the unusable key FILE stays as FILE.unusable (.unusable.2 to .9 when there are such
+# already) when a new one is renamed over it; KEPT says so. An empty one has nothing to keep.
+aside() {
+    KEPT="it was empty"
+    [ -s "$1" ] || return 0
+    a=$1.unusable n=2
+    while [ -e "$a" ] && [ $n -le 9 ]; do a=$1.unusable.$n n=$((n + 1)); done
+    if ln -f "$1" "$a" 2> /dev/null || cp "$1" "$a" 2> /dev/null; then
+        chmod 600 "$a"
+        KEPT="the old file is kept as $a"
+    else
+        KEPT="the old file could not be kept"
+    fi
+}
+
+# new_key: a new key in place, made beside it and renamed over it, the public half first.
+new_key() {
+    dir=${KEY%/*}
+    (umask 077 && mkdir -p "$dir") && chmod 700 "$dir" || return 1
+    t=$KEY.new
+    rm -f "$t" "$t.pub"
+    if "$KEYGEN" -q -t ed25519 -N "" -f "$t" > /dev/null 2>&1 < /dev/null && usable "$t" &&
+        chmod 600 "$t" && aside "$KEY" && mv -f "$t.pub" "$KEY.pub" && mv -f "$t" "$KEY"; then
+        return 0
+    fi
+    rm -f "$t" "$t.pub"
+    return 1
+}
+
+start() {
+    if ! usable "$KEY"; then
+        old=
+        [ ! -e "$KEY" ] || old=yes
+        if new_key; then
+            if [ -n "$old" ]; then
+                alert "the host key $KEY could not be used; a new one was made (the unit's SSH host key has changed); $KEPT"
+            else
+                echo "sshd: the unit's host key made"
+            fi
+        else
+            if [ ! -s "$KEY" ]; then
+                alert "no host key could be made at $KEY: the SSH server is not started"
+                return 1
+            fi
+            # Perhaps only for want of memory: sshd judges the key itself, and console-sync tries again.
+            alert "the host key $KEY could not be checked and no new one could be made: the SSH server is started with it all the same"
+        fi
+    fi
+    echo "sshd: host key $("$KEYGEN" -lf "$KEY.pub" 2> /dev/null)"
+    mkdir -p "${HOSTKEYFILE%/*}" 2> /dev/null
+    { echo "$KEY" > "$HOSTKEYFILE.$$" && mv -f "$HOSTKEYFILE.$$" "$HOSTKEYFILE"; } 2> /dev/null ||
+        rm -f "$HOSTKEYFILE.$$" "$HOSTKEYFILE" 2> /dev/null
+    run
+}
+
+run() {
+    closed_recovery
+    # For console-sync: sshd is wanted from now on, until stop.
+    { mkdir -p "${HOSTKEYFILE%/*}" && : > "${HOSTKEYFILE%/*}/sshd.started"; } 2> /dev/null
+    printf 'Starting sshd: '
+    if "$SSHD"; then echo OK; else echo FAIL; return 1; fi
+    rm -f "${HOSTKEYFILE%/*}/sshd.refused"
+}
+
+# refuse WHY: again starts nothing, and that is said once, until sshd runs again.
+refuse() {
+    told=${HOSTKEYFILE%/*}/sshd.refused
+    if [ -e "$told" ] || ! { : > "$told"; } 2> /dev/null; then return 1; fi
+    alert "$1: the SSH server is not started again"
+    return 1
+}
+
+again() {
+    [ -s "$KEY" ] || { refuse "there is no host key at $KEY"; return 1; }
+    run
+}
+
+stop() {
+    rm -f "${HOSTKEYFILE%/*}/sshd.started"
+    printf 'Stopping sshd: '
+    p=$(head -c 16 "$PIDFILE" 2> /dev/null)
+    case "$p" in *[!0-9]*) p="" ;; esac
+    # (the number of an sshd that had died may be another program's by now)
+    if [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2> /dev/null)" = sshd ] && kill "$p" 2> /dev/null; then echo OK; else echo "not running"; fi
+    # (sshd takes it away itself; one that had died has left it, and console-sync would start it again)
+    rm -f "$PIDFILE"
+}
+
+case "$1" in
+start) start ;;
+again) again ;;
+stop) stop ;;
+restart | reload) stop; sleep 1; start ;;
+*) echo "Usage: $0 {start|again|stop|restart}"; exit 1 ;;
+esac

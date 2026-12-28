@@ -3,6 +3,7 @@
 package web
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/base32"
 	"io"
@@ -20,6 +21,8 @@ import (
 	"time"
 
 	"con-ng/console/internal/auth"
+	"con-ng/console/internal/guard"
+	"con-ng/console/internal/guard/guardtest"
 	"con-ng/console/internal/mship/registry"
 	"con-ng/console/internal/mship/rights"
 	"con-ng/console/internal/mship/store"
@@ -92,10 +95,25 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+// logTo is t.Logf until the test ends: what a server says later, from a goroutine that outlives
+// the test for a moment, is dropped. (t.Logf then would be a race with the test's end.)
+func logTo(t *testing.T) func(string, ...any) {
+	var mu sync.Mutex
+	over := false
+	t.Cleanup(func() { mu.Lock(); over = true; mu.Unlock() })
+	return func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !over {
+			t.Logf(format, args...)
+		}
+	}
+}
+
 // start makes a new Server on the same database and state directory (a restart).
 func (f *fixture) start() {
 	f.srv = &Server{DB: f.db, Reg: f.reg, CAFingerprint: testFingerprint, LinkAddress: testLinkAddress,
-		StateDir: f.state, Now: f.clk.Now, Logf: f.t.Logf}
+		StateDir: f.state, Now: f.clk.Now, Logf: logTo(f.t)}
 	f.h = f.srv.Handler()
 }
 
@@ -155,6 +173,7 @@ func (b *browser) do(method, path, origin string, form url.Values) *httptest.Res
 	}
 	if b.cookie != "" {
 		r.AddCookie(&http.Cookie{Name: "__Host-mothership", Value: b.cookie})
+		r.Header.Set(guard.KeyHeader, b.f.srv.guard.Key(b.cookie))
 	}
 	w := httptest.NewRecorder()
 	b.f.h.ServeHTTP(w, r)
@@ -180,10 +199,77 @@ func (b *browser) post(path string, form url.Values) *httptest.ResponseRecorder 
 // asked for and code is not empty, the code on it. It returns the last answer.
 func (b *browser) login(name, password, code string) *httptest.ResponseRecorder {
 	w := b.post("/login", url.Values{"name": {name}, "password": {password}})
-	if code == "" || w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login/code" {
+	if code == "" || next(w) != "/login/code" {
 		return w
 	}
 	return b.post("/login/code", url.Values{"code": {code}})
+}
+
+// Whose connection the listener keeps: that of a request with a whole login, and of the
+// login itself; not of one that waits for its code, or of a wrong password.
+func TestLoggedInIsTold(t *testing.T) {
+	f := newFixture(t)
+	f.addUser("amy", "amy's password", nil, false)
+	_, secret := f.addUser("tom", "tom's password", nil, true)
+	told := 0
+	f.srv.LoggedIn = func(context.Context) { told++ }
+	want := func(what string, n int) {
+		t.Helper()
+		if (told > 0) != (n > 0) {
+			t.Errorf("%s: told %d times", what, told)
+		}
+		told = 0
+	}
+	b := f.browser("192.0.2.1")
+	b.get("/login")
+	want("the login page", 0)
+	b.login("amy", "wrong", "")
+	want("a wrong password", 0)
+	wantRedirect(t, b.login("amy", "amy's password", ""), "/")
+	want("a login", 1)
+	b.get("/")
+	want("a page", 1)
+	c := f.browser("192.0.2.2")
+	wantRedirect(t, c.login("tom", "tom's password", ""), "/login/code")
+	c.get("/login/code")
+	want("a login waiting for its code", 0)
+	wantRedirect(t, c.post("/login/code", url.Values{"code": {f.code(secret)}}), "/")
+	want("a login with its code", 1)
+	c.get("/ws/d/none/p/1")
+	c.do("GET", "/ws/d/none/p/1", "https://"+host, nil)
+	want("a terminal", 1)
+}
+
+// The listener is told of a login while its password, or its code, is being checked.
+func TestCheckingIsTold(t *testing.T) {
+	f := newFixture(t)
+	_, secret := f.addUser("tom", "tom's password", nil, true)
+	began, now := 0, 0
+	f.srv.Checking = func(context.Context) func() { began++; now++; return func() { now-- } }
+	want := func(what string, n int) {
+		t.Helper()
+		if began != n || now != 0 {
+			t.Errorf("%s: told of %d, %d not over", what, began, now)
+		}
+		began = 0
+	}
+	b := f.browser("192.0.2.1")
+	b.get("/login")
+	want("the login page", 0)
+	b.login("tom", "wrong", "")
+	want("a wrong password", 1)
+	b.login("tom", "tom's password", "")
+	want("a right password", 1)
+	b.post("/login/code", url.Values{"code": {"x"}})
+	want("a wrong code", 1)
+	b.post("/login/code", url.Values{"code": {f.code(secret)}})
+	want("a right code", 1)
+	for range 5 {
+		b.login("tom", "wrong", "")
+	}
+	began = 0
+	b.login("tom", "wrong", "")
+	want("held off", 0)
 }
 
 func wantStatus(t *testing.T, w *httptest.ResponseRecorder, status int) {
@@ -193,10 +279,15 @@ func wantStatus(t *testing.T, w *httptest.ResponseRecorder, status int) {
 	}
 }
 
+// next is where an answer sends the browser.
+func next(w *httptest.ResponseRecorder) string {
+	return guardtest.Next(w.Code, w.Header(), w.Body.String())
+}
+
 func wantRedirect(t *testing.T, w *httptest.ResponseRecorder, to string) {
 	t.Helper()
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != to {
-		t.Fatalf("got %d to %q, want 303 to %q; body:\n%s", w.Code, w.Header().Get("Location"), to, w.Body.String())
+	if got := next(w); got != to {
+		t.Fatalf("got %d to %q, want to go on to %q; body:\n%s", w.Code, got, to, w.Body.String())
 	}
 }
 
@@ -641,7 +732,7 @@ func TestLockoutAddress(t *testing.T) {
 	if bad.login("hank", "good pass", f.code(secret)).Code != http.StatusTooManyRequests {
 		t.Fatal("the address is not locked after 20 failures")
 	}
-	// hank had only 2 failures: from another address he is in.
+	// hank had only 2 failures: from another address the login works.
 	f.browser("198.51.100.10").loggedIn("hank", "good pass", secret)
 	f.clk.Add(59 * time.Second)
 	wantStatus(t, bad.login("hank", "good pass", f.code(secret)), http.StatusTooManyRequests)
@@ -764,7 +855,7 @@ func TestOriginChecked(t *testing.T) {
 	}
 	b.loggedIn("kate", "her pass", secret)
 
-	newUser := url.Values{"name": {"mallory"}, "password": {"pw"}, "again": {"pw"}}
+	newUser := url.Values{"name": {"mallory"}, "password": {"a new password"}, "again": {"a new password"}}
 	for _, origin := range []string{"", "https://evil.test"} {
 		wantStatus(t, b.do("POST", "/users", origin, newUser), http.StatusForbidden)
 		wantStatus(t, b.do("POST", "/groups", origin, url.Values{"name": {"g"}}), http.StatusForbidden)
@@ -831,6 +922,7 @@ func TestLoginOverTLS(t *testing.T) {
 	c.Jar = jar
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	c.Transport.(*http.Transport).TLSClientConfig.MinVersion = tls.VersionTLS13
+	c.Transport = guardtest.Transport{Transport: c.Transport.(*http.Transport)}
 
 	post := func(path string, form url.Values, to string) {
 		req, _ := http.NewRequest("POST", ts.URL+path, strings.NewReader(form.Encode()))
@@ -840,9 +932,10 @@ func TestLoginOverTLS(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != to {
-			t.Fatalf("%s: %d to %q, want %q", path, resp.StatusCode, resp.Header.Get("Location"), to)
+		if got := guardtest.Next(resp.StatusCode, resp.Header, string(b)); got != to {
+			t.Fatalf("%s: %d to %q, want %q", path, resp.StatusCode, got, to)
 		}
 	}
 	post("/login", url.Values{"name": {"noah"}, "password": {"his pass"}}, "/login/code")

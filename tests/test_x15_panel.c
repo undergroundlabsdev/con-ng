@@ -153,6 +153,28 @@ int main(void)
 	keys_raw = 0x00;
 	CHECK(x15_panel_keys(&io) == X15_PANEL_KEY_MASK, "all bits low: 0x%x", x15_panel_keys(&io));
 
+	/* The supplies, beside the keys: bit 7 supply A, bit 6 supply B, 0 on the bus = failed.
+	 * One read of the keys' offset and nothing else, and neither disturbs the other. */
+	static const struct { unsigned int raw, failed, keys; } sup[] = {
+		{ 0xff, 0, 0 },
+		{ 0x7f, X15_PANEL_SUPPLY_A, 0 },
+		{ 0xbf, X15_PANEL_SUPPLY_B, 0 },
+		{ 0x3f, X15_PANEL_SUPPLY_A | X15_PANEL_SUPPLY_B, 0 },
+		{ 0xef, 0, X15_PANEL_SELECT },
+		{ 0x6e, X15_PANEL_SUPPLY_A, X15_PANEL_SELECT | X15_PANEL_UP },
+		{ 0xdf, 0, 0 },			/* bit 5: no known use, not told */
+	};
+	for (unsigned int i = 0; i < sizeof(sup) / sizeof(sup[0]); i++) {
+		keys_raw = sup[i].raw;
+		nlog = 0;
+		CHECK(x15_panel_supplies(&io) == sup[i].failed, "supplies at 0x%x: 0x%x", keys_raw, x15_panel_supplies(&io));
+		CHECK(strcmp(log_[0], "r 0") == 0, "supplies: the bus saw %s", log_[0]);
+		nlog = 0;
+		x15_panel_supplies(&io);
+		CHECK(nlog == 1, "supplies: %d bus accesses, want 1", nlog);
+		CHECK(x15_panel_keys(&io) == sup[i].keys, "keys at 0x%x: 0x%x", keys_raw, x15_panel_keys(&io));
+	}
+
 	/* Text: "line0\nline1", padded with spaces, cut at 24; anything not printable is a space. */
 	char t[2][X15_PANEL_COLS];
 	CHECK(xtext("con-ng\n192.0.2.10", 17, t) == 0 && memcmp(t[0], "con-ng                  ", 24) == 0 &&

@@ -12,7 +12,6 @@ package webterm
 import (
 	"embed"
 	"io/fs"
-	"net/http"
 )
 
 // Prefix is where a web UI serves the files: a page names /static/term/terminal.js, and so on.
@@ -20,6 +19,9 @@ const Prefix = "/static/term/"
 
 //go:embed term
 var termFS embed.FS
+
+// The gzip copies beside the files (internal/assets; TestGzipCopies).
+//go:generate go run ../../tools/gzassets term
 
 // Files returns the files, with their names relative to Prefix ("terminal.js",
 // "vendor/xterm.js").
@@ -29,11 +31,4 @@ func Files() fs.FS {
 		panic(err) // the directory is embedded above
 	}
 	return sub
-}
-
-// Handler serves Files under Prefix. A web UI mounts it with
-// mux.Handle("GET "+webterm.Prefix, webterm.Handler()) and adds its own security and cache
-// headers around it, as it does for its other static files.
-func Handler() http.Handler {
-	return http.StripPrefix(Prefix, http.FileServerFS(Files()))
 }

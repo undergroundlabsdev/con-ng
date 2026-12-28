@@ -30,6 +30,8 @@ const (
 
 	certWarn  = 14 * 24 * time.Hour // a certificate this near its expiry is reported
 	certEvery = 24 * time.Hour      // and at most this often
+
+	leftOutQuiet = time.Hour // between two alerts about one unit's list
 )
 
 // Sink is where the events go: the events store.
@@ -65,6 +67,15 @@ type Monitor struct {
 	enrols     []time.Time
 	enrolAlert time.Time
 	certAlert  time.Time
+
+	umu  sync.Mutex
+	left map[string]leftOut // by device: UsersLeftOut
+	wait map[string]leftOut // by device: UsersWait; n is 1 while it waits
+}
+
+type leftOut struct {
+	n  int
+	at time.Time // the last alert
 }
 
 type offline struct {
@@ -248,7 +259,7 @@ func (m *Monitor) EnrolFailed(device, text string) {
 	}
 	m.rmu.Unlock()
 	if alert {
-		m.own("", 0, "alert", "enrolment", fmt.Sprintf("%d failed enrolments within an hour", n), true)
+		m.own("", 0, "alert", "enrolment", fmt.Sprintf("%d failed joins within an hour", n), true)
 	}
 }
 
@@ -293,4 +304,78 @@ func (m *Monitor) Certs(now time.Time, certs ...Cert) {
 	m.certAlert = now
 	m.closeKind("", 0, "cert")
 	m.own("", 0, "alert", "cert", strings.Join(bad, "; "), true)
+}
+
+// UsersLeftOut says how many of the people with a right on a unit are not in its list, as it takes
+// no more: an alert, closed when all are in it. Told of each list; a unit that changes its limits
+// all the time makes one alert an hour. One that was passed over for that is to be told again
+// after the time given.
+func (m *Monitor) UsersLeftOut(device string, n, of int) (again time.Duration) {
+	if m == nil {
+		return 0
+	}
+	now := m.now()
+	m.umu.Lock()
+	defer m.umu.Unlock()
+	was, known := m.left[device]
+	if known && was.n == n {
+		return 0
+	}
+	if since := now.Sub(was.at); n > 0 && !was.at.IsZero() && since < leftOutQuiet {
+		return leftOutQuiet - since
+	}
+	if m.left == nil {
+		m.left = map[string]leftOut{}
+	}
+	m.closeKind(device, 0, "users") // also one from before mothership's restart
+	if n > 0 {
+		was.at = now
+		m.own(device, 0, "alert", "users", fmt.Sprintf("%d of %d people with a right on this unit cannot log in there directly: it takes no more", n, of), true)
+	}
+	was.n = n
+	m.left[device] = was
+	return 0
+}
+
+// UsersWait says that a unit waits for a person before it gets its users, and why; "" that it does
+// not. One alert for each unit until it is settled, whatever else it waits for meanwhile; and at most one
+// an hour, as whoever holds a unit's link can turn its switch off and on. One that was passed over for that is to
+// be told again after the time given.
+func (m *Monitor) UsersWait(device, why string) (again time.Duration) {
+	if m == nil {
+		return 0
+	}
+	now := m.now()
+	m.umu.Lock()
+	defer m.umu.Unlock()
+	was, known := m.wait[device]
+	if known && (was.n > 0) == (why != "") {
+		return 0
+	}
+	if since := now.Sub(was.at); why != "" && !was.at.IsZero() && since < leftOutQuiet {
+		return leftOutQuiet - since
+	}
+	if m.wait == nil {
+		m.wait = map[string]leftOut{}
+	}
+	m.closeKind(device, 0, "users-wait") // also one from before mothership's restart
+	was.n = 0
+	if why != "" {
+		was.n, was.at = 1, now
+		m.own(device, 0, "alert", "users-wait", why, true)
+	}
+	m.wait[device] = was
+	return 0
+}
+
+// Store says whether mothership's first change of its database after a start could be written: an
+// alert if not, closed at the next start with which it could.
+func (m *Monitor) Store(err error) {
+	if m == nil {
+		return
+	}
+	m.closeKind("", 0, "store")
+	if err != nil {
+		m.own("", 0, "alert", "store", "the database cannot be written: "+err.Error(), true)
+	}
 }

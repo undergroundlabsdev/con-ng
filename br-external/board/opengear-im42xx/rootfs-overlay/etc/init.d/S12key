@@ -1,0 +1,28 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The unit's master key (con-key), from the board flash, for the console service; and the logins
+# stored for other devices in the form that the unit's images allow (key-form). After the settings
+# (S10settings), before what copies or reads them (S15usb, S70console). A unit without a key, or
+# whose key is lost, starts all the same; what went wrong is on the console and in the log.
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+SETTINGS=${CON_NG_SETTINGS_DIR:-/var/lib/con-ng}
+KEYCMD=${CON_NG_KEYCMD:-/usr/sbin/con-key}
+KEYFORM=${CON_NG_KEYFORM:-/usr/lib/con-ng/key-form}
+case "${1:-}" in
+start)
+    # (the key is handed to the folder's owner: at the first start there is none yet)
+    [ -d "$STATE" ] || install -d -o consoled -g console -m 0700 "$STATE"
+    if [ -e "$SETTINGS/.key-reset" ]; then # (con-reset, cut short after the settings were gone)
+        out=$("$KEYCMD" reset 2>&1 < /dev/null)
+        rm -f "$SETTINGS/.key-reset"
+        out="a factory reset was cut short: ${out:-its end, a new master key, was done now}. If old settings are still there, run con-reset again"
+        echo "$out" >> "${CON_NG_CONSOLE:-/dev/console}"
+        logger -t con-key "$out"
+    fi
+    out=$("$KEYCMD" load 2>&1 < /dev/null)
+    [ -z "$out" ] || { echo "$out" >> "${CON_NG_CONSOLE:-/dev/console}"; logger -t con-key "$out"; }
+    "$KEYFORM" look > /dev/null 2>&1 < /dev/null ;; # (it writes to the log itself)
+stop | restart) ;;
+*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac
+exit 0

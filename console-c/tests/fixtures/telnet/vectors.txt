@@ -1,0 +1,151 @@
+# The Telnet client's vectors, for Go (console/internal/telnet) and C (console-c/src/telnet.c).
+# A case starts a new client. "in" is what the device sends, in hex; the lines after it say
+# what comes of it: "data" for the people, "answer" to the device ("-": nothing). "out" is
+# what people type, "sent" what goes to the device for it. "end": this "in" ends the session.
+# 41x300 is the byte 41 three hundred times.
+
+case plain text
+in 68 65 6c 6c 6f 0d 0a
+data 68 65 6c 6c 6f 0d 0a
+answer -
+
+case text cr nul is cr
+in 61 0d 00 62 00 0d 0a 00
+data 61 0d 62 00 0d 0a 00
+answer -
+
+case cr nul in two pieces
+in 61 0d
+data 61 0d
+answer -
+in 00 62
+data 62
+answer -
+
+case a doubled iac is data
+in 41 ff ff 42
+data 41 ff 42
+answer -
+
+case a usual device: echo, suppress go ahead, terminal type, window size
+in ff fb 01 ff fb 03 ff fd 03 ff fd 18 ff fd 1f 6c 6f 67 69 6e 3a 20
+data 6c 6f 67 69 6e 3a 20
+answer ff fd 01 ff fd 03 ff fb 03 ff fb 18 ff fb 1f ff fa 1f 00 50 00 18 ff f0
+in ff fa 18 01 ff f0
+data -
+answer ff fa 18 00 78 74 65 72 6d ff f0
+
+case an option said twice is answered once
+in ff fb 01 ff fb 01 ff fd 03 ff fd 03
+data -
+answer ff fd 01 ff fb 03
+
+case an option taken back, and given again
+in ff fb 01 ff fc 01 ff fc 01 ff fb 01
+data -
+answer ff fd 01 ff fe 01 ff fd 01
+
+case what is off is not refused again
+in ff fc 01 ff fe 03 ff fe 27 ff fc 05
+data -
+answer -
+
+case refused: echo by us, new-environ, x display, linemode, timing mark, encrypt, 255
+in ff fd 01 ff fd 27 ff fd 23 ff fd 22 ff fd 06 ff fd 26 ff fb 26 ff fb 18 ff fb 1f ff fd ff
+data -
+answer ff fc 01 ff fc 27 ff fc 23 ff fc 22 ff fc 06 ff fc 26 ff fe 26 ff fe 18 ff fe 1f ff fc ff
+
+case new-environ asked for all the same: nothing is told
+in ff fd 27 ff fa 27 01 00 55 53 45 52 ff f0 41
+data 41
+answer ff fc 27
+
+case the terminal type asked for before it was agreed: nothing is told
+in ff fa 18 01 ff f0 41
+data 41
+answer -
+
+case a terminal type message that asks nothing
+in ff fd 18 ff fa 18 00 61 ff f0 ff fa 18 ff f0 ff fa ff f0 42
+data 42
+answer ff fb 18
+
+case binary from the device: cr nul stays
+in ff fb 00 0d 00 ff ff
+data 0d 00 ff
+answer ff fd 00
+out 0d
+sent 0d 00
+
+case binary to the device: cr goes as it is, iac doubled
+in ff fd 00
+data -
+answer ff fb 00
+out 0d ff 0d 0a
+sent 0d ff ff 0d 0a
+
+case typed text: cr is cr nul, cr lf stays
+out 6c 73 0d
+sent 6c 73 0d 00
+out 61 0d 0a 62 0d 63 0a ff
+sent 61 0d 0a 62 0d 00 63 0a ff ff
+
+case commands without an option are dropped
+in 41 ff f1 ff f2 ff f3 ff f4 ff f5 ff f6 ff f7 ff f8 ff f9 ff f0 ff 00 ff 41 42
+data 41 42
+answer -
+
+case a subnegotiation with a doubled iac and an se in it
+in ff fa 18 ff ff f0 ff f0 43
+data 43
+answer -
+
+case a subnegotiation cut off by another command
+in ff fd 18 ff fa 18 01 ff fd 03 44
+data 44
+answer ff fb 18 ff fb 03
+
+case a long subnegotiation is thrown away
+in ff fd 18 ff fa 18 01 41x5000 ff f0 45
+data 45
+answer ff fb 18
+
+case a subnegotiation that never ends
+in ff fa 18 41x5000
+data -
+answer -
+
+case cut in the middle of a command
+in 41 ff
+data 41
+answer -
+in fb
+data -
+answer -
+in 01 42
+data 42
+answer ff fd 01
+
+case a device that does not stop negotiating
+in fffd27x256
+data -
+answer fffc27x256
+in ff fd 27
+end
+
+case on and off without end
+in fffb01fffc01x128
+data -
+answer fffd01fffe01x128
+in ff fb 01
+end
+
+case the terminal type without end
+in ff fd 18
+data -
+answer ff fb 18
+in fffa1801fff0x255
+data -
+answer fffa1800787465726dfff0x255
+in ff fa 18 01 ff f0
+end

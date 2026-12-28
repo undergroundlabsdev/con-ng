@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] USB: hub: a failed reset puts the old device descriptor back
+
+A reset reads the device descriptor again, into udev->descriptor, and
+usb_get_device_descriptor() copies what came even if it is too short. When
+the reset then failed, that copy stayed. Freeing the device goes by its
+bNumConfigurations: with 17 bytes sent it is 0, and the configurations (up to
+eight of 64 KB) are never freed. With 18 bytes that are no descriptor sent
+first and 17 after them it is any number the device likes, and what lies
+behind the arrays is taken for pointers and freed.
+
+Put the old descriptor back on every way out that gives the device up, before
+the hub is told to. It is a copy by value: nothing in it is allocated.
+
+Smaller than upstream's cure, ff33299ec8bb ("USB: core: Fix race by not
+overwriting udev->descriptor in hub_port_init()"), which reads into a buffer
+of the caller's and never touches udev->descriptor. That rests on changes to
+hub_port_init() that 5.3 has not got. Left out: during the reset itself the
+descriptor still changes. 5.3 reads the "descriptors" file under the device
+lock, which the reset holds; the race upstream mends came with a later kernel.
+Left out too: upstream gives up at once when the size of endpoint 0 changes.
+---
+--- a/drivers/usb/core/hub.c
++++ b/drivers/usb/core/hub.c
+@@ -5839,7 +5839,6 @@
+ 	/* Device might have changed firmware (DFU or similar) */
+ 	if (descriptors_changed(udev, &descriptor, bos)) {
+ 		dev_info(&udev->dev, "device firmware changed\n");
+-		udev->descriptor = descriptor;	/* for disconnect() calls */
+ 		goto re_enumerate;
+ 	}
+ 
+@@ -5919,6 +5918,11 @@
+ 	return 0;
+ 
+ re_enumerate:
++	/*
++	 * hub_port_init() writes what the device sent over the descriptor, also
++	 * when it fails. The configurations are freed by the old one's count.
++	 */
++	udev->descriptor = descriptor;
+ 	usb_release_bos_descriptor(udev);
+ 	udev->bos = bos;
+ re_enumerate_no_bos:

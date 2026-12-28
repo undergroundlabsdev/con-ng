@@ -1,0 +1,268 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Factory reset of the unit's settings, as root: what the Erase button runs
+# (con-consoled panel, S75panel: pressed once, then held for 10 seconds), and what root may
+# run by hand. The serial console is not a way back in (it takes root with its own password
+# only): a unit whose administrators' passwords are lost is put back to its factory settings.
+#
+#   con-reset [-y]    everything that is the unit's own goes: the console service's state
+#                     (the users, back to root with the password default, to be changed;
+#                     the port settings; the defined systems with their saved passwords
+#                     and keys; the USB consoles; the off-box backup; the UPS; the login notice, back to the default; the activity
+#                     log; the wanted network settings), root's password file, the port logs,
+#                     the confirmed network settings (network.good.json) and a change on
+#                     trial, the link to a mothership (the unit's key
+#                     and certificate: it must join again, with a new code) and its policy (back
+#                     to the default), and the SSH host key (a new one is made: the unit's SSH identity
+#                     changes); every copy of the settings on the internal USB drive
+#                     (con-usb), so that none can come back after a failover; and the recovery
+#                     file server's settings and files (its partition on that drive). A drive
+#                     that is away now has its copies and the server's files erased when it is
+#                     seen again (.reset-ids and recovery-erase, on the flash). If the flash's
+#                     settings could not be mounted, their partition is made new.
+#                     The system itself is kept. Then the unit restarts, on the
+#                     Opengear's network defaults (eth0 192.168.0.1/24 and DHCP, eth1
+#                     192.168.250.1/24 with no DHCP server: S40network with no good settings).
+#
+# It asks for "reset" to be typed first, unless -y.
+#:
+# The button gives -y, and CON_NG_RESET_FROM=panel: the log then says so, and the activity record, gone
+# with the rest, starts again with a line saying so. Any other value is not taken.
+# The surroundings come from variables so that tests can replace them.
+case "${1:-}" in help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;; esac
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+LOGS=${CON_NG_LOGS_DIR:-/var/lib/con-ng/logs}
+KEYDIR=${CON_NG_SSH_KEYDIR:-/var/lib/con-ng/ssh}
+ROOTHASH=${CON_NG_ROOT_HASH:-/var/lib/con-ng/root.hash}
+GOOD=${CON_NG_NET_GOOD:-/var/lib/con-ng/network.good.json}
+UPSTATE=${CON_NG_UPLINK_DIR:-/var/lib/con-ng/uplink}
+SEEDDIR=${CON_NG_SEED_DIR:-/var/lib/con-ng/seedrng}
+RUN=${CON_NG_RUN:-/run/con-ng}
+RSTORE=${CON_NG_RECOVERY_STORE:-/usr/lib/con-ng/recovery-store}
+FILES=${CON_NG_UPLINK_FILES:-/usr/lib/con-ng/uplink-files}
+INIT=${CON_NG_S70:-/etc/init.d/S70console}
+HOLD=${CON_NG_HOLD:-/usr/sbin/con-hold}
+KEYGEN=${CON_NG_KEYGEN:-ssh-keygen}
+REBOOT=${CON_NG_REBOOT:-reboot}
+SETTINGS=${CON_NG_SETTINGS_DIR:-/var/lib/con-ng}
+CONUSB=${CON_NG_CON_USB:-/usr/sbin/con-usb}
+CONFLASH=${CON_NG_CON_FLASH:-/usr/sbin/con-flash}
+SECOND=${CON_NG_SECOND:-/usr/sbin/con-second}
+KEYCMD=${CON_NG_KEYCMD:-/usr/sbin/con-key}
+DRIVE_LIMIT=${CON_NG_DRIVE_LIMIT:-120}
+FOLDER_LIB=${CON_NG_FOLDER_LIB:-/usr/lib/con-ng/consoled-folder}
+[ -r "$FOLDER_LIB" ] || FOLDER_LIB=${0%/usr/sbin/*}/usr/lib/con-ng/consoled-folder # (run from the source tree)
+# shellcheck source=/dev/null
+. "$FOLDER_LIB" || exit 1 # as_consoled, folder_out, folder_in, folder_empty
+PRESSED=$RUN/erase-pressed
+LETGO=${CON_NG_LETGO_WAIT:-60}
+usage() { echo "usage: con-reset [-y]" >&2; exit 2; }
+from=
+[ "${CON_NG_RESET_FROM:-}" = panel ] && from=", from the Erase button"
+yes=no
+case "${1:-}" in
+"") ;;
+-y) yes=yes; shift ;;
+*) usage ;;
+esac
+[ $# -eq 0 ] || usage
+# Nothing that is said here holds the reset up: a log or a console that takes nothing (syslogd hangs, a
+# serial line is held) is waited for two seconds once, then hardly at all.
+# briefly COMMAND...: it runs beside this program, which waits for its end only so long. (No lock of ours
+# stays with one that hangs. The same in con-power.)
+patience=20
+turn=0
+briefly() {
+    turn=$((turn + 1))
+    told=$RUN/reset.told.$$.$turn
+    ( "$@"; : > "$told" ) < /dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- &
+    n=$patience
+    while [ ! -e "$told" ]; do
+        [ $n -gt 0 ] || { patience=2; return 0; }
+        sleep 0.1
+        n=$((n - 1))
+    done
+    rm -f "$told"
+}
+to_log() { briefly logger "$@" > /dev/null 2>&1; }
+# A console held by its flow control (Ctrl-S) goes on: S70console and init write to it on the way down.
+free_console() { [ ! -x "$HOLD" ] || briefly "$HOLD" console > /dev/null 2>&1; }
+# From the Erase button, this program's output is the pipe to the panel's logger: into a file instead,
+# which the log gets at the end.
+HELD=$RUN/reset.held.$$
+hand_over() {
+    [ -s "$HELD" ] || return 0
+    briefly held_to_log > /dev/null 2>&1
+    rm -f "$HELD"
+}
+held_to_log() { logger -t panel < "$HELD"; }
+mkdir -p "$RUN"
+if [ -n "$from" ]; then
+    if (umask 077 && : > "$HELD") 2> /dev/null; then exec >> "$HELD" 2>&1; else exec > /dev/null 2>&1; fi
+    trap hand_over EXIT
+fi
+to_console() { echo "$1" >> "${CON_NG_CONSOLE:-/dev/console}"; }
+# (it restarts the unit, which would then not start: con-power says the same)
+if [ -e "$RUN/flash-unsure" ]; then
+    why="the flash holds no whole system (a write to it failed), and the unit would not start again: write a system first (the update page, or con-flash update)"
+    to_log -t console -p user.warning "factory reset refused$from: $why"
+    [ -z "$from" ] || briefly to_console "factory reset refused: $why" 2> /dev/null
+    echo "con-reset: not now: $why" >&2
+    exit 1
+fi
+if [ "$yes" = no ]; then
+    echo "This removes the users, the port settings, the defined systems with their saved passwords and keys, the USB consoles, the off-box backup with its password and key, the UPS setting with its password, the login notice, the network settings, the activity record, the port logs, the alert snapshots, the recovery file server's files, the link to a mothership (the unit's key and certificate) and its policy, the SSH host key and the copies of the settings on the internal USB drive (with the defined systems' passwords and keys in them), then restarts the unit."
+    printf 'Type reset to go on: '
+    read -r answer
+    [ "$answer" = reset ] || { echo "Nothing was changed."; exit 1; }
+fi
+to_log -t console "factory reset (con-reset$from)"
+free_console
+# The service first: it writes its files and the port logs until it has ended.
+"$INIT" stop > /dev/null 2>&1
+# The copies on the internal drive next: from here on none is made any more (this ends
+# con-usb's service, which also puts the port logs' folder on the drive away: emptied first).
+loud() {
+    to_log -t console -p user.warning "ALERT factory reset: $1"
+    briefly to_console "factory reset: ALERT $1" 2> /dev/null
+    echo "$1" >&2
+}
+tell() {
+    to_log -t console "$1"
+    echo "$1" >&2
+    [ -z "$from" ] || briefly to_console "panel: $1" 2> /dev/null
+}
+# within SECONDS COMMAND...: its exit status, or 124 once the time is over: a drive that does not
+# answer must not keep the unit from its reset. What it says is in $said. The files are each call's
+# own: one that ends late must not answer for the next.
+within() {
+    left=$(($1 * 5))
+    shift
+    turn=$((turn + 1))
+    said=$RUN/reset.out.$$.$turn
+    ended=$RUN/reset.rc.$$.$turn
+    ( "$@"; echo $? > "$ended.new"; mv "$ended.new" "$ended" ) > "$said" 2>&1 < /dev/null &
+    while [ ! -s "$ended" ]; do
+        [ $left -gt 0 ] || return 124
+        sleep 0.2
+        left=$((left - 1))
+    done
+    return "$(cat "$ended")"
+}
+# clear_out DIR: everything in it goes, by the account it belongs to; the directory stays.
+clear_out() { folder_empty "$1" || loud "$1 COULD NOT BE EMPTIED: old settings or port logs are left in it"; }
+clear_out "${LOGS:?}"
+mkdir -p "$RUN"
+# The recovery file server's files, on the same drive, while con-usb still has it in use (S70console
+# let go of them). What cannot be erased now is noted on the flash first, and emptied before it is
+# next used (recovery-store).
+if [ -x "$RSTORE" ]; then
+    within "$DRIVE_LIMIT" "$RSTORE" wipe
+    case $? in
+    0) ;;
+    124) loud "THE RECOVERY FILE SERVER'S FILES WERE NOT ERASED: the drive does not answer" ;;
+    *) loud "THE RECOVERY FILE SERVER'S FILES WERE NOT ERASED: $(cat "$said")" ;;
+    esac
+fi
+old=$(head -c 32 "$SETTINGS/.settings-id" 2> /dev/null)
+if [ -x "$CONUSB" ]; then
+    within "$DRIVE_LIMIT" "$CONUSB" forget-settings
+    case $? in
+    0) ;;
+    124) loud "THE COPIES OF THE SETTINGS ON THE INTERNAL DRIVE WERE NOT ERASED: it does not answer" ;;
+    *) loud "$(cat "$said")" ;;
+    esac
+fi
+# Which copies are from before this reset: those with the ID until now; and "all": those with any
+# but the new one.
+(
+    umask 077
+    { grep -Ex '[0-9a-f]{32}' "$SETTINGS/.reset-ids" 2> /dev/null; echo "$old" | grep -Ex '[0-9a-f]{32}'; echo all; } | sort -u > "$RUN/reset-ids"
+    cp "$RUN/reset-ids" "$SETTINGS/.reset-ids"
+) || loud "the list of the settings copies to erase could not be written: if the internal drive was away, erase it (con-usb prepare)"
+rm -f "$SETTINGS/.settings-id"
+# Settings in the flash that could not be used at this start would come back if they could at
+# the next: their partition is made new.
+# newkey: whether the settings that the unit starts on next are gone too. If not (a system from the network,
+# con-ng.settings=ram), the master key stays: it is theirs.
+newkey=yes
+case "$(cat "$RUN/settings-source" 2> /dev/null)" in
+escape) newkey=no ;;
+copy* | ram)
+    newkey=no
+    case " $(cat "${CON_NG_CMDLINE:-/proc/cmdline}" 2> /dev/null) " in
+    *" con-ng.boot=flash "* | *" con-ng.second="*)
+        # (what is in RAM is lost at the restart: the list goes into the new partition)
+        # (nor were the flash's notes of the recovery stores used at hand: "all" is every store that
+        # is not noted after this)
+        ( umask 077; { grep -Ex '[0-9a-f-]{36}' "$SETTINGS/recovery-erase" 2> /dev/null; echo all; } | sort -u > "$RUN/recovery-erase" )
+        "$CONFLASH" format-settings -y --reset-ids "$RUN/reset-ids" --recovery-ids "$RUN/recovery-erase" > /dev/null 2>&1 && newkey=yes ||
+            loud "THE FLASH'S SETTINGS PARTITION COULD NOT BE MADE NEW: the old settings may come back at the next start, and copies on an internal drive that is away now are not erased when it returns. Run con-flash format-settings, and con-usb prepare for such a drive" ;;
+    esac ;;
+esac
+# Nothing waits for a decision any more (con-usb), and no login is refused.
+"$SECOND" show 2> /dev/null | grep -q '^changed=[0-9]' && "$SECOND" add V > /dev/null 2>&1
+rm -f "$SETTINGS/.settings-gen" "$SETTINGS/.settings-base"
+rm -rf "$SETTINGS/.new" "$SETTINGS/.take" "$SETTINGS/.taken"
+# (a reset cut short from here on: the next start renews the key, S12key)
+[ $newkey = no ] || [ ! -x "$KEYCMD" ] || { ( umask 077; : > "$SETTINGS/.key-reset" ) && within 10 sync; }
+clear_out "${STATE:?}"
+clear_out "${LOGS:?}"
+# The unit's master key too, in the board flash: nothing stored is encrypted with the old one any
+# more, and what is left of the old settings anywhere stays shut. A unit without one stays without.
+# That the flash cannot be written, or that an update is at work, holds no reset up.
+if [ -x "$KEYCMD" ] && [ $newkey = no ]; then
+    tell "The unit's master key stays: the settings in the flash were not in use, and are as they were."
+elif [ -x "$KEYCMD" ]; then
+    within "$DRIVE_LIMIT" "$KEYCMD" reset
+    case $? in 0) rc= ;; *) rc=failed ;; esac
+    [ ! -s "$said" ] || to_log -t console "factory reset: $(cat "$said")"
+    if [ -n "$rc" ] || grep -q ALERT "$said"; then loud "THE MASTER KEY WAS NOT RENEWED: $(cat "$said")"; fi
+    rm -f "$SETTINGS/.key-reset" # (it was tried: what came of it is said)
+fi
+# con-uplink's directory by its own account: root goes nowhere by path in there (S70console).
+why=$("$FILES" -limit 60 empty "${UPSTATE:?}" 2>&1) || to_log -t console "factory reset: con-uplink's directory is not empty ($why): the next start tries again"
+# What the service keeps of the defined systems while it runs (a private key in use, for one):
+# in RAM, but gone with the systems, now, not at the restart. (Its folder: as its account.) And the SSH
+# keys from an LDAP directory.
+# shellcheck disable=SC2016
+[ ! -d "$RUN/console" ] || as_consoled 'rm -rf "$1/systems" "$1/offbox" "$1/ldap-keys.json"' "$RUN/console"
+rm -f "${ROOTHASH:?}"
+# The network: the next start is on the defaults.
+rm -f "${GOOD:?}" "$GOOD.new" "${RUN:?}/net-trial"
+# The saved random seed: whoever had root before may have read it. (The restart saves a new one
+# from the running generator.)
+rm -rf "${SEEDDIR:?}"
+# A new SSH host key, which S50sshd uses at the next start.
+rm -rf "${KEYDIR:?}"
+(umask 077 && mkdir -p "$KEYDIR") && chmod 700 "$KEYDIR" &&
+    "$KEYGEN" -q -t ed25519 -N "" -f "$KEYDIR/ssh_host_ed25519_key" > /dev/null 2>&1 < /dev/null ||
+    to_log -t console "factory reset: no new SSH host key could be made; the next start makes one"
+# From the Erase button: the new record's first line says so (the record's own form, UTC, from
+# "panel"), in both its files (the second is what sessions cannot push it out of). Written
+# beside and renamed into place, by the service's account, whose folder it is (a link planted
+# at the name is replaced; a directory, or a link to one, makes it left out).
+# shellcheck disable=SC2016
+[ -z "$from" ] || [ ! -d "$STATE" ] || as_consoled 'umask 077
+line="$(date -u "+%Y-%m-%d %H:%M:%S") - panel factory reset from the Erase button (con-reset -y): the record starts again"
+for f in "$1/audit.log" "$1/audit.log.keep"; do
+    rec=$(mktemp "$1/.audit-XXXXXX") || exit 1
+    printf "%s\n" "$line" > "$rec" && [ ! -d "$f" ] && mv -f "$rec" "$f" || rm -f "$rec"
+done' "$STATE" 2> /dev/null
+# The Erase button pressed as the unit restarts starts U-Boot's network recovery instead of
+# con-ng, and it waits there for a server until the unit is power-cycled. con-consoled panel
+# says when the button reads pressed (PRESSED): its release is waited for, a while.
+if [ -e "$PRESSED" ]; then
+    tell "Let go of the Erase button: the restart waits for it (at most $LETGO s). Held, it would start the boot loader's network recovery instead of con-ng."
+    i=0
+    while [ -e "$PRESSED" ] && [ "$i" -lt "$LETGO" ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    [ ! -e "$PRESSED" ] ||
+        tell "The Erase button still reads pressed: restarting all the same. If the unit does not come back, free the button, then switch the unit off and on."
+fi
+within 10 sync
+echo "Done: the unit restarts now, with its factory settings: the administrator root, password default (to be changed before SSH takes it); eth0 at 192.168.0.1/24 and DHCP, eth1 at 192.168.250.1/24 (its DHCP server off)."
+hand_over
+"$REBOOT"

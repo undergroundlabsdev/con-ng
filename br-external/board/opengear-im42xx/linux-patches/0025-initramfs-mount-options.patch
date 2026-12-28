@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Thu, 24 Dec 2026 00:00:01 +0000
+Subject: [PATCH] initramfs: its file system gets mount options of its own
+
+The initramfs is unpacked into a tmpfs whose limit is half of the memory that
+is free when the kernel starts. On a unit with 48 MB that is 17858K for a
+start from the flash, and 14190K when the image booted from RAM is kept
+beside it (con-ng.image=): there the system's 16 MB were cut off in the
+middle ("Initramfs unpacking failed: write error"), though 28 MB were free.
+With "root=" on the command line (U-Boot's network recovery has one) it is a
+ramfs instead, with no limit: whatever fills "/" takes all memory.
+
+CONFIG_INITRAMFS_OPTIONS gives the mount options, the same for every start:
+"size=20480k" here. "initramfs_options=" on the command line is upstream's
+name for them, from 278033a225e1 ("fs: Add 'initramfs_options' to set
+initramfs mount options"). Not upstream's: the default from the
+configuration, and that it is a tmpfs whatever "root=" says.
+---
+--- a/fs/namespace.c
++++ b/fs/namespace.c
+@@ -62,6 +62,15 @@
+ }
+ __setup("mphash_entries=", set_mphash_entries);
+ 
++/* The rootfs's mount options (tmpfs's parser writes into them). */
++static char initramfs_options[64] __initdata = CONFIG_INITRAMFS_OPTIONS;
++static int __init set_initramfs_options(char *str)
++{
++	strlcpy(initramfs_options, str, sizeof(initramfs_options));
++	return 1;
++}
++__setup("initramfs_options=", set_initramfs_options);
++
+ static u64 event;
+ static DEFINE_IDA(mnt_id_ida);
+ static DEFINE_IDA(mnt_group_ida);
+@@ -3699,7 +3708,8 @@
+ 	struct mnt_namespace *ns;
+ 	struct path root;
+ 
+-	mnt = vfs_kern_mount(&rootfs_fs_type, 0, "rootfs", NULL);
++	mnt = vfs_kern_mount(&rootfs_fs_type, 0, "rootfs",
++			     initramfs_options[0] ? initramfs_options : NULL);
+ 	if (IS_ERR(mnt))
+ 		panic("Can't create rootfs");
+ 
+--- a/init/do_mounts.c
++++ b/init/do_mounts.c
+@@ -638,7 +638,12 @@
+ 
+ void __init init_rootfs(void)
+ {
+-	if (IS_ENABLED(CONFIG_TMPFS) && !saved_root_name[0] &&
++	/*
++	 * A limit in CONFIG_INITRAMFS_OPTIONS is meant for every start: with
++	 * a "root=" from the boot loader too, which else makes this a ramfs.
++	 */
++	if (IS_ENABLED(CONFIG_TMPFS) &&
++		(!saved_root_name[0] || sizeof(CONFIG_INITRAMFS_OPTIONS) > 1) &&
+ 		(!root_fs_names || strstr(root_fs_names, "tmpfs")))
+ 		is_tmpfs = true;
+ }
+--- a/usr/Kconfig
++++ b/usr/Kconfig
+@@ -32,6 +32,17 @@
+ 	  and is useful if you cannot or don't want to change the image
+ 	  your bootloader passes to the kernel.
+ 
++config INITRAMFS_OPTIONS
++	string "Mount options of the initramfs"
++	default ""
++	help
++	  Mount options of the file system the initramfs is unpacked into,
++	  such as "size=20480k". Without them it is a tmpfs that takes half of
++	  the memory that is free when the kernel starts, or, with "root=" on
++	  the command line, a ramfs with no limit at all. With them it is a
++	  tmpfs in both cases. "initramfs_options=" on the command line is
++	  used instead of these.
++
+ config INITRAMFS_ROOT_UID
+ 	int "User ID to map to 0 (user root)"
+ 	depends on INITRAMFS_SOURCE!=""

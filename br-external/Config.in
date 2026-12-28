@@ -1,8 +1,10 @@
 source "$BR2_EXTERNAL_CON_NG_PATH/package/openssh-lean/Config.in"
+source "$BR2_EXTERNAL_CON_NG_PATH/package/openssh-outbound/Config.in"
 source "$BR2_EXTERNAL_CON_NG_PATH/package/con-ng-fpga/Config.in"
 source "$BR2_EXTERNAL_CON_NG_PATH/package/con-ng-porttest/Config.in"
 source "$BR2_EXTERNAL_CON_NG_PATH/package/con-ng-console/Config.in"
 source "$BR2_EXTERNAL_CON_NG_PATH/package/con-ng-pam/Config.in"
+source "$BR2_EXTERNAL_CON_NG_PATH/package/con-ng-console-c/Config.in"
 
 config BR2_CON_NG_PUBLIC_RELEASE
 	bool "a public release"

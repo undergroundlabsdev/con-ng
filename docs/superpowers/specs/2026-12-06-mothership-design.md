@@ -3,7 +3,9 @@
 Status: for the owner's approval (2026-12-06, second revision: branches, tags, the unit's
 database, several motherships). It records the owner's decisions of 2026-12-06; calls marked
 **(my call)** are mine. A builder's read of the code has corrected the first draft (section
-18).
+18). What the mothership round added since (defined systems, USB consoles, restart, updates):
+`2026-12-24-mothership-round-design.md`; its users given to units, who log in there directly:
+`2026-12-25-pushed-users-design.md`.
 
 ## 1. Intent
 
@@ -22,7 +24,7 @@ name fits the project's alien theme: the units phone home to it.
   the same terminal the unit's own UI has (View, Keys, search, copy on select).
 - Every alert of every unit in one place, none lost across a network outage.
 - Port logs kept centrally as well as on the unit.
-- Settings backups, and updates of the fleet from signed releases.
+- Settings backups, and updates of the fleet (see 5.5: replaced).
 - A login shell on a unit, through the unit's own SSH login.
 - Units of different hardware and versions on the same server: each says what it can do.
 - Devices arranged in a tree of **branches** (locations, customers, whatever the owner
@@ -142,7 +144,7 @@ FIPS mode costs 32 MB of RAM and 1.5 s at start on the Au1500. `con-uplink` is b
 Go's current crypto without FIPS mode, every algorithm fixed by its own configuration (4.1),
 and should cost a few MB. It reaches the console service over the service's existing local
 sockets (the attach socket for ports, as `con-attach` does; the events in phase 3), and
-writes its state for the web UI to `/run/con-ng/console/uplink.json` (the service account's own directory). For the port streams (phase 2):
+writes its state for the web UI to `/run/con-ng/uplink/uplink.json` (con-uplink's own account's directory: it faces the network, and the service's account is as good as root). For the port streams (phase 2):
 
 - Port streams use `hub.Attach(user, "mothership")`, so "who is on this port", the idle
   limit, disconnect and the limit of 8 people per port come from the hub, and the unit's own
@@ -330,7 +332,8 @@ depends on the other's.
   hashes, the web certificate's key). mothership's state directory is therefore as sensitive
   as every unit's settings together: readable only by its service account, and itself to be
   backed up with care.
-- **Updates (owner: signed releases only)**: the release public key goes into the con-ng
+- **Updates**: **replaced by the owner's decision (2026-12-24: no signature checks of updates) and by
+  `2026-12-24-mothership-round-design.md`, section 15.** What follows was the plan before it: the release public key goes into the con-ng
   image. mothership fetches a signed release (as the installer does) and sends the manifest,
   its signature and the images over `bulk`. **The unit checks the signature with its own
   copy of the key**, and refuses an older version than it runs unless an administrator
@@ -813,7 +816,7 @@ policy's phase); the labels on mothership's addresses with the address list (pha
    UI's allowed sources, and the edge role or the CA key in hardware (section 12.1).
 5. `port-feed` and central logs, gap filling.
 6. `bulk`: settings backup and restore, log days.
-7. Fleet updates from signed releases (the release key in the image first).
+7. Fleet updates (as in `2026-12-24-mothership-round-design.md`, section 15; not from signed releases, the owner's decision).
 8. The shell pipe.
 9. Adopting stock SLCs, "Legacy Gear Indoctrination" (section 19): pending units, presets,
    mothership's release copies, the `mothership-adopt` helper, the installer's change.
@@ -821,7 +824,7 @@ policy's phase); the labels on mothership's addresses with the address list (pha
 ## 16. Owner's decisions (2026-12-06)
 
 1. The unit trusts mothership through their mutual TLS relationship, up to its own policy.
-2. Updates through mothership: signed releases only.
+2. Updates through mothership: ~~signed releases only~~ not signed, by the owner's later decision: `2026-12-24-mothership-round-design.md`, section 15.
 3. Settings backups are kept on mothership as they are, secrets included.
 4. The link is TLS with client certificates issued by mothership's own CA; mothership's web
    UI offers TOTP to every user (optional), asked for on a second page.

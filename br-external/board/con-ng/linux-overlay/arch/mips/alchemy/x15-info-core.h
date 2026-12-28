@@ -34,4 +34,20 @@ int x15_info_parse(const unsigned char *blk, const unsigned char *mac, struct x1
 static inline int x15_info_usb(const struct x15_info *in) { return in->model >= 49 && in->model <= 97; }
 static inline int x15_info_newhw(const struct x15_info *in) { return in->model == 97; }
 
+/*
+ * The power supplies whose state can be read, by model: the lists of the stock firmware
+ * (bin/cli and bin/lcd, SLC 7.8.0.2RC2). AC and DC: two supplies, told in the front panel's
+ * key byte. INLETS: the newer board's (model 97) two AC inlets, on GPIO1 pins 7 and 8. Every
+ * other model, and a unit with no block that matches (in NULL), has one supply that nothing
+ * watches: what those bits read there means nothing. Not checked on a unit with two supplies.
+ */
+enum x15_supplies { X15_SUPPLIES_SINGLE, X15_SUPPLIES_AC, X15_SUPPLIES_DC, X15_SUPPLIES_INLETS };
+enum x15_supplies x15_info_supplies(const struct x15_info *in);
+
+/*
+ * The board's clock (handoff 007): the newer board (model 97) has a DS1337 at I2C 0x68, the
+ * original boards a MAX6900 at 0x50. No block that matches (in NULL) is the original board.
+ */
+static inline int x15_info_rtc_ds1337(const struct x15_info *in) { return in && x15_info_newhw(in); }
+
 #endif

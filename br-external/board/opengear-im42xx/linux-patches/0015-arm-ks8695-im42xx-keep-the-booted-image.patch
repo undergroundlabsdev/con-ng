@@ -1,0 +1,193 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Wed, 23 Dec 2026 00:00:03 +0000
+Subject: [PATCH] ARM: ks8695: IM42xx: keep the image.bin booted from RAM
+
+When image.bin's boot stub takes the image from RAM (network recovery
+or a USB stick), it copies the whole file above the initramfs window
+and names it on the command line, "con-ng.image=0x01800000,0xLEN", so
+that con-flash can write the image that booted to the flash.
+
+Parse that early, reserve the range from the machine's reserve hook
+(only if it is page-aligned free RAM, at most 32 MiB), check at
+late_initcall that it starts with image.bin's header, and show it as
+/sys/firmware/con-ng/image (0400). Writing 1 to
+/sys/firmware/con-ng/release gives the memory back. A range that is not
+free RAM, or holds no header, is not kept.
+
+---
+--- a/arch/arm/mach-ks8695/board-og.c
++++ b/arch/arm/mach-ks8695/board-og.c
+@@ -24,6 +24,12 @@
+ #include <linux/mtd/partitions.h>
+ #include <linux/mtd/map.h>
+ #include <linux/mtd/cfi.h>
++#include <linux/memblock.h>
++#include <linux/kobject.h>
++#include <linux/sysfs.h>
++#include <linux/mutex.h>
++#include <linux/string.h>
++#include <linux/fs.h>
+ #include <asm/mach-types.h>
+ #include <asm/mach/arch.h>
+ #include <asm/mach/map.h>
+@@ -543,6 +549,151 @@
+ #endif
+ 
+ /*
++ * The image.bin this system booted from, kept for con-flash ("con-flash
++ * install" with no file writes it to the flash).  When the boot stub took
++ * the image from RAM (network recovery or USB), it copied the whole file
++ * above the initramfs window and named it on the command line:
++ * "con-ng.image=0x01800000,0xLEN".  Reserve it before anything allocates
++ * there, check that it starts with image.bin's header, and show it as
++ * /sys/firmware/con-ng/image (root only); writing 1 to
++ * /sys/firmware/con-ng/release gives the memory back.  A range that is
++ * not free RAM, or that holds no header, is not kept.
++ */
++#define OG_IMAGE_MAGIC		0x28cd3d45	/* the cramfs magic gofsk wants */
++#define OG_IMAGE_MAX		SZ_32M
++
++static phys_addr_t og_image_start;
++static unsigned long og_image_len;
++static bool og_image_held;
++static bool og_image_shown;
++static DEFINE_MUTEX(og_image_lock);
++static struct kobject *og_image_kobj;
++
++static int __init og_image_param(char *s)
++{
++	char *p;
++	phys_addr_t start;
++	unsigned long len;
++
++	if (!s)
++		return 0;
++	start = memparse(s, &p);
++	if (*p != ',')
++		return 0;
++	len = memparse(p + 1, &p);
++	if (*p != '\0')
++		return 0;
++	og_image_start = start;
++	og_image_len = len;
++	return 0;
++}
++early_param("con-ng.image", og_image_param);
++
++static void __init og_im42xx_reserve(void)
++{
++	phys_addr_t size = PAGE_ALIGN(og_image_len);
++
++	if (!og_image_len)
++		return;
++	if (!PAGE_ALIGNED(og_image_start) || og_image_len > OG_IMAGE_MAX ||
++	    !memblock_is_region_memory(og_image_start, size) ||
++	    memblock_is_region_reserved(og_image_start, size)) {
++		pr_warn("og: con-ng.image=%pa,%lx is not free RAM: the booted image is not kept\n",
++			&og_image_start, og_image_len);
++		return;
++	}
++	memblock_reserve(og_image_start, size);
++	og_image_held = true;
++}
++
++/* Give the image's memory back (og_image_lock held). */
++static void og_image_free(const char *why)
++{
++	void *va = phys_to_virt(og_image_start);
++
++	og_image_held = false;
++	free_reserved_area(va, va + PAGE_ALIGN(og_image_len), -1, "con-ng image");
++	pr_info("og: the booted image (%lu bytes at %pa) %s\n", og_image_len,
++		&og_image_start, why);
++}
++
++static ssize_t og_image_read(struct file *f, struct kobject *kobj,
++			     struct bin_attribute *attr, char *buf, loff_t off,
++			     size_t count)
++{
++	ssize_t n = -ENODEV;
++
++	mutex_lock(&og_image_lock);
++	if (og_image_held)
++		n = memory_read_from_buffer(buf, count, &off,
++					    phys_to_virt(og_image_start),
++					    og_image_len);
++	mutex_unlock(&og_image_lock);
++	return n;
++}
++
++static struct bin_attribute og_image_attr = {
++	.attr	= { .name = "image", .mode = 0400 },
++	.read	= og_image_read,
++};
++
++static ssize_t og_image_release(struct kobject *kobj,
++				struct kobj_attribute *attr, const char *buf,
++				size_t count)
++{
++	bool remove = false;
++
++	if (!sysfs_streq(buf, "1"))
++		return -EINVAL;
++	mutex_lock(&og_image_lock);
++	if (og_image_held) {
++		og_image_free("released");
++		remove = og_image_shown;
++		og_image_shown = false;
++	}
++	mutex_unlock(&og_image_lock);
++	/* outside the lock: removing waits for readers, which take it */
++	if (remove)
++		sysfs_remove_bin_file(og_image_kobj, &og_image_attr);
++	return count;
++}
++
++static struct kobj_attribute og_image_release_attr =
++	__ATTR(release, 0200, NULL, og_image_release);
++
++static int __init og_image_init(void)
++{
++	const u32 *hdr;
++
++	if (!machine_is_im42xx() || !og_image_held)
++		return 0;
++	hdr = phys_to_virt(og_image_start);
++	mutex_lock(&og_image_lock);
++	if (og_image_len < 8 || le32_to_cpu(hdr[0]) != OG_IMAGE_MAGIC ||
++	    le32_to_cpu(hdr[1]) >= og_image_len) {
++		og_image_free("holds no image.bin header: not kept");
++		mutex_unlock(&og_image_lock);
++		return 0;
++	}
++	mutex_unlock(&og_image_lock);
++	og_image_kobj = kobject_create_and_add("con-ng", firmware_kobj);
++	og_image_attr.size = og_image_len;
++	if (!og_image_kobj ||
++	    sysfs_create_file(og_image_kobj, &og_image_release_attr.attr) ||
++	    sysfs_create_bin_file(og_image_kobj, &og_image_attr)) {
++		mutex_lock(&og_image_lock);
++		og_image_free("could not be shown in /sys/firmware/con-ng: not kept");
++		mutex_unlock(&og_image_lock);
++		return 0;
++	}
++	og_image_shown = true;
++	pr_info("og: the booted image is kept: %lu bytes at %pa, /sys/firmware/con-ng/image\n",
++		og_image_len, &og_image_start);
++	return 0;
++}
++late_initcall(og_image_init);
++
++/*
+  * IM42xx external USB port: a Cypress SL811HS host controller on the
+  * KS8695's external I/O bank 2, its address register at 0x03fe0100 and its
+  * data register at 0x03fe0104, its interrupt on GPIO1 (EXTERN1), active
+@@ -778,6 +929,7 @@
+ 	.init_irq	= ks8695_init_irq,
+ 	.init_machine	= og_init,
+ 	.init_time	= ks8695_timer_init,
++	.reserve	= og_im42xx_reserve,
+ #if IS_BUILTIN(CONFIG_MTD) && IS_BUILTIN(CONFIG_MTD_CFI)
+ 	.restart        = og_im42xx_restart,
+ #else

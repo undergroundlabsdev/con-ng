@@ -1,5 +1,5 @@
 /* The terminal of a port, shared by the unit's web UI and mothership's (webterm package):
-   its page, the Keys menu, the paste box, the find box. The colours are the page's own
+   its page, the Keys menu, the find box. The colours are the page's own
    variables (--panel, --ink, --line, --accent, --ok, --bad, --off, --input-bg, --dim). */
 body.term { display: flex; flex-direction: column; background: #10141b; }
 body.term header, body.term footer { flex: none; }
@@ -22,12 +22,11 @@ body.term footer { display: flex; gap: .6rem; justify-content: flex-end; padding
 .keymenu .keygrid button[title] { font-weight: 600; } /* one the browser keeps from the keyboard */
 .keymenu button { padding: .25rem .4rem; }
 button.on { background: var(--accent); color: var(--accent-ink); }
-/* Paste slowly. */
-.pastebox { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; background: rgba(0, 0, 0, .45); }
-.pastebox form { width: min(40rem, 94vw); padding: 1rem 1.2rem; background: var(--panel); color: var(--ink);
-  border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: .6rem; }
-.pastebox textarea { width: 100%; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85rem; }
-.pastebox input { width: 6rem; }
+/* Its switch for slow paste. */
+.keymenu .pasteslow { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1.2rem; }
+.keymenu .pasteslow label { display: inline-flex; align-items: center; gap: .4rem; margin: 0; }
+.keymenu .pasteslow input { width: auto; margin: 0; }
+.keymenu .pasteslow input[type="number"] { width: 6rem; }
 /* The terminals' find box, beside the View button. */
 .tfind { width: 6.5rem; padding: .1rem .35rem; font: inherit; font-size: .8rem; background: var(--input-bg);
   color: var(--ink); border: 1px solid var(--line); border-radius: 4px; transition: width .15s; }

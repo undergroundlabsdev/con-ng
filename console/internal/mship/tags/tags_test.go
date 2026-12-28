@@ -5,6 +5,7 @@ package tags
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -282,7 +283,7 @@ func TestEdit(t *testing.T) {
 	if err := Edit(w.db, w.adminU, b, "b", "#c0392b", ""); err != nil {
 		t.Fatal(err)
 	}
-	if w.meta() != m1 {
+	if !reflect.DeepEqual(w.meta(), m1) {
 		t.Fatal("an edit that changed nothing raised the version")
 	}
 	if err := Edit(w.db, w.adminU, 999, "z", "#000000", ""); !errors.Is(err, ErrNoTag) {
@@ -630,7 +631,7 @@ func TestMatchingPorts(t *testing.T) {
 	match := func(user string, c store.Constellation) string {
 		var out []string
 		w.db.View(func(v *store.View) {
-			for _, p := range MatchingPorts(v, user, c) {
+			for _, p := range MatchingPorts(v, user, c, nil) {
 				d, _ := v.Device(p.DeviceID)
 				out = append(out, d.Name+":"+string(rune('0'+p.Port)))
 			}
@@ -741,6 +742,87 @@ func TestSetPortTagsFromUnitRefusals(t *testing.T) {
 		msg, ok := Message(SetPortTagsFromUnit(w.db, c.dev, c.port, c.ids, "alice on d2"))
 		if !ok || msg != c.want {
 			t.Errorf("%v port %d: %q %v, want %q", c.ids, c.port, msg, ok, c.want)
+		}
+	}
+}
+
+const usb1, usb2 = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
+
+// A USB console's tags hang on its id: they do not raise the units' databases' version, go with the
+// tag and with the ids the unit forgot, and are matched and counted only while it is there.
+func TestUSBTags(t *testing.T) {
+	w := newWorld(t)
+	var ids []uint16
+	for _, n := range []string{"a", "b"} {
+		id, err := Create(w.db, w.adminU, n, "#112233", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	version := func() (n uint64) { w.db.View(func(v *store.View) { n = uint64(v.Meta().UnitDBVersion) }); return }
+	before := version()
+	for _, by := range []string{w.viewU, w.nobody, "x"} {
+		if err := SetUSBTags(w.db, by, w.d1, usb1, ids); !errors.Is(err, ErrNoRights) {
+			t.Errorf("by %s: %v", by, err)
+		}
+	}
+	for usb, set := range map[string][]uint16{"x": ids, usb1: {9999}} {
+		if err := SetUSBTags(w.db, w.roomU, w.d1, usb, set); err == nil {
+			t.Errorf("%s %v was taken", usb, set)
+		}
+	}
+	for _, x := range []struct {
+		usb string
+		ids []uint16
+	}{{usb1, ids}, {usb2, ids[:1]}} {
+		if err := SetUSBTags(w.db, w.roomU, w.d1, x.usb, x.ids); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := store.Constellation{Tags: ids[:1], Match: "any"}
+	there := func(dev, usb string) bool { return dev == w.d1 && usb == usb1 }
+	w.db.View(func(v *store.View) {
+		if got := MatchingPorts(v, w.viewU, c, there); !reflect.DeepEqual(got, []DevicePort{{DeviceID: w.d1, USB: usb1}}) {
+			t.Errorf("%v", got)
+		}
+		for _, got := range [][]DevicePort{MatchingPorts(v, w.viewU, c, nil), MatchingPorts(v, w.nobody, c, there), AllMatchingPorts(v, c)} {
+			if len(got) != 0 {
+				t.Errorf("%v", got)
+			}
+		}
+		if n, _ := Uses(v, ids[0], there); n != 1 {
+			t.Errorf("used on %d", n)
+		}
+		if n, _ := Uses(v, ids[0], nil); n != 0 {
+			t.Errorf("used on %d", n)
+		}
+	})
+	if err := Delete(w.db, w.adminU, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	usb := func() (out []store.USBPort) {
+		w.db.View(func(v *store.View) { d, _ := v.Device(w.d1); out = d.USB })
+		return
+	}
+	if got := usb(); !reflect.DeepEqual(got, []store.USBPort{{ID: usb1, Tags: ids[1:]}}) {
+		t.Errorf("after the tag went: %v", got)
+	}
+	if v := version(); v != before {
+		t.Errorf("the units' databases went from %d to %d", before, v)
+	}
+	for _, x := range []struct {
+		known []string
+		left  int
+	}{{[]string{usb1}, 1}, {[]string{usb2}, 0}} {
+		if err := w.db.Update("t", func(tx *store.Tx) error { return KeepUSBTx(tx, w.d1, x.known) }); err != nil || len(usb()) != x.left {
+			t.Errorf("known %v: %v %v", x.known, usb(), err)
+		}
+	}
+	for i := range store.MaxUSBPorts + 1 {
+		err := SetUSBTags(w.db, w.adminU, w.d1, fmt.Sprintf("%032x", i), ids[1:])
+		if (err != nil) != (i == store.MaxUSBPorts) {
+			t.Errorf("console %d: %v", i, err)
 		}
 	}
 }

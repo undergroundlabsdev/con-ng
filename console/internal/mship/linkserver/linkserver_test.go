@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -79,7 +80,9 @@ func setup(t *testing.T, wire bool, hello time.Duration) *env {
 		if err := tx.Put(store.Mothership{ID: e.msID, Name: "ms-test", Address: "127.0.0.1:7022", Role: "primary"}); err != nil {
 			return err
 		}
-		return tx.Put(store.Meta{Generation: 1, UnitDBVersion: 1, RootID: root})
+		m := tx.Meta()
+		m.Generation, m.UnitDBVersion, m.RootID = 1, 1, root
+		return tx.Put(m)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -207,7 +210,7 @@ func (e *env) enrol(name string) *tls.Certificate {
 	cert, csr := newCSR(e.t, name)
 	rep := e.enrolRaw(name, strings.ToLower(code), csr)
 	if rep.Error != "" || len(rep.Cert) == 0 {
-		e.t.Fatalf("enrolment refused: %q", rep.Error)
+		e.t.Fatalf("join refused: %q", rep.Error)
 	}
 	cert.Certificate = [][]byte{rep.Cert}
 	return cert
@@ -221,6 +224,7 @@ type unit struct {
 	sess *yamux.Session
 	ctl  net.Conn
 	r    *bufio.Reader
+	head link.Header // the control stream's line
 }
 
 // connect links with cert and accepts the control stream; it does not send the hello.
@@ -257,7 +261,7 @@ func (e *env) connect(cert *tls.Certificate) *unit {
 	if err := link.Answer(r.c, ""); err != nil {
 		e.t.Fatal(err)
 	}
-	return &unit{t: e.t, tc: tc, sess: sess, ctl: r.c, r: bufio.NewReader(r.c)}
+	return &unit{t: e.t, tc: tc, sess: sess, ctl: r.c, r: bufio.NewReader(r.c), head: r.h}
 }
 
 func hello(model, bootID string) link.Msg {
@@ -274,6 +278,11 @@ func (u *unit) send(m link.Msg) {
 		u.t.Fatal(err)
 	}
 }
+
+// sendLast writes a message that mothership ends the link for: the link may be closed before
+// the write has returned, which then says "session shutdown" though the message went. The
+// error is for a failure's text; what the test looks for shows whether the message was taken.
+func (u *unit) sendLast(m link.Msg) error { return link.WriteMsg(u.ctl, m) }
 
 func (u *unit) read() (link.Msg, error) {
 	u.ctl.SetReadDeadline(time.Now().Add(wait))
@@ -368,7 +377,7 @@ func TestEnrolBadCode(t *testing.T) {
 	}
 	_, csr := newCSR(t, "unit-1")
 	rep := e.enrolRaw("unit-1", "0000-0000-0000-0000", csr)
-	if len(rep.Cert) != 0 || !strings.Contains(rep.Error, "enrolment refused") {
+	if len(rep.Cert) != 0 || !strings.Contains(rep.Error, "join refused") {
 		t.Fatalf("reply %+v, want a refusal", rep)
 	}
 }
@@ -504,8 +513,9 @@ func TestRemovedBeforeHello(t *testing.T) {
 	if err := e.reg.RemoveDevice("admin", id); err != nil {
 		t.Fatal(err)
 	}
-	u.send(hello("SLC16", "b1"))
+	sent := u.sendLast(hello("SLC16", "b1"))
 	u.closed()
+	eventually(t, fmt.Sprintf("the hello taken (its write: %v)", sent), func() bool { return e.logged("refused after its hello") })
 	eventually(t, "offline", func() bool { return !e.reg.Live(id).Online })
 }
 
@@ -550,10 +560,11 @@ func TestFirstMessageMustBeHello(t *testing.T) {
 	e := setup(t, true, 0)
 	cert := e.enrol("unit-1")
 	u := e.connect(cert)
-	u.send(link.Msg{Op: "health", Health: &link.Health{Uptime: 1}})
+	sent := u.sendLast(link.Msg{Op: "health", Health: &link.Health{Uptime: 1}})
 	u.closed()
+	eventually(t, "the first message refused", func() bool { return e.logged(`first message "health", not a hello`) })
 	if e.reg.Live(e.deviceID("unit-1")).Online {
-		t.Fatal("online without a hello")
+		t.Fatalf("online without a hello (the write: %v)", sent)
 	}
 }
 
@@ -875,12 +886,36 @@ func TestLinkEndsWhenCertNoLongerAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.send(link.Msg{Op: "health", Health: &link.Health{Uptime: 9}})
+	u.sendLast(link.Msg{Op: "health", Health: &link.Health{Uptime: 9}})
 	u.closed()
 	eventually(t, "offline", func() bool { return !e.reg.Live(id).Online })
 	if !e.logged("certificate no longer accepted") {
 		t.Fatal("the end not logged")
 	}
+}
+
+// Such a unit gets no new certificate either: a renewal ends its link.
+func TestNoRenewalWhenCertNoLongerAccepted(t *testing.T) {
+	e := setup(t, true, 0)
+	u, _ := e.linkUp(e.enrol("unit-1"), "b1")
+	id := e.deviceID("unit-1")
+	eventually(t, "online", func() bool { return e.reg.Live(id).Online })
+	err := e.db.Update("test", func(tx *store.Tx) error {
+		d, _ := tx.Device(id)
+		d.CertSerial = "another" // the device joined again meanwhile, with a new code
+		return tx.Put(d)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := e.db.Seq()
+	_, csr := newCSR(t, "unit-1")
+	u.sendLast(link.Msg{ID: 1, Op: "renew", CSR: csr})
+	eventually(t, "the renewal's end", func() bool { return e.db.Seq() != seq || e.logged("certificate no longer accepted") })
+	if e.db.Seq() != seq {
+		t.Fatal("a certificate no longer accepted was renewed")
+	}
+	u.closed()
 }
 
 // A link ends when the certificate it was made with runs out.
@@ -892,14 +927,18 @@ func TestLinkEndsAtCertExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Mothership's clock reads 2 s before the certificate's end; the TLS checks use the real one.
+	// The 2 s run from here, not from the hello: the restart and the handshake take of them.
+	start := time.Now()
 	offset := time.Until(c.NotAfter) - 2*time.Second
 	e.restart(func(s *Server) { s.Now = func() time.Time { return time.Now().Add(offset) } })
 	u := e.connect(cert)
-	u.send(hello("SLC16", "b1"))
-	start := time.Now()
-	u.closed()
-	if d := time.Since(start); d < 1500*time.Millisecond || d > 3*time.Second {
-		t.Fatalf("the link ended after %v, want about 2 s", d)
+	u.sendLast(hello("SLC16", "b1"))
+	u.closed() // within wait, or it fails
+	if d := time.Since(start); d < 1900*time.Millisecond {
+		t.Fatalf("the link ended after %v, want 2 s", d)
+	}
+	if !e.logged("certificate expired") {
+		t.Fatal("the link did not end for its certificate's end")
 	}
 }
 
@@ -2235,4 +2274,68 @@ func unitClient(cert *tls.Certificate, pool *x509.CertPool) *tls.Config {
 		return err
 	}
 	return conf
+}
+
+// The message users-key, at a mothership that does not offer the users: it does not end the link,
+// and what comes after it is taken. So with what a later version of the unit sends.
+func TestUsersKeyIgnored(t *testing.T) {
+	e := setup(t, true, wait)
+	cert := e.enrol("unit-1")
+	u := e.connect(cert)
+	h := hello("SLC16", "boot-1")
+	h.Hello.Can = append(h.Hello.Can, "users", "screen", "connect", "snapshot", "neighbours")
+	u.send(h)
+	b, err := os.ReadFile("../link/testdata/round/messages.txt")
+	more, err2 := os.ReadFile("../link/testdata/round/reserved/messages.txt")
+	if err != nil || err2 != nil {
+		t.Fatal(err, err2)
+	}
+	b = append(b, more...)
+	sent := 0
+	for l := range strings.Lines(string(b)) {
+		if name, line, _ := strings.Cut(l, "\t"); strings.HasPrefix(name, "users-key") || name == "system-changed" {
+			if _, err := u.ctl.Write([]byte(line)); err != nil {
+				t.Fatal(err)
+			}
+			sent++
+		}
+	}
+	u.send(link.Msg{Op: "health", Health: &link.Health{Uptime: 4711, Links: []link.LinkState{}}})
+	id := e.deviceID("unit-1")
+	eventually(t, "the health after them", func() bool {
+		l := e.reg.Live(id)
+		return l.Online && l.Health != nil && l.Health.Uptime == 4711
+	})
+	if sent != 4 {
+		t.Fatalf("%d lines", sent)
+	}
+}
+
+// A restart is asked only of a unit that says the word, which a message can gives and takes on
+// the open link; of the words in it only the switches' count.
+func TestRestartWord(t *testing.T) {
+	e := setup(t, true, wait)
+	u, id := e.portUnit("unit-1", "control", "port", "manage")
+	u.answerRequests(func(m link.Msg) (link.Msg, bool) {
+		if m.Op != "restart" || m.User != "ada" || m.Level != "manage" {
+			return link.Msg{ID: m.ID, Op: m.Op, Error: "not asked so"}, true
+		}
+		return link.Msg{ID: m.ID, Op: m.Op, OK: true}, true
+	})
+	req := link.Msg{Op: "restart", User: "ada", Level: "manage"}
+	if _, err := e.srv.Control(id, req); !errors.Is(err, ErrNotOffered) {
+		t.Fatalf("without the word: %v", err)
+	}
+	u.send(link.Msg{Op: "can", Can: []string{"restart", "db", "events", "shell"}})
+	eventually(t, "the word", func() bool { return slices.Contains(e.reg.Live(id).Hello.Can, "restart") })
+	if got := e.reg.Live(id).Hello.Can; !slices.Equal(got, []string{"control", "port", "manage", "restart"}) {
+		t.Errorf("%v", got)
+	}
+	eventually(t, "a restart", func() bool { rep, err := e.srv.Control(id, req); return err == nil && rep.OK })
+	u.send(link.Msg{Op: "can"})
+	eventually(t, "the word gone", func() bool { return !slices.Contains(e.reg.Live(id).Hello.Can, "restart") })
+	eventually(t, "no restart", func() bool { _, err := e.srv.Control(id, req); return errors.Is(err, ErrNotOffered) })
+	if _, err := e.srv.Control(id, link.Msg{Op: "ports", User: "ada", Level: "use"}); err != nil {
+		t.Errorf("ports after it: %v", err)
+	}
 }

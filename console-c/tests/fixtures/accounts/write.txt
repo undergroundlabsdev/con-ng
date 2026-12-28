@@ -1,0 +1,1209 @@
+# sysacct.Write (console/internal/sysacct), made by the Go code (GOARCH=386), umask 022.
+# $B is the base directory, $O the output directory (which Write makes if need be).
+# case NAME / base FILE Q / group Q / roothash Q / sshpw 0|1 / basearg Q
+# member NAME / recovery HASH KEY... (when given)
+# user NAME HASH ROLE UID MUSTCHANGE KEY... / pre dir PATH | pre file PATH Q
+# error Q ("" when none) / dir PATH MODE / file PATH MODE Q / end
+case	write
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	alice-removed
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+pre	file	keys/alice	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+pre	file	passwd	"old\n"
+pre	file	keys/.new-123	"x"
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	shadow-wheel-root
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$6$rounds=5000$salt$roothash"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	1	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:$6$rounds=5000$salt$roothash:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:*::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	no-root-hash-ssh-passwords
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	1
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"yes\n"
+end
+case	shells
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+user	"carol"	"$6$rounds=2500$def$uvw"	admin	2002	1
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ncarol:x:2002:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\ncarol:*::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	two-keys
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g"	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh bob@two"
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	keys/bob	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh bob@two\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	store-group
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+member	consoled
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	recovery
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+member	consoled
+recovery	"$6$rounds=2500$def$uvw"	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEi dev"	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIj"
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	keys/recovery	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEi dev\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIj\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nrecovery:x:1990:1990:recovery TFTP store:/files:/bin/con-recovery-shell\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nrecovery:$6$rounds=2500$def$uvw::0:99999:7:::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	recovery-no-password
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+recovery	""
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nrecovery:x:1990:1990:recovery TFTP store:/files:/bin/con-recovery-shell\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nrecovery:*::0:99999:7:::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	recovery-no-users
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+recovery	""	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEi"
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:\n"
+file	keys/recovery	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEi\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nrecovery:x:1990:1990:recovery TFTP store:/files:/bin/con-recovery-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nrecovery:*::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	recovery-bad-hash
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+recovery	"plain"
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"the recovery account's password hash is not a crypt hash"
+end
+case	recovery-key-spans
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+recovery	""	"a\nb"
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"user \"recovery\" has a key that spans lines"
+end
+case	recovery-user
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+recovery	""
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"recovery"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nrecovery:x:1990:1990:recovery TFTP store:/files:/bin/con-recovery-shell\nalice:x:2000:1001:console user:/var/empty:/bin/sh\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nrecovery:*::0:99999:7:::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	recovery-uid
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+recovery	""
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	1990	0
+error	"user \"bob\" has uid 1990, below 2000"
+end
+case	recovery-in-base
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nrecovery:x:5:5::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+recovery	""
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"the unit's own accounts already have \"recovery\" or uid 1990"
+end
+case	recovery-uid-in-base
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nx:x:1990:5::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+recovery	""
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"the unit's own accounts already have \"recovery\" or uid 1990"
+end
+case	no-users
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"*"
+sshpw	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	no-such-group
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"nogroup"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+pre	dir	keys
+pre	file	passwd	"before\n"
+error	"the unit has no group \"nogroup\""
+dir	keys	0755
+file	passwd	0644	"before\n"
+end
+case	name-of-a-system-account
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"sshd"	"$6$rounds=2500$abc$xyz"		2000	0
+pre	dir	keys
+pre	file	passwd	"before\n"
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	name-of-a-system-account-among-others
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"sshd"	""	admin	0	0	"a\nb"
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+pre	file	keys/sshd	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	root-is-not-a-user-here
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"root"	"$6$rounds=2500$abc$xyz"	admin	0	0
+pre	dir	keys
+pre	file	passwd	"before\n"
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	uid-of-a-system-account
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"eve"	"$6$rounds=2500$abc$xyz"		1000	0
+pre	dir	keys
+pre	file	passwd	"before\n"
+error	"user \"eve\" has uid 1000, below 2000"
+dir	keys	0755
+file	passwd	0644	"before\n"
+end
+case	uid-below-the-first
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"eve"	"$6$rounds=2500$abc$xyz"		0	0
+pre	dir	keys
+pre	file	passwd	"before\n"
+error	"user \"eve\" has uid 0, below 2000"
+dir	keys	0755
+file	passwd	0644	"before\n"
+end
+case	uid-1999
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"eve"	"$6$rounds=2500$abc$xyz"		1999	0
+error	"user \"eve\" has uid 1999, below 2000"
+end
+case	two-users-one-uid
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"eve"	"$6$rounds=2500$abc$xyz"		2000	0
+user	"mal"	"$6$rounds=2500$def$uvw"		2000	0
+pre	dir	keys
+pre	file	passwd	"before\n"
+error	"user \"mal\" has uid 2000, which is taken"
+dir	keys	0755
+file	passwd	0644	"before\n"
+end
+case	one-name-twice
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"eve"	"$6$rounds=2500$abc$xyz"		2000	0
+user	"eve"	"$6$rounds=2500$def$uvw"		2001	0
+error	"user \"eve\" has the name of one of the unit's own accounts"
+end
+case	not-a-name
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"e:ve"	"$6$rounds=2500$abc$xyz"		2000	0
+pre	dir	keys
+pre	file	passwd	"before\n"
+error	"\"e:ve\" cannot be a system account name"
+dir	keys	0755
+file	passwd	0644	"before\n"
+end
+case	upper-case-name
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"Eve"	"$6$rounds=2500$abc$xyz"		2000	0
+error	"\"Eve\" cannot be a system account name"
+end
+case	hash-with-a-colon
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"eve"	"$6$a:b"		2000	0
+pre	dir	keys
+pre	file	passwd	"before\n"
+error	"user \"eve\" has a password hash that cannot go in shadow"
+dir	keys	0755
+file	passwd	0644	"before\n"
+end
+case	hash-with-a-newline
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"eve"	"$6$a\nb"		2000	0
+error	"user \"eve\" has a password hash that cannot go in shadow"
+end
+case	empty-hash
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"eve"	""		2000	0
+error	"user \"eve\" has a password hash that cannot go in shadow"
+end
+case	star-hash
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"eve"	"*"		2000	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\neve:x:2000:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\neve:*::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	key-with-a-newline
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"eve"	"$6$rounds=2500$abc$xyz"		2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+pre	dir	keys
+pre	file	passwd	"before\n"
+error	"user \"eve\" has a key that spans lines"
+dir	keys	0755
+file	passwd	0644	"before\n"
+end
+case	key-with-a-cr
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"eve"	"$6$rounds=2500$abc$xyz"		2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\r"
+error	"user \"eve\" has a key that spans lines"
+end
+case	key-before-next-name
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"eve"	"$6$rounds=2500$abc$xyz"		2000	0	"a\nb"
+user	"x:y"	"$6$rounds=2500$abc$xyz"		2001	0
+error	"user \"eve\" has a key that spans lines"
+end
+case	no-wheel
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"the unit's group file has no proper wheel line (wheel:x:GID:MEMBERS)"
+end
+case	wheel-three-fields
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"the unit's group file has no proper wheel line (wheel:x:GID:MEMBERS)"
+end
+case	wheel-twice
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:\nwheel:x:11:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"the unit's group file has no proper wheel line (wheel:x:GID:MEMBERS)"
+end
+case	wheel-no-members
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"wheel:x:10:alice\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	wheel-two-members
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:root,adm\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"wheel:x:10:root,adm,alice\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	crlf-base
+base	passwd	"root:x:0:0:root:/root:/bin/sh\r\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\r\nconsoled:x:1000:1001::/:/bin/false\r\n"
+base	group	"root:x:0:\r\nwheel:x:10:root\r\ndialout:x:18:consoled\r\nsshd:x:101:\r\nconsole:x:1001:\r\n"
+base	shadow	"root:*:::::::\r\nsshd:*:::::::\r\nconsoled:*:::::::\r\n"
+group	"console"
+roothash	"$5$s$abc"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\r\nwheel:x:10:root\r,alice\ndialout:x:18:consoled\r\nsshd:x:101:\r\nconsole:x:1001:\r\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\r\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\r\nconsoled:x:1000:1001::/:/bin/false\r\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:$5$s$abc:::::::\r\nsshd:*:::::::\r\nconsoled:*:::::::\r\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	no-final-newline
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false"
+base	group	"console:x:1001:\nwheel:x:10:root"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::"
+group	"console"
+roothash	"$5$s$abc"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"console:x:1001:\nwheel:x:10:root,alice\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:$5$s$abc:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	empty-lines
+base	passwd	"\n\nroot:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n\n"
+base	group	"\nwheel:x:10:\n\nconsole:x:1001:\n\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"\nwheel:x:10:alice\n\nconsole:x:1001:\n\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"\n\nroot:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	empty-base-files
+base	passwd	""
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	""
+group	"console"
+roothash	""
+sshpw	0
+user	"eve"	"$6$rounds=2500$abc$xyz"		2000	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	passwd	0644	"eve:x:2000:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"eve:$6$rounds=2500$abc$xyz::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	gid-not-a-number
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:\nconsole:x:abc:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"strconv.Atoi: parsing \"abc\": invalid syntax"
+end
+case	gid-empty
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:\nconsole:x::\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"strconv.Atoi: parsing \"\": invalid syntax"
+end
+case	gid-too-big
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:\nconsole:x:99999999999:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"strconv.Atoi: parsing \"99999999999\": value out of range"
+end
+case	gid-too-big-then-x
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:\nconsole:x:99999999999x:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"strconv.Atoi: parsing \"99999999999x\": value out of range"
+end
+case	gid-x-in-ten
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:\nconsole:x:12345678x9:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"strconv.Atoi: parsing \"12345678x9\": invalid syntax"
+end
+case	gid-2147483648
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:\nconsole:x:2147483648:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"strconv.Atoi: parsing \"2147483648\": value out of range"
+end
+case	gid-minus-2147483648
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:\nconsole:x:-2147483648:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"wheel:x:10:alice\nconsole:x:-2147483648:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:-2147483648:console user:/var/empty:/bin/sh\nbob:x:2001:-2147483648:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	gid-plus
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:\nconsole:x:+77:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"wheel:x:10:alice\nconsole:x:+77:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:77:console user:/var/empty:/bin/sh\nbob:x:2001:77:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	gid-zeros
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:\nconsole:x:0000000000077:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"wheel:x:10:alice\nconsole:x:0000000000077:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:77:console user:/var/empty:/bin/sh\nbob:x:2001:77:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	gid-sign-only
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:\nconsole:x:-:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"strconv.Atoi: parsing \"-\": invalid syntax"
+end
+case	group-two-fields
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:\nconsole:x\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"the unit has no group \"console\""
+end
+case	group-first-wins
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"wheel:x:10:\nconsole:x:5:\nconsole:x:6:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"wheel:x:10:alice\nconsole:x:5:\nconsole:x:6:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:5:console user:/var/empty:/bin/sh\nbob:x:2001:5:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	uid-plus-taken
+base	passwd	"root:x:0:0::/:/bin/sh\nodd:x:+2000:0::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"user \"alice\" has uid 2000, which is taken"
+end
+case	uid-zeros-taken
+base	passwd	"root:x:0:0::/:/bin/sh\nodd:x:02001:0::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"user \"bob\" has uid 2001, which is taken"
+end
+case	uid-space-not-taken
+base	passwd	"root:x:0:0::/:/bin/sh\nodd:x: 2000:0::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0::/:/bin/sh\nodd:x: 2000:0::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	name-only-line
+base	passwd	"root:x:0:0::/:/bin/sh\nalice\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	passwd	0644	"root:x:0:0::/:/bin/sh\nalice\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	root-line-two-fields
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:x\nrootx:*:::\nroot:*::\n"
+group	"console"
+roothash	"$6$r$h"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:x\nrootx:*:::\nroot:$6$r$h::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	no-passwd
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"open $B/passwd: no such file or directory"
+end
+case	no-group
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"open $B/group: no such file or directory"
+end
+case	no-shadow
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"open $B/shadow: no such file or directory"
+end
+case	no-passwd-slash
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+basearg	"$B//"
+error	"open $B/passwd: no such file or directory"
+end
+case	stale-dir-in-keys
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+pre	dir	keys/sub
+pre	file	keys/sub/x	"x"
+error	"remove $O/keys/sub: directory not empty"
+dir	keys	0755
+dir	keys/sub	0755
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	keys/sub/x	0644	"x"
+end
+case	empty-dir-in-keys
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	""
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+pre	dir	keys/sub
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	root-hash-2435247324616263
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$5$s$abc"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:$5$s$abc:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	root-hash-2479246a395424612462
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$y$j9T$a$b"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:$y$j9T$a$b:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	root-hash-2a
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"*"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	root-hash-706c61696e
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"plain"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"root's password hash is not a crypt hash"
+end
+case	root-hash-243624613a62
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$6$a:b"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"root's password hash is not a crypt hash"
+end
+case	root-hash-243624612062
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$6$a b"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"root's password hash is not a crypt hash"
+end
+case	root-hash-242478
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$$x"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"root's password hash is not a crypt hash"
+end
+case	root-hash-24412478
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$A$x"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"root's password hash is not a crypt hash"
+end
+case	root-hash-243624
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$6$"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"root's password hash is not a crypt hash"
+end
+case	root-hash-243624780979
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$6$x\ty"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"root's password hash is not a crypt hash"
+end
+case	root-hash-243624780b79
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$6$x\vy"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:$6$x\vy:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	root-hash-243624780c79
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$6$x\fy"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"root's password hash is not a crypt hash"
+end
+case	root-hash-243624780d79
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$6$x\ry"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"root's password hash is not a crypt hash"
+end
+case	root-hash-243624780a79
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$6$x\ny"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"root's password hash is not a crypt hash"
+end
+case	root-hash-243624ff
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$6$\xff"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:$6$\xff:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	root-hash-2436247824
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$6$x$"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:$6$x$:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	root-hash-2436782479
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$6x$y"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:$6x$y:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end
+case	root-hash-2436242078
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$6$ x"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	"root's password hash is not a crypt hash"
+end
+case	root-hash-2436317a2478
+base	passwd	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+base	group	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+base	shadow	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+group	"console"
+roothash	"$61z$x"
+sshpw	0
+user	"alice"	"$6$rounds=2500$abc$xyz"	admin	2000	0	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x"
+user	"bob"	"$6$rounds=2500$def$uvw"	user	2001	0
+error	""
+dir	keys	0755
+file	group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+file	keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+file	passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	shadow	0600	"root:$61z$x:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:$6$rounds=2500$abc$xyz::0:99999:7:::\nbob:$6$rounds=2500$def$uvw::0:99999:7:::\n"
+file	ssh-passwords	0644	"no\n"
+end

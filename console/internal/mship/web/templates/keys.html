@@ -1,0 +1,18 @@
+{{template "head" "SSH keys"}}
+<body class="login">
+<main class="wide">
+<img class="logo" src="{{static "/static/logo.svg"}}" alt="" width="96" height="96">
+<h1>mothership</h1>
+<p class="note">{{.Name}}: your SSH public keys, for logging in on units. Mothership itself does not use them.</p>
+{{if .Saved}}<p class="note" role="status">Saved. {{.Still}}</p>{{end}}
+{{if .Rows}}<ul class="keys">{{range .Rows}}<li>{{.Type}} {{.Fingerprint}}</li>{{end}}</ul>{{else}}<p class="dim">You have no key here.</p>{{end}}
+<form method="post" action="/keys">
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<label>Your keys, one in a line, at most {{.Most}} (a key's comment is not kept) <textarea name="keys" rows="6" cols="60" spellcheck="false" autocomplete="off">{{.Text}}</textarea></label>
+<label>Your password <input name="password" type="password" autocomplete="current-password" required></label>
+<button type="submit">Save the keys</button>
+</form>
+<p class="back"><a href="/">Back to mothership</a></p>
+</main>
+</body>
+</html>

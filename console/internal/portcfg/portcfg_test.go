@@ -448,6 +448,96 @@ func TestManagerLogs(t *testing.T) {
 	}
 }
 
+// The log storage is still being checked at the start: nothing waits for it, LogDir says
+// none, and once it is ready the log has what came before.
+func TestManagerLogsWait(t *testing.T) {
+	for _, comes := range []bool{true, false} {
+		logDir := t.TempDir()
+		hubs := running(t, 2, nil)
+		m, err := NewManager(filepath.Join(t.TempDir(), "ports.json"), hubs, []Config{Default(), Default()}, func(string) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		attach := func(n int, who string) {
+			c, err := hubs[n-1].Attach(who, "web")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Close()
+		}
+		m.LogsWait()
+		attach(1, "amy")
+		off := Default()
+		off.LogOff = true
+		if err := m.Set(2, off, "admin"); err != nil { // turned off while it waits
+			t.Fatal(err)
+		}
+		attach(2, "ben")
+		if m.LogDir() != "" {
+			t.Error("log storage before it is ready")
+		}
+		if comes {
+			m.LogsReady(logDir)
+		} else {
+			m.LogsReady("")
+		}
+		attach(1, "cal")
+		if err := m.Set(2, Default(), "admin"); err != nil {
+			t.Fatal(err)
+		}
+		m.Close()
+		one, _ := os.ReadFile(filepath.Join(logDir, "port-01", time.Now().UTC().Format("2006-01-02")+".log"))
+		if comes != (strings.Contains(string(one), "attached: amy (web)") && strings.Contains(string(one), "attached: cal (web)")) ||
+			comes != (m.LogDir() == logDir) {
+			t.Errorf("comes %v: port 1's log %q, LogDir %q", comes, one, m.LogDir())
+		}
+		if _, err := os.Stat(filepath.Join(logDir, "port-02")); err == nil {
+			t.Error("a port whose log was turned off was written")
+		}
+	}
+}
+
+// Storage that comes after there was none (a card that was mounted late): the ports are
+// logged from then on. LogState says how it is at each step.
+func TestManagerLogsLate(t *testing.T) {
+	logDir := t.TempDir()
+	hubs := running(t, 2, nil)
+	off := Default()
+	off.LogOff = true
+	m, err := NewManager(filepath.Join(t.TempDir(), "ports.json"), hubs, []Config{Default(), off}, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := func(want string) {
+		t.Helper()
+		if got := m.LogState(); got != want {
+			t.Errorf("LogState %q, want %q", got, want)
+		}
+	}
+	state("off")
+	m.LogsWait()
+	state("checking")
+	m.LogsReady("")
+	state("off")
+	m.LogsReady(logDir)
+	state("on")
+	for n := range hubs {
+		c, err := hubs[n].Attach("amy", "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Close()
+	}
+	m.Close()
+	one, _ := os.ReadFile(filepath.Join(logDir, "port-01", time.Now().UTC().Format("2006-01-02")+".log"))
+	if !strings.Contains(string(one), "attached: amy (web)") {
+		t.Errorf("port 1's log: %q", one)
+	}
+	if _, err := os.Stat(filepath.Join(logDir, "port-02")); err == nil {
+		t.Error("a port whose log is off was written")
+	}
+}
+
 func TestLoadRefusesLink(t *testing.T) {
 	dir := t.TempDir()
 	other := filepath.Join(dir, "other.json")
@@ -493,9 +583,22 @@ func TestManagerAlerts(t *testing.T) {
 	if err := m.Set(2, bad, "admin"); err == nil {
 		t.Error("a text with a line break was accepted")
 	}
-	time.Sleep(100 * time.Millisecond)
-	sims[0].Emit("%SYS-2-MALLOCFAIL: no memory\r\n")
-	sims[1].Emit("%SYS-2-MALLOCFAIL on port 2, not watched\r\n")
+	sims[0].Emit("\r\n%SYS-2-MALLOCFAIL: no memory\r\n") // on a line of its own, after the device's prompt
+	sims[1].Emit("\r\n%SYS-2-MALLOCFAIL on port 2, not watched\r\n")
+	// The port fails once its text has come: whoever is attached gets that after the watch.
+	at, err := hubs[1].Attach("amy", "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer at.Close()
+	defer time.AfterFunc(10*time.Second, at.Close).Stop() // Recv ends then
+	for text := ""; !strings.Contains(text, "not watched\r\n"); {
+		b, err := at.Recv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		text += string(b)
+	}
 	sims[1].FailNextRead(errors.New("input/output error"))
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -565,6 +668,50 @@ func TestDeviceType(t *testing.T) {
 }
 
 // Alerts wait on their port until someone acknowledges them: how many, the last, when.
+// A prompt has no line end: it alerts once, through the hub, and not again for who works at it.
+func TestPromptAlert(t *testing.T) {
+	sim := port.NewSim("dev")
+	h := hub.New("dev", func() (port.Port, error) { sim.Reopen(); return sim, nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { h.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	path := filepath.Join(t.TempDir(), "ports.json")
+	cfgs, _ := Load(path, 1)
+	m, _ := NewManager(path, []*hub.Hub{h}, cfgs, func(string) {})
+	got := make(chan string, 10)
+	m.Alerts(func(n int, label, text string) { got <- text })
+	c := Default()
+	c.Alerts = []string{"rommon"}
+	if err := m.Set(1, c, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 1000 && h.Info().State != "open"; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	sim.Emit("\r\nrommon 1 > ")
+	select {
+	case a := <-got:
+		if a != "the device sent: rommon 1 >" {
+			t.Errorf("%q", a)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("no alert")
+	}
+	amy, err := h.Attach("amy", "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer amy.Close()
+	amy.Write([]byte("x\r"))
+	sim.Emit("x\r\nnothing\r\nrommon 2 > ")
+	select {
+	case a := <-got:
+		t.Errorf("told again: %q", a)
+	case <-time.After(3 * time.Second):
+	}
+}
+
 func TestPendingAlerts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ports.json")
 	hubs := running(t, 1, nil)

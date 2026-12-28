@@ -3,10 +3,13 @@
 // Command mothership is the con-ng units' central web UI and the far end of their links
 // (docs/superpowers/specs/2026-12-06-mothership-design.md).
 //
+//	mothership help                                 the commands, by subject
+//	mothership version                              print the version
 //	mothership -state DIR [-listen ADDR:PORT] [-link ADDR:PORT] [-name HOST]   serve
 //	mothership -state DIR [-link ADDR:PORT] [-name HOST] init                  make a new mothership
 //	mothership -state DIR [-link ADDR:PORT] [-name HOST] [-y] reset            factory reset: wipe DIR, then make a new mothership (no backup)
-//	mothership -state DIR useradd NAME [-admin]     a user (the password twice on standard input)
+//	mothership -state DIR users                     one line a user: name, groups, administrator or not, TOTP
+//	mothership -state DIR useradd NAME [-admin]     a user (the password, 14 characters or more, twice on standard input)
 //	mothership -state DIR passwd NAME               a new password (twice on standard input)
 //	mothership -state DIR totp-reset NAME           turn the user's TOTP off (password alone)
 //	mothership -state DIR renameuser NAME NEW       a new login name; the user's web sessions end
@@ -24,12 +27,17 @@
 //	mothership -state DIR addconstellation NAME -tags A,B [-all] [-scope PATH]
 //	mothership -state DIR delconstellation NAME
 //
+// With a command, -state may be left out: DIR is then /var/lib/mothership, the installed
+// service's. Serving without -state is refused.
+//
 // DIR must exist and be private (mode 0700); it holds the master database (db/), the CA,
 // the link's and the web UI's keys and certificates, and the control socket. init makes
-// them, with no mothership running; every other command is done by the running mothership,
-// which it asks through the control socket (DIR/control.sock, 0600: whoever can open it is
-// trusted as mothership's administrator), so that one process alone writes the database
-// and the commands see the links as they are.
+// them, with no mothership running, and the user admin with the password admin, one of
+// mothership's administrators, whom the web UI makes change the password at the first
+// login; every other command is done by the running mothership, which it asks through
+// the control socket (DIR/control.sock, 0600: whoever can open it is trusted as
+// mothership's administrator), so that one process alone writes the database and the
+// commands see the links as they are.
 //
 // A PATH is the names of branches from Root down, separated by "/", Root itself left out
 // or not: Lab/Rack1 and Root/Lab/Rack1 are the same branch.
@@ -78,8 +86,13 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"con-ng/console/internal/answers"
+	"con-ng/console/internal/auth"
+	"con-ng/console/internal/connlimit"
+	"con-ng/console/internal/logq"
 	"con-ng/console/internal/mship/ca"
 	"con-ng/console/internal/mship/events"
+	"con-ng/console/internal/mship/images"
 	"con-ng/console/internal/mship/link"
 	"con-ng/console/internal/mship/linkserver"
 	"con-ng/console/internal/mship/linkstats"
@@ -88,7 +101,10 @@ import (
 	"con-ng/console/internal/mship/rights"
 	"con-ng/console/internal/mship/store"
 	"con-ng/console/internal/mship/tags"
+	"con-ng/console/internal/mship/updates"
+	"con-ng/console/internal/mship/userdb"
 	"con-ng/console/internal/mship/web"
+	"con-ng/console/internal/notice"
 	"con-ng/console/internal/safefile"
 )
 
@@ -96,6 +112,8 @@ import (
 const (
 	dbDir        = "db"
 	eventsDir    = "events"        // the units' events, a file a day
+	imagesDir    = "images"        // con-ng images for the units; a copy of the state may leave them out
+	updatesDir   = "updates"       // the updates of units, a file each
 	linkCertFile = "link-cert.pem" // the link's server certificate, then the CA's
 	linkKeyFile  = "link-key.pem"
 	webCertFile  = "web-cert.pem"
@@ -143,34 +161,92 @@ type config struct {
 	linkGiven                 bool // -link was given (rename keeps the port it has otherwise)
 }
 
+// version is "dev" unless the build stamps it (-ldflags "-X main.version=...").
+var version = "dev"
+
+// versionLine is what "mothership version" prints.
+func versionLine() string { return "mothership " + version + "\n" }
+
+// defaultState is the installed service's state directory (mothership.service): a command
+// without -state is for that one.
+const defaultState = "/var/lib/mothership"
+
+const usageText = `usage: mothership [-state DIR] COMMAND, on mothership's own server, as root
+       DIR is ` + defaultState + ` if not given. Example: sudo mothership passwd NAME
+
+Users
+  users                               name, groups, administrator or not, TOTP
+  useradd NAME [-admin]               a new user; asks for the password
+  passwd NAME                         a new password
+  totp-reset NAME                     turn the user's TOTP off (a lost phone)
+  renameuser NAME NEW
+Branches
+  addbranch PATH                      such as Lab/Rack1
+Units
+  devices                             name, branch, link, health
+  adddevice NAME [-branch PATH]       a new unit; shows its join code
+  newcode NAME                        a new join code; its certificate is withdrawn
+  renamedevice NAME NEW
+  removedevice NAME
+Tags and constellations
+  tags
+  addtag NAME [-color #rrggbb] [-comment TEXT]
+  deltag NAME
+  porttags DEVICE PORT [NAME...]      the port's tags (none named: no tags)
+  constellations
+  addconstellation NAME -tags A,B [-all] [-scope PATH]
+  delconstellation NAME
+Login notice
+  notice                              show it
+  setnotice < FILE                    an empty FILE removes it
+This mothership (init, rename and reset as its own account: sudo -u mothership mothership ...)
+  help, version
+  [-link ADDR:PORT] [-name HOST] init          make a new one
+  [-link ADDR:PORT] -name HOST rename          a new address for the units (stop it first)
+  [-link ADDR:PORT] [-name HOST] [-y] reset    wipe it and make a new one (stop it first)
+  -state DIR [-listen ADDR:PORT] [-link ADDR:PORT] [-name HOST]    serve (the service does this)
+
+Options, before the command:
+`
+
+func usage(w io.Writer) {
+	io.WriteString(w, usageText)
+	flag.CommandLine.SetOutput(w)
+	flag.PrintDefaults()
+}
+
+func isHelp(arg string) bool {
+	return arg == "help" || arg == "-h" || arg == "-help" || arg == "--help"
+}
+
 func main() {
 	var cfg config
-	flag.StringVar(&cfg.state, "state", "", "the state directory (must exist, mode 0700)")
+	flag.StringVar(&cfg.state, "state", "", "the state directory (must exist, mode 0700); a command without it takes "+defaultState)
 	flag.StringVar(&cfg.listen, "listen", ":443", "address and port of the web UI")
 	flag.StringVar(&cfg.link, "link", ":7022", "address and port the units link to")
 	flag.StringVar(&cfg.name, "name", "", "the host name or address units reach mothership by (init: the host's name if empty; rename: the new one; serving: the one in the state)")
 	flag.BoolVar(&cfg.yes, "y", false, "reset: do not ask for \"reset\" to be typed")
-	flag.Usage = func() {
-		o := flag.CommandLine.Output()
-		fmt.Fprintln(o, "usage: mothership -state DIR [-listen ADDR:PORT] [-link ADDR:PORT] [-name HOST]")
-		fmt.Fprintln(o, "       mothership -state DIR [-link ADDR:PORT] [-name HOST] init")
-		fmt.Fprintln(o, "       mothership -state DIR [-link ADDR:PORT] [-name HOST] [-y] reset")
-		fmt.Fprintln(o, "       mothership -state DIR [-link ADDR:PORT] -name HOST rename")
-		fmt.Fprintln(o, "       mothership -state DIR (useradd NAME [-admin] | passwd NAME | totp-reset NAME |")
-		fmt.Fprintln(o, "                             renameuser NAME NEW | addbranch PATH |")
-		fmt.Fprintln(o, "                             adddevice NAME [-branch PATH] | newcode NAME |")
-		fmt.Fprintln(o, "                             renamedevice NAME NEW | removedevice NAME | devices |")
-		fmt.Fprintln(o, "                             tags | addtag NAME [-color #rrggbb] [-comment TEXT] |")
-		fmt.Fprintln(o, "                             deltag NAME | porttags DEVICE PORT [NAME...] |")
-		fmt.Fprintln(o, "                             constellations | delconstellation NAME |")
-		fmt.Fprintln(o, "                             addconstellation NAME -tags A,B [-all] [-scope PATH])")
-		flag.PrintDefaults()
+	flag.Usage = func() { usage(os.Stderr) }
+	if len(os.Args) > 1 && isHelp(os.Args[1]) {
+		usage(os.Stdout)
+		return
 	}
 	flag.Parse()
 	flag.Visit(func(f *flag.Flag) { cfg.linkGiven = cfg.linkGiven || f.Name == "link" })
+	if flag.Arg(0) == "version" {
+		fmt.Print(versionLine())
+		return
+	}
+	if isHelp(flag.Arg(0)) {
+		usage(os.Stdout)
+		return
+	}
 	if cfg.state == "" {
-		flag.Usage()
-		os.Exit(2)
+		if flag.NArg() == 0 {
+			flag.Usage()
+			os.Exit(2)
+		}
+		cfg.state = defaultState
 	}
 	if flag.NArg() > 0 {
 		if err := command(cfg, flag.Args(), os.Stdin, os.Stdout); err != nil {
@@ -181,8 +257,17 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, cfg, os.Stderr, nil); err != nil {
-		fmt.Fprintln(os.Stderr, "mothership:", err)
+	// Never held up by a journal that takes nothing.
+	out := logq.Stderr("mothership", func(text string) string {
+		return "mothership: " + time.Now().Format("2006/01/02 15:04:05 ") + text
+	})
+	log.SetOutput(out)
+	err := run(ctx, cfg, out, nil)
+	if err != nil {
+		fmt.Fprintln(out, "mothership:", err)
+	}
+	out.Close(time.Second)
+	if err != nil {
 		os.Exit(1)
 	}
 }
@@ -275,7 +360,8 @@ func checkOwner(dir string) error {
 
 // initState makes a new mothership in the state directory: the CA, the link's server
 // certificate and the web UI's for the name, then the database (Root, the group
-// administrators, generation 1, this mothership as the primary). Having made sure, under
+// administrators, the user admin who must change the password, generation 1, this
+// mothership as the primary). Having made sure, under
 // the state's lock, that none of its files was there, it removes them all if it fails.
 func initState(cfg config, out io.Writer) error {
 	lock, err := lockIdle(cfg.state)
@@ -344,7 +430,7 @@ func startFresh(cfg config, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	authority, wc, err := makeState(cfg.state, name, address)
+	authority, wc, made, err := makeState(cfg.state, name, address)
 	if err != nil {
 		for _, n := range initFiles {
 			if rerr := os.RemoveAll(filepath.Join(cfg.state, n)); rerr != nil {
@@ -358,7 +444,10 @@ func startFresh(cfg config, out io.Writer) error {
 	fmt.Fprintf(out, "link address: %s\n", address)
 	fmt.Fprintf(out, "CA fingerprint: %s\n", ca.Fingerprint(authority.Cert()))
 	fmt.Fprintf(out, "web certificate (self-signed, ECDSA P-384), SHA-256: %s\n", ca.Fingerprint(wc.Leaf))
-	fmt.Fprintf(out, "Start mothership, then make the first administrator:\n  mothership -state %s useradd NAME -admin\n", cfg.state)
+	if made {
+		fmt.Fprintf(out, "Log in as %s with the password %s at once: the first login makes you change it.\n",
+			defaultAdmin, defaultAdmin)
+	}
 	return nil
 }
 
@@ -533,8 +622,9 @@ func checkMothershipState(dir string) error {
 	return nil
 }
 
-// makeState makes init's files; the database is closed when it returns.
-func makeState(dir, name, address string) (*ca.CA, tls.Certificate, error) {
+// makeState makes init's files; the database is closed when it returns. made says
+// whether it made the default admin.
+func makeState(dir, name, address string) (_ *ca.CA, _ tls.Certificate, made bool, err error) {
 	fault := func(step string) error {
 		if initFault != nil {
 			return initFault(step)
@@ -550,28 +640,31 @@ func makeState(dir, name, address string) (*ca.CA, tls.Certificate, error) {
 		err = fault("ca")
 	}
 	if err != nil {
-		return nil, tls.Certificate{}, fmt.Errorf("the CA: %w", err)
+		return nil, tls.Certificate{}, false, fmt.Errorf("the CA: %w", err)
 	}
 	if _, _, err = linkCert(dir, authority, selfID, now); err == nil {
 		err = fault("link")
 	}
 	if err != nil {
-		return nil, tls.Certificate{}, fmt.Errorf("the link's certificate: %w", err)
+		return nil, tls.Certificate{}, false, fmt.Errorf("the link's certificate: %w", err)
 	}
 	wc, _, err := webCert(dir, name, now)
 	if err == nil {
 		err = fault("web")
 	}
 	if err != nil {
-		return nil, tls.Certificate{}, fmt.Errorf("the web UI's certificate: %w", err)
+		return nil, tls.Certificate{}, false, fmt.Errorf("the web UI's certificate: %w", err)
 	}
 	db, err := store.Open(filepath.Join(dir, dbDir))
 	if err != nil {
-		return nil, tls.Certificate{}, err
+		return nil, tls.Certificate{}, false, err
 	}
 	defer db.Close()
 	if err := rights.Bootstrap(db); err != nil {
-		return nil, tls.Certificate{}, err
+		return nil, tls.Certificate{}, false, err
+	}
+	if made, err = makeDefaultAdmin(db); err != nil {
+		return nil, tls.Certificate{}, false, fmt.Errorf("the default admin: %w", err)
 	}
 	// Mothership records are in the units' database: their version goes up with them.
 	err = db.Update("init", func(tx *store.Tx) error {
@@ -586,9 +679,38 @@ func makeState(dir, name, address string) (*ca.CA, tls.Certificate, error) {
 		err = fault("db")
 	}
 	if err != nil {
-		return nil, tls.Certificate{}, fmt.Errorf("the database: %w", err)
+		return nil, tls.Certificate{}, false, fmt.Errorf("the database: %w", err)
 	}
-	return authority, wc, nil
+	return authority, wc, made, nil
+}
+
+// defaultAdmin is the name and the password of the user init makes.
+const defaultAdmin = "admin"
+
+// makeDefaultAdmin makes, in a database with no users, the user admin with the password
+// admin, in the group administrators (Root's admins, as useradd -admin), who must change
+// the password at the first login. It says whether it made it.
+func makeDefaultAdmin(db *store.DB) (made bool, err error) {
+	hash, err := auth.HashPassword(defaultAdmin)
+	if err != nil {
+		return false, err
+	}
+	err = db.Update("init", func(tx *store.Tx) error {
+		if len(tx.Users()) > 0 {
+			return nil
+		}
+		groups, err := adminGroups(&tx.View)
+		if err != nil {
+			return err
+		}
+		made = true
+		u := store.User{ID: store.NewID(), Name: defaultAdmin, Hash: hash, Groups: groups, MustChange: true}
+		if err := userdb.Number(tx, &u); err != nil {
+			return err
+		}
+		return tx.Put(u)
+	})
+	return made && err == nil, err
 }
 
 // ---- certificates ----
@@ -806,6 +928,16 @@ func checkWeb(cs tls.ConnectionState) error {
 
 // ---- serving ----
 
+// firstWrites is what a start changes in the database: its run (store.UsersRun), by which one put
+// back from a backup is known, and the numbers of users that have none. Without the run no unit is
+// sent a list of users; without a number that user is in none. A variable for tests.
+var firstWrites = func(db *store.DB) error {
+	if _, err := db.Run(); err != nil {
+		return err
+	}
+	return userdb.NumberAll(db)
+}
+
 // run serves the web UI, the link and the control socket until ctx is done. If ready is
 // not nil it is told the web UI's address once everything is listening.
 func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) error {
@@ -849,6 +981,9 @@ func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) 
 	if err != nil {
 		return fmt.Errorf("the CA: %w", err)
 	}
+	// Before anything else is changed, and before anybody links. A full disk does not keep mothership
+	// from serving; it is said below.
+	storeErr := firstWrites(db)
 	name := cfg.name
 	if name == "" {
 		name = self.Name
@@ -873,6 +1008,7 @@ func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) 
 	own := &ownevents.Monitor{Sink: evStore, Logf: logger.Printf}
 	defer own.Stop()
 	certs.alert(own, clock())
+	own.Store(storeErr)
 
 	fingerprint := ca.Fingerprint(authority.Cert())
 	reg := registry.New(db, authority)
@@ -909,7 +1045,16 @@ func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) 
 			}
 		}
 	}
-	ui := &web.Server{DB: db, Reg: reg, CAFingerprint: fingerprint, LinkAddress: self.Address,
+	imageStore, err := images.Open(filepath.Join(cfg.state, imagesDir))
+	if err != nil {
+		return fmt.Errorf("the images: %w", err)
+	}
+	runner := newRunner(cfg.state, db, reg, imageStore, unitsVia{&current}, evStore, logger.Printf)
+	imageStore.InUse = runner.Uses
+	if err := runner.Load(); err != nil {
+		return fmt.Errorf("the updates: %w", err)
+	}
+	ui := &web.Server{DB: db, Images: imageStore, Updates: runner, Reg: reg, CAFingerprint: fingerprint, LinkAddress: self.Address,
 		StateDir: cfg.state, Logf: logger.Printf,
 		LinkRefusals: func() linkstats.RefusalStats {
 			if s := current.Load(); s != nil {
@@ -917,7 +1062,7 @@ func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) 
 			}
 			return linkstats.RefusalStats{}
 		},
-		Units: unitsVia{&current}, Events: evStore}
+		Units: unitsVia{&current}, Events: evStore, LoggedIn: connlimit.Keep, WasLoggedIn: connlimit.Kept, Checking: connlimit.Hold}
 
 	webLn, err := net.Listen("tcp", cfg.listen)
 	if err != nil {
@@ -941,14 +1086,19 @@ func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) 
 		Handler:           ui.Handler(),
 		TLSConfig:         webTLS(certs.web.Load),
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second, // no WriteTimeout: phase 2 streams terminals
+		ReadTimeout:       30 * time.Second, // no WriteTimeout: package answers has the limits
 		IdleTimeout:       2 * time.Minute,
+		HTTP2:             answers.HTTP2(maxAtOnce),
+		MaxHeaderBytes:    maxHeaderBytes,
+		ConnContext:       connlimit.WithConn,
 		ErrorLog:          log.New(logTo, "mothership: web: ", log.LstdFlags),
 	}
+	limited := connlimit.New(webLn, maxConns, maxConnsPerIP)
+	limited.Wait = answers.Wait
 	var wg sync.WaitGroup
 	webErr := make(chan error, 1)
 	wg.Go(func() {
-		if err := srv.ServeTLS(webLn, "", ""); !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.ServeTLS(limited, "", ""); !errors.Is(err, http.ErrServerClosed) {
 			webErr <- fmt.Errorf("the web UI: %w", err)
 			cancel()
 		}
@@ -958,7 +1108,7 @@ func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) 
 			func(ctx context.Context, ln net.Listener) error {
 				s := &linkserver.Server{Reg: reg, DB: db, CA: authority, Cert: *certs.link.Load(),
 					GetCert: func() tls.Certificate { return *certs.link.Load() }, Logf: logger.Printf,
-					Events: evStore, Own: own}
+					Events: evStore, SawEvent: ui.SawEvent, Own: own, Updated: runner.State, Users: true}
 				current.Store(s)
 				return s.Serve(ctx, ln)
 			}, logger.Printf, sleep, time.Now)
@@ -974,6 +1124,7 @@ func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) 
 			}
 		}
 	})
+	wg.Go(func() { runner.Run(ctx) })
 	ctl := &control{db: db, reg: reg, fingerprint: fingerprint, address: self.Address, logf: logger.Printf, now: time.Now,
 		clearLock: ui.ClearLockout, endUser: ui.EndUser, moveLock: ui.MoveLockout}
 	wg.Go(func() { ctl.serve(ctx, ctlLn) })
@@ -1019,6 +1170,35 @@ func (u unitsVia) Control(deviceID string, req link.Msg) (link.Msg, error) {
 		return link.Msg{}, linkserver.ErrNoLink
 	}
 	return s.Control(deviceID, req)
+}
+
+func (u unitsVia) SendImage(deviceID, job, kind string, r io.Reader, size int64, progress func(int64)) error {
+	s := u.current.Load()
+	if s == nil {
+		return linkserver.ErrNoLink
+	}
+	return s.SendImage(deviceID, job, kind, r, size, progress)
+}
+
+// newRunner makes what updates the units (package updates), on mothership's database and links.
+func newRunner(state string, db *store.DB, reg *registry.Registry, im *images.Store, units updates.Link, ev *events.Store,
+	logf func(string, ...any)) *updates.Runner {
+	return &updates.Runner{Dir: filepath.Join(state, updatesDir), Link: units, Images: im, Logf: logf,
+		Device: func(id string) (updates.Known, bool) {
+			var d store.Device
+			var ok bool
+			db.View(func(v *store.View) { d, ok = v.Device(id) })
+			return updates.Known{Name: d.Name, Joined: d.Joined, Live: reg.Live(id)}, ok
+		},
+		May: func(user, device string) (ok bool) {
+			db.View(func(v *store.View) { ok = rights.DeviceLevel(v, user, device) == rights.Admin })
+			return ok
+		},
+		Alert: func(device, text string) {
+			if _, err := ev.Own(device, 0, "alert", "update", text, true); err != nil {
+				logf("events: %v", err)
+			}
+		}}
 }
 
 // liveCerts are the certificates the running servers offer: looked at when mothership starts
@@ -1124,6 +1304,7 @@ type request struct {
 	Port     int      `json:"port,omitempty"`    // porttags' port
 	Tags     []string `json:"tags,omitempty"`    // porttags' and addconstellation's tag names
 	All      bool     `json:"all,omitempty"`     // addconstellation: all of the tags, not any
+	Text     string   `json:"text,omitempty"`    // setnotice's notice ("" for none)
 }
 
 type reply struct {
@@ -1132,9 +1313,10 @@ type reply struct {
 }
 
 // commandFields are the fields of each command's request: n name, p password, a admin,
-// b path, t the new name, c colour, m comment, o port, g tag names, l all; in upper case,
+// b path, t the new name, c colour, m comment, o port, g tag names, l all, x text; in upper case,
 // those it must have.
 var commandFields = map[string]string{
+	"users":        "",
 	"useradd":      "NPa",
 	"passwd":       "NP",
 	"totp-reset":   "N",
@@ -1149,6 +1331,9 @@ var commandFields = map[string]string{
 	"addtag":       "Ncm",
 	"deltag":       "N",
 	"porttags":     "NOg",
+
+	"notice":    "",
+	"setnotice": "x",
 
 	"constellations":   "",
 	"addconstellation": "NGbl",
@@ -1169,7 +1354,7 @@ func (r request) check() error {
 	}{{'n', r.Name != "", "a name"}, {'p', r.Password != "", "a password"}, {'a', r.Admin, "-admin"},
 		{'b', r.Path != "", "a branch path"}, {'t', r.To != "", "a new name"},
 		{'c', r.Color != "", "-color"}, {'m', r.Comment != "", "-comment"}, {'o', r.Port != 0, "a port"},
-		{'g', len(r.Tags) > 0, "tag names"}, {'l', r.All, "-all"}} {
+		{'g', len(r.Tags) > 0, "tag names"}, {'l', r.All, "-all"}, {'x', r.Text != "", "a text"}} {
 		takes := strings.ContainsRune(strings.ToLower(spec), f.letter)
 		needs := strings.ContainsRune(spec, f.letter-'a'+'A')
 		switch {
@@ -1327,6 +1512,8 @@ func readRequest(r io.Reader) (request, error) {
 // do carries out a checked request; what it says is the command's output.
 func (c *control) do(req request) (string, error) {
 	switch req.Cmd {
+	case "users":
+		return c.users(), nil
 	case "useradd":
 		var groups []string
 		if req.Admin {
@@ -1443,13 +1630,31 @@ func (c *control) do(req request) (string, error) {
 		var b strings.Builder
 		c.db.View(func(v *store.View) {
 			for _, t := range v.Tags() {
-				ports, _ := tags.Uses(v, t.ID)
+				ports, _ := tags.Uses(v, t.ID, nil)
 				fmt.Fprintf(&b, "%s\t%s\t%s\t%s\n", t.Name, t.Color, plural(ports, "port"), t.Comment)
 			}
 		})
 		return b.String(), nil
 	case "addtag":
 		return c.addTag(req.Name, req.Color, req.Comment)
+	case "notice":
+		var n string
+		c.db.View(func(v *store.View) { n = v.Meta().Notice })
+		if n == "" {
+			return "there is no login notice\n", nil
+		}
+		return n, nil
+	case "setnotice":
+		kept, err := web.SetNotice(c.db, by, req.Text)
+		if err != nil {
+			return "", err
+		}
+		if kept == "" {
+			c.logf("the login notice removed (command line)")
+			return "the login notice is removed\n", nil
+		}
+		c.logf("the login notice set (command line)")
+		return fmt.Sprintf("the login notice is set (%s)\n", plural(strings.Count(kept, "\n"), "line")), nil
 	case "deltag":
 		return c.deleteTag(req.Name)
 	case "porttags":
@@ -1516,7 +1721,7 @@ func (c *control) deleteTag(name string) (string, error) {
 		if t, err = tagNamed(&tx.View, name); err != nil {
 			return err
 		}
-		ports, consts = tags.Uses(&tx.View, t.ID)
+		ports, consts = tags.Uses(&tx.View, t.ID, nil)
 		return tags.DeleteTx(tx, t.ID)
 	})
 	if err != nil {
@@ -1656,6 +1861,37 @@ func (c *control) deleteConstellation(name string) (string, error) {
 	return "constellation " + gone + " deleted\n", nil
 }
 
+// users is one line a user, by name: name, groups, administrator or not, TOTP.
+func (c *control) users() string {
+	var lines []string
+	c.db.View(func(v *store.View) {
+		names := map[string]string{}
+		for _, g := range v.Groups() {
+			names[g.ID] = g.Name
+		}
+		for _, u := range v.Users() {
+			var groups []string
+			for _, g := range u.Groups {
+				groups = append(groups, names[g])
+			}
+			slices.Sort(groups)
+			in, admin, totp := "no groups", "not an administrator", "TOTP off"
+			if len(groups) > 0 {
+				in = strings.Join(groups, ", ")
+			}
+			if rights.LevelOn(v, u.ID, v.Meta().RootID) == rights.Admin {
+				admin = "administrator"
+			}
+			if u.TOTPEnabled {
+				totp = "TOTP on"
+			}
+			lines = append(lines, u.Name+"\t"+in+"\t"+admin+"\t"+totp+"\n")
+		}
+	})
+	slices.Sort(lines)
+	return strings.Join(lines, "")
+}
+
 func (c *control) userID(name string) (id string, err error) {
 	c.db.View(func(v *store.View) {
 		u, ok := v.UserByName(name)
@@ -1733,6 +1969,7 @@ func joinLines(b *strings.Builder, address, name, code, fingerprint string) {
 	fmt.Fprintf(b, "fingerprint: %s\n", fingerprint)
 	fmt.Fprintf(b, "The code is good for one use within 24 hours. On the unit, as an administrator:\n")
 	fmt.Fprintf(b, "%s\n", web.JoinCommand(address, name, code, fingerprint))
+	fmt.Fprintf(b, "%s\n", web.JoinOpengear)
 }
 
 // adminGroups is the group administrators, Root's from init.
@@ -1874,6 +2111,18 @@ func command(cfg config, args []string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if req.Cmd == "setnotice" {
+		// the notice is what standard input holds (a blank one removes it); checked by
+		// the mothership, but one too long for a request is refused here
+		b, err := io.ReadAll(io.LimitReader(in, 4*notice.MaxLen+1))
+		if err != nil {
+			return err
+		}
+		if len(b) > 4*notice.MaxLen {
+			return fmt.Errorf("the notice is too long (at most %d bytes)", notice.MaxLen)
+		}
+		req.Text = string(b)
+	}
 	if req.Cmd == "useradd" || req.Cmd == "passwd" {
 		if req.Password, err = readPassword(in, req.Name); err != nil {
 			return err
@@ -1894,7 +2143,7 @@ func command(cfg config, args []string, in io.Reader, out io.Writer) error {
 func parseCommand(args []string) (request, error) {
 	req := request{Cmd: args[0]}
 	if _, ok := commandFields[req.Cmd]; !ok {
-		return req, fmt.Errorf("unknown command %q (init, reset, rename, useradd, passwd, totp-reset, renameuser, addbranch, adddevice, newcode, renamedevice, removedevice, devices, tags, addtag, deltag, porttags, constellations, addconstellation, delconstellation)", req.Cmd)
+		return req, fmt.Errorf("unknown command %q (mothership help lists them)", req.Cmd)
 	}
 	if req.Cmd == "porttags" { // no flags: a tag's name may begin with -
 		return parsePortTags(req, args[1:])
@@ -1951,7 +2200,7 @@ func parseCommand(args []string) (request, error) {
 	}
 	want := "NAME"
 	switch req.Cmd {
-	case "devices", "tags", "constellations":
+	case "users", "devices", "tags", "constellations", "notice", "setnotice":
 		if len(pos) != 0 {
 			return req, fmt.Errorf("%s takes no arguments", req.Cmd)
 		}
@@ -2059,6 +2308,9 @@ func ask(state string, req request) (reply, error) {
 		return reply{}, err
 	}
 	conn, err := net.DialTimeout("unix", path, 5*time.Second)
+	if errors.Is(err, os.ErrPermission) {
+		return reply{}, fmt.Errorf("this needs root, or mothership's own account (%v): try sudo mothership ...", err)
+	}
 	if err != nil {
 		return reply{}, fmt.Errorf("mothership is not running on %s (%v): start it first; only init is done without it", state, err)
 	}

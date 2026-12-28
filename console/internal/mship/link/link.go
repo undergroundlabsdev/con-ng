@@ -101,12 +101,64 @@ func newSession(c net.Conn, client bool, cfg *yamux.Config) (*yamux.Session, err
 // events from From if it still holds them, else from its oldest, then each new one, one
 // JSON line each, until either side closes the stream; a second one at a time is refused
 // with Busy). A unit refuses a type or a kind it does not know.
+//
+// Can, on the control stream's line alone, is what mothership knows of the features a unit
+// offers only to a mothership that knows them: space-separated words (CanSystems), left out
+// for none. It is mothership's first word on the link, before the unit's hello, so that the
+// hello can depend on it; a unit before it reads the line as a control stream all the same
+// (Accept takes unknown fields).
 type Header struct {
 	Type string `json:"type"`
 	Kind string `json:"kind,omitempty"`
 	Run  string `json:"run,omitempty"`
 	From uint64 `json:"from,omitempty"`
+	Can  string `json:"can,omitempty"`
+	// Job, for a stream "image" (Kind: "kernel" or "rootfs"), is the update it belongs to: to a
+	// unit that has accepted the job. Mothership sends the image in FrameData, FrameDone at its
+	// end, and has at most Unsaid bytes on the way that no FrameTaken has confirmed.
+	Job string `json:"job,omitempty"`
 	PortHeader
+}
+
+// CanSystems in the control stream's Can: mothership knows defined systems (ports 101-116).
+// Only then does a unit send its setting systems (Hello.Systems, Msg.Systems: a hello with
+// one is a unit that offers systems; the hello's can stays as it was) and offer its systems
+// in port lists and port streams.
+const CanSystems = "systems"
+
+// Words of a unit's can (Hello.Can, and Msg.Can when they change while the link is up), each
+// there only while the unit's own switch for it is on. CanUSB is a mothership's too, in the
+// control stream's Can: a unit tells it alone of its USB consoles (ports 201-216).
+//
+// A unit's word is for mothership's pages: the unit looks at its switches again at each
+// request. An older partner ignores a word, and is never sent what hangs on one.
+const (
+	CanRestart = "restart" // the request restart
+	// NotKnown begins a unit's error that is no refusal: it cannot tell what comes of a restart.
+	NotKnown  = "it is not known whether"
+	CanUSB    = "usb"
+	CanUpdate = "update" // the requests update and update-start, and the stream image
+)
+
+// Taken by designs that are not built yet, and by nothing else (testdata/round/reserved):
+//   - the words in can: connect, neighbours, screen, snapshot;
+//   - the stream types connect, screen and snapshot;
+//   - the ops system-list, system-changed, system-cert and neighbours;
+//   - their members: system, service, for, take, end, snapshot in a stream's line; list, complete,
+//     streams, shown in a message, screen in an entry of list, and
+//     sec in shown. "end" in the line of a stream screen is refused by a unit that has screens;
+//   - the frame kind 5 (FrameLogin): a login or what is said about one, never written to a log.
+//
+// A unit answers "unknown stream type" or "unknown database kind"; an unknown op is ignored.
+
+// Can says whether the space-separated words can hold word.
+func Can(can, word string) bool {
+	for _, w := range strings.Fields(can) {
+		if w == word {
+			return true
+		}
+	}
+	return false
 }
 
 // The kinds of a db stream (Header.Kind).
@@ -123,6 +175,8 @@ type PortHeader struct {
 	Port   int    `json:"port,omitempty"`
 	User   string `json:"user,omitempty"`
 	Access string `json:"access,omitempty"`
+	// USB is the id of the USB console meant (Port 201-216), without which there is none.
+	USB string `json:"usb,omitempty"`
 }
 
 // readLine reads up to a newline one byte at a time, so nothing after the
@@ -254,7 +308,10 @@ type Unit struct {
 // (UnitDB.ContentHash) of the database the unit holds, from a unit whose can lists "db";
 // none when it holds no database or one without a hash: mothership sends the unit its
 // database only when the one it would send has another hash. TagsHash is the same of the
-// tag database the unit holds (TagDB.ContentHash).
+// tag database the unit holds (TagDB.ContentHash). Systems is the unit's setting systems in
+// force (none, watch or use: how far mothership may go on its defined systems), sent only
+// to a mothership whose control stream said it knows them (CanSystems), always then (none at
+// least): a hello with it is a unit that offers systems; left out otherwise.
 type Hello struct {
 	Link     int               `json:"link"`
 	Unit     Unit              `json:"unit"`
@@ -263,6 +320,10 @@ type Hello struct {
 	Internet bool              `json:"internet,omitempty"`
 	DBHash   string            `json:"db_hash,omitempty"`
 	TagsHash string            `json:"tags_hash,omitempty"`
+	Systems  string            `json:"systems,omitempty"`
+	// Takes is the family of con-ng images the unit starts ("slc", "im42xx"); none from a unit
+	// that takes no update from mothership.
+	Takes string `json:"takes,omitempty"`
 }
 
 // Health is the unit's report, sent to every mothership every 60 s.
@@ -582,7 +643,8 @@ func (d *dbLine) drain() error {
 // at mothership's time, and the unit asks a primary for a renewal at once,
 // whatever its own clock says, unless one awaits its answer); policy (unit to
 // mothership, no reply: the unit's policy for mothership changed, Policy is the one now in
-// force, its five keys as in the hello; the link goes on, its port streams with it);
+// force, its five keys as in the hello, and Systems the setting systems as in the hello, to
+// a mothership that knows systems only; the link goes on, its port streams with it);
 // set-port-tags (unit to its primary, with Port, Tags and User, the unit's own user who may
 // manage the port there: the port gets exactly those tags; the reply has the request's op
 // and id, and OK or Error with the reason; an older mothership answers nothing).
@@ -599,6 +661,10 @@ func (d *dbLine) drain() error {
 //	findspeed      Port               tries the speeds on the port, saves nothing (Found)
 //	ack            Port [Seen]        acknowledges the port's alerts (the first Seen; 0: all)
 //
+// To a unit with the word for it: restart (User, Level manage; there is no field for anything
+// but a restart) and the requests of an update (Update). From the unit, no reply: can (Can) when
+// its words change, of which mothership takes those with a switch, and update-state (Update).
+//
 // The unit answers each with the request's op and id: OK and what the request gives (Ports,
 // PortInfo, Settings, Found, as the unit's web UI gives them), or Error with the reason. A
 // unit without them answers nothing: mothership reads its hello's can first. The settings
@@ -614,7 +680,8 @@ type Msg struct {
 	Cert   []byte    `json:"cert,omitempty"`
 	Error  string    `json:"error,omitempty"`
 
-	Policy map[string]string `json:"policy,omitempty"`
+	Policy  map[string]string `json:"policy,omitempty"`
+	Systems string            `json:"systems,omitempty"` // policy: the setting systems (see Hello)
 
 	User     string          `json:"user,omitempty"`
 	Level    string          `json:"level,omitempty"`
@@ -628,7 +695,60 @@ type Msg struct {
 	Found    json.RawMessage `json:"found,omitempty"`
 
 	Tags []uint16 `json:"tags,omitempty"` // set-port-tags: the tag ids (none: no tags)
+
+	Can []string `json:"can,omitempty"` // can: all the unit's words
+	USB string   `json:"usb,omitempty"` // a port request's USB console (PortHeader.USB)
+	// USBKnown, in the answer to ports, is the ids of all USB consoles the unit remembers, there
+	// or not. Left out (nil), the unit is not sure of them; empty, it has none.
+	USBKnown *[]string `json:"usb_known,omitempty"`
+	Update   *Update   `json:"update,omitempty"`
+
+	// users-key: see UsersKey. Form is a number in every form; the others are read by it.
+	On    *bool           `json:"on,omitempty"`
+	Form  int             `json:"form,omitempty"`
+	Key   json.RawMessage `json:"key,omitempty"`
+	Have  json.RawMessage `json:"have,omitempty"`
+	Users json.RawMessage `json:"users,omitempty"`
+	Bytes json.RawMessage `json:"bytes,omitempty"`
 }
+
+// Update is an update of con-ng in a message (design 15): what mothership offers (update), asks
+// for (update-start, update-drop, update-ask), or where the unit is with it (update-state).
+type Update struct {
+	Job   string       `json:"job"` // 32 hex digits
+	Label string       `json:"label,omitempty"`
+	Parts []UpdatePart `json:"parts,omitempty"` // the kernel, then the rootfs
+	Step  string       `json:"step,omitempty"`  // update-start: StepTrial or StepFinal
+	Idle  bool         `json:"idle,omitempty"`  // update-start: only while nobody is on a port
+	State string       `json:"state,omitempty"`
+	Why   string       `json:"why,omitempty"`
+}
+
+// UpdatePart is one image of an Update.
+type UpdatePart struct {
+	Kind   string `json:"kind"` // "kernel" or "rootfs"
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+const (
+	StepTrial = "trial" // start the new image once; what runs now stays the default
+	StepFinal = "final" // make it the default
+)
+
+// The states of an update on the unit (Update.State); the last four end it.
+const (
+	UpdateTaking     = "taking"
+	UpdateReady      = "ready"
+	UpdateAgain      = "again"
+	UpdateAskedTrial = "asked-trial"
+	UpdateTrialOK    = "trial-ok"
+	UpdateAskedFinal = "asked-final"
+	UpdateDone       = "done"
+	UpdateFellBack   = "fell-back"
+	UpdateFailed     = "failed"
+	UpdateDropped    = "dropped"
+)
 
 // WriteMsg writes m as one JSON line, refusing one the reader would refuse.
 func WriteMsg(w io.Writer, m Msg) error {
@@ -695,7 +815,16 @@ const (
 	// FrameEnd ends the session; its payload is the reason, in UTF-8. Its sender closes
 	// the stream after it.
 	FrameEnd byte = 2
+	// FrameDone, without a payload, is the proper end of its sender's direction, and FrameTaken
+	// (4 bytes, big endian) says how many bytes of FrameData have been taken since the last one:
+	// on a stream "image".
+	FrameDone  byte = 3
+	FrameTaken byte = 4
+	// FrameLogin is reserved (above): no stream of this version has it.
+	FrameLogin byte = 5
 
+	// Unsaid is how many bytes may be on the way without a FrameTaken for them.
+	Unsaid = 64 * 1024
 	// MaxFrame is the longest payload a frame may carry.
 	MaxFrame = 16 * 1024
 )

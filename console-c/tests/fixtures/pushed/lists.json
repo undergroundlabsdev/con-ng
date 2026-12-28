@@ -1,0 +1,1111 @@
+[
+ {
+  "Name": "nobody",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z"
+ },
+ {
+  "Name": "one with all",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"alice\",\"level\":\"operator\",\"hash\":\"$6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"keys\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA alice@example\"]}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "alice",
+    "level": "operator",
+    "hash": "$6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "keys": [
+     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    ]
+   }
+  ]
+ },
+ {
+  "Name": "neither hash nor key",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "each level",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"viewer\"},{\"id\":\"00000000000000000000000000000002\",\"n\":2,\"name\":\"b\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000003\",\"n\":3,\"name\":\"c\",\"level\":\"manager\"},{\"id\":\"00000000000000000000000000000004\",\"n\":4,\"name\":\"d\",\"level\":\"admin\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "viewer"
+   },
+   {
+    "id": "00000000000000000000000000000002",
+    "n": 2,
+    "name": "b",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000003",
+    "n": 3,
+    "name": "c",
+    "level": "manager"
+   },
+   {
+    "id": "00000000000000000000000000000004",
+    "n": 4,
+    "name": "d",
+    "level": "admin"
+   }
+  ]
+ },
+ {
+  "Name": "an unknown level",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"owner\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: a level that this version does not know"
+  ]
+ },
+ {
+  "Name": "an unknown field",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"only_ports\":[1]},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: has something that this version does not know"
+  ]
+ },
+ {
+  "Name": "a field of another kind",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":\"1\",\"name\":\"a\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: has something that this version does not know"
+  ]
+ },
+ {
+  "Name": "an entry that is no object",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[7,{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "entry 1: has something that this version does not know"
+  ]
+ },
+ {
+  "Name": "names",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"Alice\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000002\",\"n\":2,\"name\":\"root\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000003\",\"n\":3,\"name\":\"operator\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000004\",\"n\":4,\"name\":\"a:b\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000005\",\"n\":5,\"name\":\"\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000006\",\"n\":6,\"name\":\"a\\nb\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000007\",\"n\":7,\"name\":\"con-neigh\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "entry 1: not a user name",
+   "root: the name of one of the unit's own accounts",
+   "operator: the name of one of the unit's own accounts",
+   "entry 4: not a user name",
+   "entry 5: not a user name",
+   "entry 6: not a user name",
+   "con-neigh: the name of one of the unit's own accounts"
+  ]
+ },
+ {
+  "Name": "ids",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"\",\"n\":1,\"name\":\"a\",\"level\":\"viewer\"},{\"id\":\"ABCDEF00000000000000000000000000\",\"n\":2,\"name\":\"b\",\"level\":\"viewer\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its id is wrong",
+   "b: its id is wrong"
+  ]
+ },
+ {
+  "Name": "numbers",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000000\",\"n\":0,\"name\":\"a\",\"level\":\"operator\"},{\"id\":\"0000000000000000000000000000c351\",\"n\":50001,\"name\":\"b\",\"level\":\"operator\"},{\"id\":\"0000000000000000000000000000c350\",\"n\":50000,\"name\":\"c\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000005\",\"n\":-5,\"name\":\"d\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "0000000000000000000000000000c350",
+    "n": 50000,
+    "name": "c",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its number is wrong",
+   "b: its number is wrong",
+   "d: its number is wrong"
+  ]
+ },
+ {
+  "Name": "twice",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000009\",\"n\":10,\"name\":\"b\",\"level\":\"operator\"},{\"id\":\"0000000000000000000000000000000b\",\"n\":9,\"name\":\"c\",\"level\":\"operator\"},{\"id\":\"0000000000000000000000000000000c\",\"n\":12,\"name\":\"zoe\",\"level\":\"operator\"},{\"id\":\"0000000000000000000000000000000d\",\"n\":13,\"name\":\"last\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   },
+   {
+    "id": "0000000000000000000000000000000d",
+    "n": 13,
+    "name": "last",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "b: its id is there twice",
+   "c: its number is there twice",
+   "zoe: its name is there twice"
+  ]
+ },
+ {
+  "Name": "one left out does not take a name",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"owner\"},{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: a level that this version does not know"
+  ]
+ },
+ {
+  "Name": "a bad key alone is left out",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"keys\":[\"ssh-rsa AAAA\",\"command=\\\"x\\\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator",
+    "keys": [
+     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    ]
+   }
+  ],
+  "Left": [
+   "a: SSH key 1 is not one that this unit takes",
+   "a: SSH key 2 is not one that this unit takes"
+  ]
+ },
+ {
+  "Name": "a long key",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"keys\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"]}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: SSH key 1 is not one that this unit takes"
+  ]
+ },
+ {
+  "Name": "nine keys",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"keys\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: too many SSH keys"
+  ]
+ },
+ {
+  "Name": "a hash of another form",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$argon2id$v=19$x$y\",\"keys\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator",
+    "keys": [
+     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    ]
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "a hash of another kind",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":{\"argon2id\":\"x\"}},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: has something that this version does not know"
+  ]
+ },
+ {
+  "Name": "too many users",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"u1\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000002\",\"n\":2,\"name\":\"u2\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000003\",\"n\":3,\"name\":\"u3\",\"level\":\"operator\"}]}",
+  "Users": 2,
+  "Bytes": 0,
+  "Error": "the list has 3 users, this unit takes 2",
+  "From": "",
+  "Made": ""
+ },
+ {
+  "Name": "as many as go",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"u1\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000002\",\"n\":2,\"name\":\"u2\",\"level\":\"operator\"},{\"id\":\"00000000000000000000000000000003\",\"n\":3,\"name\":\"u3\",\"level\":\"operator\"}]}",
+  "Users": 3,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "u1",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000002",
+    "n": 2,
+    "name": "u2",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000003",
+    "n": 3,
+    "name": "u3",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "as long as goes",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 244,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "one byte too long",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 243,
+  "Error": "the list has 244 bytes, this unit takes 243",
+  "From": "",
+  "Made": ""
+ },
+ {
+  "Name": "an unknown field of the list",
+  "Data": "{\"mothership\":\"m\",\"until\":1,\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "a field of the list of another kind",
+  "Data": "{\"mothership\":\"m\",\"made\":1,\"x\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "Error": "the list cannot be read",
+  "From": "",
+  "Made": ""
+ },
+ {
+  "Name": "no users at all",
+  "Data": "{\"mothership\":\"m\",\"made\":\"\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\"}",
+  "Users": 0,
+  "Bytes": 0,
+  "Error": "the list cannot be read",
+  "From": "",
+  "Made": ""
+ },
+ {
+  "Name": "no content hash",
+  "Data": "{\"mothership\":\"m\",\"made\":\"\",\"hash\":\"\",\"users\":[]}",
+  "Users": 0,
+  "Bytes": 0,
+  "Error": "the list cannot be read",
+  "From": "",
+  "Made": ""
+ },
+ {
+  "Name": "not JSON",
+  "Data": "{",
+  "Users": 0,
+  "Bytes": 0,
+  "Error": "the list cannot be read",
+  "From": "",
+  "Made": ""
+ },
+ {
+  "Name": "nothing",
+  "Data": "",
+  "Users": 0,
+  "Bytes": 0,
+  "Error": "the list cannot be read",
+  "From": "",
+  "Made": ""
+ },
+ {
+  "Name": "something after it",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[]}{}",
+  "Users": 0,
+  "Bytes": 0,
+  "Error": "the list cannot be read",
+  "From": "",
+  "Made": ""
+ },
+ {
+  "Name": "from ",
+  "Data": "{\"mothership\":\"\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "mothership",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "from ääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääx",
+  "Data": "{\"mothership\":\"ääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääx\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "mothership",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "from a\\nb",
+  "Data": "{\"mothership\":\"a\\nb\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "mothership",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "from a\\u0000b",
+  "Data": "{\"mothership\":\"a\\u0000b\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "mothership",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "from a\\u007fb",
+  "Data": "{\"mothership\":\"a\\u007fb\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "mothership",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "from a\\u009bb",
+  "Data": "{\"mothership\":\"a\\u009bb\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "mothership",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "from 64",
+  "Data": "{\"mothership\":\"ääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääää\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "ääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääää",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "made ",
+  "Data": "{\"mothership\":\"m\",\"made\":\"\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "made \u003cb\u003etoday\u003c/b\u003e",
+  "Data": "{\"mothership\":\"m\",\"made\":\"\u003cb\u003etoday\u003c/b\u003e\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "made 2026-12-25T20:00:00+01:00",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00+01:00\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "made 2026-12-25T20:00:00Z ",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z \",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "hash ",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash *",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"*\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash !",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"!\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash $6$salt$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$6$salt$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash $6$rounds=999999999$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$6$rounds=999999999$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash $6$rounds=10001$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$6$rounds=10001$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash $6$rounds=999$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$6$rounds=999$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash $6$rounds=02500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$6$rounds=02500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash $5$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$5$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash $6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash $6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash $6$rounds=2500$abcdefghijklmnop$x:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$6$rounds=2500$abcdefghijklmnop$x:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash $6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$6$rounds=2500$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash $6$rounds=2500$$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$6$rounds=2500$$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash $6$rounds=2500$abcdefghijklmnopq$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$6$rounds=2500$abcdefghijklmnopq$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ],
+  "Left": [
+   "a: its password hash has a form that is not taken"
+  ]
+ },
+ {
+  "Name": "hash that goes $6$rounds=1000$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$6$rounds=1000$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator",
+    "hash": "$6$rounds=1000$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ },
+ {
+  "Name": "hash that goes $6$rounds=10000$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "Data": "{\"mothership\":\"m\",\"made\":\"2026-12-25T20:00:00Z\",\"hash\":\"abababababababababababababababababababababababababababababababababababababababababababababababab\",\"users\":[{\"id\":\"00000000000000000000000000000001\",\"n\":1,\"name\":\"a\",\"level\":\"operator\",\"hash\":\"$6$rounds=10000$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},{\"id\":\"00000000000000000000000000000009\",\"n\":9,\"name\":\"zoe\",\"level\":\"operator\"}]}",
+  "Users": 0,
+  "Bytes": 0,
+  "From": "m",
+  "Made": "2026-12-25T20:00:00Z",
+  "Used": [
+   {
+    "id": "00000000000000000000000000000001",
+    "n": 1,
+    "name": "a",
+    "level": "operator",
+    "hash": "$6$rounds=10000$abcdefghijklmnop$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "id": "00000000000000000000000000000009",
+    "n": 9,
+    "name": "zoe",
+    "level": "operator"
+   }
+  ]
+ }
+]

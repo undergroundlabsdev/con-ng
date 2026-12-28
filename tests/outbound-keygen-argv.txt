@@ -1,0 +1,8 @@
+# The key store's ssh-keygen command lines, as console/internal/systems makes them (its test
+# TestImageCheckKeygenArgv keeps this file in step): the image check A51 runs the image's own
+# ssh-keygen with the ecdsa-p384 and rsa-2048 ones. TYPE, a tab, the arguments shell-quoted.
+ecdsa-p384	-q -t ecdsa -b 384 -m PKCS8 -N '' -C '' -f /run/con-ng/console/systems/keygen-1
+ecdsa-p521	-q -t ecdsa -b 521 -m PKCS8 -N '' -C '' -f /run/con-ng/console/systems/keygen-1
+rsa-4096	-q -t rsa -b 4096 -m PKCS8 -N '' -C '' -f /run/con-ng/console/systems/keygen-1
+rsa-3072	-q -t rsa -b 3072 -m PKCS8 -N '' -C '' -f /run/con-ng/console/systems/keygen-1
+rsa-2048	-q -t rsa -b 2048 -m PKCS8 -N '' -C '' -f /run/con-ng/console/systems/keygen-1

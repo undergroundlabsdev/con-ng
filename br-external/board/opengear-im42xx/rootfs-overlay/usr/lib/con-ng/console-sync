@@ -1,0 +1,966 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Root's half of the console service, started by S70console, for the Opengear: the SLC's
+# console-sync (board/con-ng/rootfs-overlay/usr/lib/con-ng/console-sync) with these of its
+# jobs: the users, port 22's password switch, the login notice, the SSH listeners, the
+# crypto settings (the SSH servers' lines, and lighttpd's TLS in place of the Go server's)
+# and the network; without the log card and the settings copy.
+#
+# The service runs as its own account and may not write the system's account files; this
+# looks at its users file every 2 s and, when it changed, writes the users out as system
+# accounts (con-consoled accounts, which checks every entry: names, uids from 2000, root as
+# uid 0, the group console), so that SSH follows a change (con-users, or the web UI later)
+# within seconds; the processes of a user removed, or of an administrator who is one no
+# longer, end. It also lays the accounts over /etc/accounts if that was not done at start.
+# When the port settings, the USB consoles or the defined systems change, it makes inetd's SSH listeners again from them
+# (con-consoled listeners, which checks them whole) and has inetd reload them. When the login
+# notice changes, root's copy of it (/run/con-ng/notice) is made again.
+#
+# The crypto settings (crypto.json, the web UI's Crypto panel), when they look changed: the
+# SSH servers' lines (con-consoled crypto-sshd, as the SLC's ssh_crypto: checked whole with
+# sshd -t, refused lines taken back, port 22's sshd told to read them again) and lighttpd's
+# TLS (ruling R4: con-consoled crypto-lighttpd writes the fragment lighttpd.conf includes,
+# lighttpd -tt checks the whole configuration with it, a refusal keeps the fragment before
+# and is logged, else lighttpd is started again). The web UI has answered by then: the change
+# reaches lighttpd within a round. S60lighttpd has made the fragment before
+# lighttpd's first start; "console-sync boot" looks at it without starting lighttpd again:
+# S70console does that once the service is there. crypto.json is read (by
+# con-consoled) only when it is a plain file with one name, or not there (the defaults).
+#
+# The TLS pair (tls-key.pem, tls-cert.pem: a settings restore moves a pair into the state):
+# when it looks changed and has then stood still for a round (a restore moves the key, then
+# the certificate; con-cert install the same), lighttpd is given it (S60lighttpd reload, which
+# copies the pair to its own file, plain files with one name each only; lighttpd takes it
+# without dropping a connection); a pair that is a link or has another name is not taken,
+# lighttpd keeps the one it has, and that is logged once. A round that changes both the pair
+# and lighttpd's crypto settings starts lighttpd again once instead. The pair
+# as it is at boot is not news (S60lighttpd has just copied it).
+#
+# The link to mothership: con-uplink runs while the unit has joined one (JOINED, the
+# service's own record; what is in con-uplink's directory, UPSTATE, is its account's word). When that comes or goes (the web UI's join and leave), S70console uplink
+# makes con-uplink match it, as it does after con-mothership join or leave.
+#
+# The network, as the SLC's (W §5.1): when the wanted settings (network.json, written by the
+# service with a trial id) change, they are applied (con-consoled network-files checks them
+# whole and makes the files; net-apply brings the sockets to them, touching only the sockets
+# whose settings changed) and put on trial for the rollback time (2, 4, 6, 8 or 10 minutes:
+# rollback_minutes of the good settings, never of the change; 2 with none)
+# (/run/con-ng/net-trial: "ID DEADLINE", on the uptime clock, which the service reads).
+# Confirmed in time (the trial's id in network.confirm), the copy that was applied becomes
+# the good settings (network.good.json, root's, outside the service's directory); not
+# confirmed, the good ones are applied again and that is logged as an ALERT. With no good
+# settings, the good ones are the Opengear's defaults (con-consoled's, for a file that is not
+# there: eth0 192.168.0.1/24 and DHCP, eth1 192.168.250.1/24 with no DHCP server). A
+# confirmation of a change that is not the one in force is logged and undone the same way.
+# The trial ends (net-trial removed) before the undoing starts, so that the service no
+# longer takes a confirmation for it. That narrows the confirm race, it does not close it: a
+# confirmation that comes between this script's read of network.confirm and the removal of
+# net-trial is answered 200 and then undone (the page shows the change undone). Good settings that are refused (con-consoled cannot
+# check them, or they no longer pass) give way to the factory settings (net-apply factory:
+# the same defaults), and the ALERT says so: the unit never stays on a change that was not
+# confirmed. "console-sync boot" (S70console's start) applies the good settings (or, refused,
+# the factory ones) and drops a change that was never confirmed. Root never writes, removes
+# or changes anything in the service's directory; network.json and network.confirm are read
+# only when each is a plain file with one name. What has ended without being stopped is started
+# again: ntpd, a socket's DHCP client or server, syslogd (net-apply), klogd, sshd, inetd.
+# A syslogd that hangs is ended and another started (usr/lib/con-ng/syslogd-watch).
+#
+# The recovery file server (recovery.json): its store on the internal USB drive, the TFTP server
+# and the device account's scp and sftp are the work of a process of their own
+# (usr/lib/con-ng/recovery-store run, which see), started here while there are settings and
+# con-usb has the drive in use (RUN/usb/up); it ends by itself. The device account's line in
+# the accounts follows the settings as the users' do.
+# A refused write-out is logged once (tag console) and tried again at the next change.
+# The surroundings come from variables so that tests can replace them; CON_NG_SYNC_ONCE does
+# one round.
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+POWER=${CON_NG_POWER:-/usr/sbin/con-power} # con-power asked: power_request
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+UPSTATE=${CON_NG_UPLINK_DIR:-/var/lib/con-ng/uplink} # con-uplink's own
+JOINED=$STATE/mothership-joined
+FILES=${CON_NG_UPLINK_FILES:-/usr/lib/con-ng/uplink-files}
+RUN=${CON_NG_RUN:-/run/con-ng}
+PORTS=${CON_NG_PORTS:-/dev/ttyS%d}
+FIRST=${CON_NG_FIRST:-0}
+SSHD_PID=${CON_NG_SSHD_PID:-/var/run/sshd.pid}
+PROC=${CON_NG_PROC:-/proc}
+KILL=${CON_NG_KILL:-kill}
+KILLALL=${CON_NG_KILLALL:-killall}
+ACCOUNTS_MNT=${CON_NG_ACCOUNTS_MNT:-/etc/accounts}
+NETROUTES=${CON_NG_NET_ROUTES:-/usr/lib/con-ng/net-routes}
+NETAPPLY=${CON_NG_NET_APPLY:-/usr/lib/con-ng/net-apply}
+SSHD=${CON_NG_SSHD:-/usr/sbin/sshd}
+SSHD_CONFIGS=${CON_NG_SSHD_CONFIGS:-/etc/ssh/sshd_config /etc/ssh/sshd_config_ports}
+LIGHTTPD=${CON_NG_LIGHTTPD:-/usr/sbin/lighttpd}
+LIGHTTPD_CONF=${CON_NG_LIGHTTPD_CONF:-/etc/lighttpd/lighttpd.conf}
+RSTORE=${CON_NG_RECOVERY_STORE:-/usr/lib/con-ng/recovery-store}
+S60LIGHTTPD=${CON_NG_S60LIGHTTPD:-/etc/init.d/S60lighttpd}
+S50SSHD=${CON_NG_S50SSHD:-/etc/init.d/S50sshd}
+SYSLOGD_PID=${CON_NG_SYSLOGD_PID:-/var/run/syslogd.pid}
+KLOGD_PID=${CON_NG_KLOGD_PID:-/var/run/klogd.pid}
+S02KLOGD=${CON_NG_S02KLOGD:-/etc/init.d/S02klogd}
+INETD=${CON_NG_INETD:-inetd}
+PIDOF=${CON_NG_PIDOF:-pidof}
+S70CONSOLE=${CON_NG_S70:-/etc/init.d/S70console}
+TLSCONF=$RUN/tls/crypto.conf # lighttpd.conf's include
+GOOD=${CON_NG_NET_GOOD:-/var/lib/con-ng/network.good.json}
+NET=$RUN/net      # the files the network runs on now (net-apply's)
+TRIAL=$RUN/net-trial
+TAKEN=$RUN/net-taken # the last change dealt with (its trial id): applied and on trial, refused, or dropped at a start (con-net confirm looks there)
+seen=$RUN/console-sync.users # the users file as last written out (its checksum)
+seenr=$RUN/console-sync.root  # root's field in shadow as last written out
+seenp=$RUN/console-sync.ports # the port settings and defined systems as last made into listeners
+seenn=$RUN/console-sync.net   # the wanted network settings as last looked at
+seenu=$RUN/console-sync.uplink # "enrolled" or "not", as con-uplink was last made to match
+seent=$RUN/console-sync.tls   # the TLS pair as lighttpd last took it ("ls -lni")
+seentw=$RUN/console-sync.tls-new # the TLS pair as seen last round, while it changed
+web_restart=""                # restart or reload: what lighttpd is to do at the end of the round
+web_stamp=""                  # with restart: the crypto settings' look, and what is wrong with them
+web_why=""
+# now: seconds on the uptime clock, which stepping the wall clock (NTP) cannot move: the
+# network trial's deadline is kept on it.
+now() { if [ -n "${CON_NG_NOW:-}" ]; then echo "$CON_NG_NOW"; else cut -d. -f1 /proc/uptime; fi; }
+
+# num FILE: NUM, the number in FILE; 0, and false, when there is none (no file, one that a full
+# /run left empty, anything else in it). For what goes into $(( )): ash ends the whole script,
+# and with it the accounts' writing out and the network's rollback, on what is no number.
+num() {
+    NUM=$(head -c 24 "$1" 2> /dev/null)
+    case "$NUM" in '' | *[!0-9]* | 0?* | ???????????*) NUM=0; return 1 ;; esac
+}
+
+# A syslogd that hangs: log_watch; syslogd_pid and syslogd_end, for whoever stops one.
+SLLIB=${CON_NG_SYSLOGD_WATCH:-/usr/lib/con-ng/syslogd-watch}
+[ -r "$SLLIB" ] || SLLIB=${0%/*}/syslogd-watch # (run from the source tree)
+log_watch() { :; }
+syslogd_pid() { :; }
+syslogd_end() { sleep 0.2 2> /dev/null; }
+# shellcheck source=/dev/null
+[ ! -r "$SLLIB" ] || . "$SLLIB"
+
+# USB serial adapters: usb_serial, which loads their drivers and gives their ttys to the service.
+USBLIB=${CON_NG_USB_LIB:-/usr/lib/con-ng/usb-serial}
+[ -r "$USBLIB" ] || USBLIB=${0%/*}/usb-serial # (run from the source tree)
+usb_serial() { :; }
+# shellcheck source=/dev/null
+[ ! -r "$USBLIB" ] || . "$USBLIB"
+
+# The systems reached through a port of this unit: proxies, which keeps their two programs running, with
+# limits for a unit of 64 MB: 12 connections at once, 8 to one system or (while others are waiting) of one person, 4 MiB of data for each program.
+PROXYD_LIMITS="-max 12 -max-one 8 -max-person 8 -data 4"
+PROXYDIAL_LIMITS="-max 12 -max-one 8 -data 4"
+PROXYLIB=${CON_NG_PROXY_LIB:-/usr/lib/con-ng/proxies}
+[ -r "$PROXYLIB" ] || PROXYLIB=${0%/*}/proxies # (run from the source tree)
+proxies() { :; }
+proxies_due() { :; }
+proxies_stop() { :; }
+# shellcheck source=/dev/null
+[ ! -r "$PROXYLIB" ] || . "$PROXYLIB"
+
+# LLDP and CDP: announce, which sends them once a minute (this unit does not listen for them).
+ANLIB=${CON_NG_ANNOUNCE_LIB:-/usr/lib/con-ng/announce}
+[ -r "$ANLIB" ] || ANLIB=${0%/*}/announce # (run from the source tree)
+announce() { :; }
+announce_bye() { :; }
+announce_leaves() { :; }
+# shellcheck source=/dev/null
+[ ! -r "$ANLIB" ] || . "$ANLIB"
+announce_model() { # by its ports: IM4208, IM4216, IM4248
+    n=0
+    # shellcheck disable=SC2059 # the pattern is the format
+    while [ -e "$(printf "${PORTS:-/dev/ttyS%d}" $((${FIRST:-0} + n)))" ]; do n=$((n + 1)); done
+    an_model="Opengear IM42$([ $n -ge 10 ] || echo 0)$n"
+}
+
+# plain FILE: a plain file, not a link. Every file of the service's directory is checked so
+# before root reads it: a pipe or a link to something that blocks must not stop this loop.
+plain() { [ -f "$1" ] && [ ! -L "$1" ]; }
+# own FILE: plain, and with one name (link count 1): not a hard link the service's account
+# made to a file of root's, as S70console checks before chown.
+own() { plain "$1" && [ "$(stat -c %h "$1" 2> /dev/null)" = 1 ]; }
+
+# What can wait some seconds is done every fifth round (turn): this loop took a third of the CPU.
+round() {
+    users
+    proxies_due
+    port22
+    [ $((turn % 5)) != 0 ] || login_notice
+    ssh_crypto
+    proxies_due
+    tls_crypto
+    tls_pair
+    lighttpd_restart
+    proxies_due
+    listeners
+    proxies_due
+    network
+    proxies_due
+    [ $((turn % 5)) != 0 ] || ntp_alive
+    others_alive
+    log_watch
+    proxies_due
+    recovery
+    uplink
+    proxies_due
+    [ $((turn % 5)) != 0 ] || { inetd_alive; routes; uplink_room; }
+    turn=$((turn + 1))
+    update_helper
+    power_request
+    [ $((turn % 5)) != 1 ] || announce # (turn has gone up)
+    proxies_due
+    proxies
+    usb_serial
+}
+
+# update_helper: the web UI (the service, not root) asks what the flash holds, brings an image,
+# or has it written, by making a file in its own run-time folder: root's helper (con-consoled
+# update-helper) is started for that one thing, apart from this loop. It takes the request
+# from a socket, and con-flash does the work.
+update_helper() {
+    [ -f "$RUN/console/update.request" ] || return 0
+    rm -f "$RUN/console/update.request"
+    "$BIN" update-helper 2>&1 < /dev/null | logger -t console &
+}
+
+# power_request: the web UI (the service, not root) asks for a restart or a shutdown, by a file
+# in its own run-time folder: out of that folder first, where nobody can change it any more, then
+# con-power looks at it, does it or refuses, and answers.
+power_request() {
+    plain "$RUN/console/power.request" || return 0
+    mv -f "$RUN/console/power.request" "$RUN/power.asked" 2> /dev/null || return 0
+    "$POWER" asked > /dev/null 2>&1 < /dev/null &
+}
+turn=0
+
+# uplink: when the enrolment came or went since the last round, S70console uplink starts
+# or stops con-uplink to match (it finds them by their command lines).
+uplink() {
+    e=not
+    [ -f "$JOINED" ] && e=enrolled
+    [ ! -e "$RUN/mothership/leaving" ] || e=leaving # an administrator has the unit leave
+    [ "$e" != leaving ] && [ "$e" = "$(cat "$seenu" 2> /dev/null)" ] && return 0
+    echo "$e" > "$seenu"
+    "$S70CONSOLE" uplink > /dev/null 2>&1 < /dev/null
+    return 0
+}
+
+# uplink_room: con-uplink's directory is on the settings' flash, 2 MiB. What con-uplink keeps
+# there is under 200 KiB in 6 files (and one more while it writes one); its account may be
+# taken over, and has no other limit there than a file's size. Over 512 KiB, or 40 names, or
+# when it could not be looked at three times in a row (FILES does that, as that account; once may
+# be a busy flash, and the link may be the way to this unit), or with the flash nearly full,
+# S70console uplink-clean ends it; not again while the link is held down for it.
+uplink_room() {
+    [ -d "$UPSTATE" ] && [ ! -e "$RUN/uplink.held" ] || return 0
+    had=$("$FILES" -limit 3 look "$UPSTATE" 2> /dev/null)
+    case $? in
+    0) rm -f "$RUN/uplink.looks" ;;
+    1 | 3)
+        num "$RUN/uplink.looks"
+        looks=$((NUM + 1))
+        if [ $looks -lt 3 ]; then
+            echo $looks > "$RUN/uplink.looks"
+        else
+            rm -f "$RUN/uplink.looks"
+            "$S70CONSOLE" uplink-clean "it could not be looked at, 3 times in a row" > /dev/null 2>&1 < /dev/null
+        fi
+        return 0 ;;
+    *) return 0 ;; # it could not be begun: no memory, no program
+    esac
+    free=$(df -k "$UPSTATE" 2> /dev/null | awk 'NR > 1 && NF > 2 { v = $(NF - 2) } END { print v }')
+    if [ "${had%% *}" -gt 512 ]; then
+        "$S70CONSOLE" uplink-clean "${had%% *} KiB in it" > /dev/null 2>&1 < /dev/null
+    elif [ "${had##* }" -gt 40 ]; then
+        "$S70CONSOLE" uplink-clean "more than 40 files in it" > /dev/null 2>&1 < /dev/null
+    else
+        case "$free" in
+        "" | *[!0-9]*) ;;
+        *)
+            if [ "$free" -lt 256 ]; then
+                "$S70CONSOLE" uplink-clean > /dev/null 2>&1 < /dev/null
+            elif [ "$free" -ge 320 ]; then
+                rm -f "$RUN/uplink.room"
+            fi
+            ;;
+        esac
+    fi
+    return 0
+}
+
+# crypto_ok: crypto.json may be read: a plain file with one name, or nothing there (the
+# defaults). Otherwise that is logged once (until it changes).
+crypto_ok() {
+    c=$STATE/crypto.json
+    { [ ! -e "$c" ] && [ ! -L "$c" ]; } || own "$c" && return 0
+    st=$(ls -lni "$c" 2> /dev/null)
+    [ "$st" = "$(cat "$RUN/crypto-refused.stamp" 2> /dev/null)" ] && return 1
+    echo "$st" > "$RUN/crypto-refused.stamp"
+    logger -t console "the crypto settings are not a plain file with one name: not applied"
+    return 1
+}
+
+# The crypto settings are done in two steps, NAME sshd-crypto (ssh_crypto) and tls-crypto
+# (tls_crypto). RUN/NAME.stamp is crypto.json as it looked ("ls -lni" opens nothing) when the
+# step was done: written only then, so that a step that failed is not taken for done.
+# RUN/NAME.again is one that failed: when it is tried again and after what pause, and the
+# stamp it was for. RUN/NAME.failed says why the choice is not in force, for con-crypto show
+# and the web UI's Crypto panel: there as long as that is so.
+
+# settled NAME STAMP [WHY]: the step is done. WHY: it is not the choice that is in force, and
+# this one never will be.
+settled() {
+    echo "$2" > "$RUN/$1.stamp"
+    if [ -n "${3:-}" ]; then
+        echo "$3; save the choice again" > "$RUN/$1.failed"
+        rm -f "${RUN:?}/${1:?}.again"
+        return 0
+    fi
+    if [ -f "$RUN/$1.again" ]; then
+        case "$1" in
+        tls-crypto) logger -t web "lighttpd's crypto settings are in force now" ;;
+        *) logger -t console "the crypto settings' SSH lines are in force now" ;;
+        esac
+    fi
+    rm -f "${RUN:?}/${1:?}.again" "${RUN:?}/${1:?}.failed"
+}
+
+# again_of NAME: the step's RUN/NAME.again as again_at, again_pause, again_stamp.
+again_of() {
+    again_at=0
+    again_pause=0
+    again_stamp=none
+    [ -s "$RUN/$1.again" ] || return 0
+    { read -r again_at again_pause; IFS= read -r again_stamp; } < "$RUN/$1.again"
+    case "$again_at$again_pause" in '' | *[!0-9]*) again_at=0; again_pause=0 ;; esac
+}
+
+# postponed NAME STAMP TAG WHY: the step failed: tried again in 10 s, then after twice as long
+# each time, at most 640 s; the same reason for the same settings is logged once.
+postponed() {
+    again_of "$1"
+    [ "$again_stamp" = "$2" ] && [ "$again_pause" -ge 10 ] || again_pause=5
+    again_pause=$((again_pause * 2))
+    [ "$again_pause" -le 640 ] || again_pause=640
+    if [ "$again_stamp" != "$2" ] || [ "$4; the unit goes on trying" != "$(cat "$RUN/$1.failed" 2> /dev/null)" ]; then
+        logger -t "$3" "$4 (tried again)"
+    fi
+    at=$(($(now) + again_pause))
+    echo "$4; the unit goes on trying" > "$RUN/$1.failed"
+    printf '%s %s\n%s\n' "$at" "$again_pause" "$2" > "$RUN/$1.again"
+    [ -s "$RUN/$1.again" ] || hold=$at # RUN is full: at least this process waits
+}
+
+# due NAME STAMP: the step is not waiting for its pause to pass. Other settings do not wait.
+hold=0
+due() {
+    if [ "$hold" != 0 ]; then
+        [ "$(now)" -ge "$hold" ] || return 1
+        hold=0
+    fi
+    again_of "$1"
+    [ "$again_stamp" != "$2" ] || [ "$(now)" -ge "$again_at" ]
+}
+
+# ssh_taken STAMP, tls_taken STAMP: the step is done for crypto.json as it looks now. (No
+# crypto.json and nothing ever made of one: the servers' own configurations, the defaults.)
+ssh_taken() { [ -f "$RUN/sshd-crypto.conf" ] && [ "$1" = "$(cat "$RUN/sshd-crypto.stamp" 2> /dev/null)" ]; }
+tls_taken() {
+    [ "$1" = "$(cat "$RUN/tls-crypto.stamp" 2> /dev/null)" ] && { [ -f "$RUN/tls-crypto.stamp" ] || [ ! -f "$TLSCONF" ]; }
+}
+
+NOTPLAIN="the crypto settings are not a plain file with one name: not applied" # crypto_ok logs it
+
+# sshd_hup: sshd reads its configuration again. (Its pid file may be one that an sshd which died left behind, and
+# the number another program's by now, which a HUP would end.)
+sshd_hup() {
+    pid=$(head -c 16 "$SSHD_PID" 2> /dev/null)
+    case "$pid" in '' | *[!0-9]*) return 0 ;; esac
+    [ "$(cat "$PROC/$pid/comm" 2> /dev/null)" != sshd ] || "$KILL" -HUP "$pid" 2> /dev/null
+    return 0
+}
+
+# ssh_crypto: the SSH servers' key exchanges, ciphers and MACs as the Crypto panel chose them
+# (the SLC's ssh_crypto): the program writes the lines when crypto.json looks changed; both
+# servers include them before their own lines (the first value given wins). Both
+# configurations are checked with them (sshd -t): lines refused are taken back. Port 22's
+# sshd reads them again (HUP); the device ports' sshd -i take them at their next connection.
+ssh_crypto() {
+    stamp=$(ls -lni "$STATE/crypto.json" 2> /dev/null)
+    ssh_taken "$stamp" && [ ! -f "$RUN/sshd-crypto.again" ] && return 0
+    due sshd-crypto "$stamp" || return 0
+    crypto_ok || { [ -f "$RUN/sshd-crypto.conf" ] || : > "$RUN/sshd-crypto.conf"; settled sshd-crypto "$stamp" "$NOTPLAIN"; return 0; }
+    old=$(cat "$RUN/sshd-crypto.conf" 2> /dev/null)
+    if ! msg=$("$BIN" -state "$STATE" crypto-sshd "$RUN/sshd-crypto.conf" 2>&1); then
+        [ -f "$RUN/sshd-crypto.conf" ] || : > "$RUN/sshd-crypto.conf"
+        postponed sshd-crypto "$stamp" console "the crypto settings' SSH lines were not made: ${msg:-no message}"
+        return 0
+    fi
+    [ -n "$msg" ] && logger -t console "$msg"
+    [ -f "$RUN/sshd-crypto.conf" ] || : > "$RUN/sshd-crypto.conf"
+    [ "$old" = "$(cat "$RUN/sshd-crypto.conf" 2> /dev/null)" ] && { settled sshd-crypto "$stamp" "$msg"; return 0; }
+    for f in $SSHD_CONFIGS; do
+        if ! "$SSHD" -t -f "$f" > /dev/null 2>&1; then
+            printf '%s' "${old:+$old
+}" > "$RUN/sshd-crypto.conf" # empty if there were none: sshd's own lines
+            postponed sshd-crypto "$stamp" console "sshd refused the crypto settings' SSH lines: the ones before are kept"
+            return 0
+        fi
+    done
+    sshd_hup
+    settled sshd-crypto "$stamp" "$msg"
+    return 0
+}
+
+# tls_crypto [boot]: lighttpd's TLS as the Crypto panel chose it (ruling R4), when crypto.json
+# looks changed: the program writes the fragment (crypto-lighttpd); unchanged, nothing more.
+# Else it takes the place of the one before, lighttpd checks its whole configuration with it
+# (lighttpd -tt): refused, the one before is put back (none: lighttpd.conf's own settings)
+# and that is logged; taken, lighttpd is started again (S60lighttpd restart, apart from this
+# loop), but not at boot (S70console starts it again once the service is there). The step is
+# done when lighttpd was told: RUN/tls-crypto.owed is a fragment in place it was not told of
+# (should this program be killed in between).
+tls_crypto() {
+    stamp=$(ls -lni "$STATE/crypto.json" 2> /dev/null)
+    tls_taken "$stamp" && [ ! -f "$RUN/tls-crypto.again" ] && return 0
+    due tls-crypto "$stamp" || return 0
+    crypto_ok || { settled tls-crypto "$stamp" "$NOTPLAIN"; return 0; }
+    new=$TLSCONF.new
+    if ! msg=$( (umask 077 && mkdir -p "$RUN/tls") 2>&1 && rm -f "${TLSCONF:?}.new" "${TLSCONF:?}.old" 2>&1 &&
+        "$BIN" -state "$STATE" crypto-lighttpd "$new" 2>&1); then
+        rm -f "${TLSCONF:?}.new"
+        postponed tls-crypto "$stamp" web "lighttpd's crypto settings were not made: ${msg:-no message}"
+        return 0
+    fi
+    [ -n "$msg" ] && logger -t web "$msg"
+    [ -f "$new" ] || { settled tls-crypto "$stamp" "$msg"; return 0; }
+    if [ -f "$TLSCONF" ] && cmp -s "$new" "$TLSCONF"; then
+        rm -f "${TLSCONF:?}.new"
+        if [ ! -f "$RUN/tls-crypto.owed" ]; then
+            settled tls-crypto "$stamp" "$msg"
+            return 0
+        fi
+    else
+        : > "$RUN/tls-crypto.owed"
+        [ -f "$TLSCONF" ] && mv -f "$TLSCONF" "$TLSCONF.old"
+        mv -f "$new" "$TLSCONF"
+        if ! "$LIGHTTPD" -tt -f "$LIGHTTPD_CONF" > /dev/null 2>&1 < /dev/null; then
+            rm -f "${TLSCONF:?}"
+            [ -f "$TLSCONF.old" ] && mv -f "$TLSCONF.old" "$TLSCONF"
+            rm -f "${RUN:?}/tls-crypto.owed"
+            postponed tls-crypto "$stamp" web "lighttpd refused the crypto settings: the ones before are kept"
+            return 0
+        fi
+        rm -f "${TLSCONF:?}.old"
+    fi
+    if [ "${1:-}" = boot ]; then
+        rm -f "${RUN:?}/tls-crypto.owed"
+        settled tls-crypto "$stamp" "$msg"
+        return 0
+    fi
+    web_restart=restart
+    web_stamp=$stamp
+    web_why=$msg
+    return 0
+}
+
+# tls_pair [boot]: a TLS pair changed in the state (see the top), once it has stood still for a
+# round and is two plain files with one name each, is given to lighttpd (lighttpd_restart, once
+# a round). At boot the pair as it is is the one lighttpd has.
+tls_pair() {
+    st=$(ls -lni "$STATE/tls-key.pem" "$STATE/tls-cert.pem" 2> /dev/null)
+    if [ "${1:-}" = boot ]; then
+        echo "$st" > "$seent"
+        rm -f "$seentw"
+        return 0
+    fi
+    if [ "$st" = "$(cat "$seent" 2> /dev/null)" ]; then
+        rm -f "$seentw"
+        return 0
+    fi
+    if [ "$st" != "$(cat "$seentw" 2> /dev/null)" ]; then
+        echo "$st" > "$seentw" # still changing, perhaps: looked at again next round
+        return 0
+    fi
+    echo "$st" > "$seent"
+    rm -f "$seentw"
+    if own "$STATE/tls-key.pem" && own "$STATE/tls-cert.pem"; then
+        web_restart=${web_restart:-reload}
+    elif [ -n "$st" ]; then
+        logger -t web "the TLS pair is not plain files with one name each: lighttpd keeps the pair it has"
+    fi
+    return 0
+}
+
+# lighttpd_restart: lighttpd started again (S60lighttpd restart, apart from this loop) when
+# this round's crypto settings asked for it, or given its new TLS pair (reload).
+lighttpd_restart() {
+    [ -n "$web_restart" ] || return 0
+    what=$web_restart
+    web_restart=""
+    if [ -n "${CON_NG_SYNC_ONCE:-}" ]; then
+        "$S60LIGHTTPD" "$what" > /dev/null 2>&1 < /dev/null
+    else
+        "$S60LIGHTTPD" "$what" > /dev/null 2>&1 < /dev/null &
+    fi
+    if [ "$what" = restart ]; then # tls_crypto's
+        rm -f "${RUN:?}/tls-crypto.owed"
+        settled tls-crypto "$web_stamp" "$web_why"
+    fi
+    return 0
+}
+
+# net_apply SETTINGS: the files made from the settings (checked whole) and the unit brought
+# to them (net-apply). 1 only if they were refused (nothing changed; con-consoled's reason in
+# $why): once net-apply has run, the change is in force.
+net_apply() {
+    rm -rf "$RUN/net.new"
+    mkdir -p "$RUN/net.new"
+    if ! why=$("$BIN" -state "$STATE" network-files "$1" "$RUN/net.new" 2>&1); then
+        rm -rf "$RUN/net.new"
+        return 1
+    fi
+    # A socket that is switched off (net-apply takes its link down): its farewell first.
+    for port in eth0 eth1; do
+        ! grep -qx 'mode=off' "$RUN/net.new/$port" 2> /dev/null || grep -qx 'v6=auto\|v6=static' "$RUN/net.new/$port" || announce_leaves $port
+    done
+    "$NETAPPLY" "$RUN/net.new" > /dev/null 2>&1 < /dev/null
+    return 0
+}
+
+# factory_apply: the factory settings (net-apply factory) applied.
+factory_apply() {
+    rm -rf "$RUN/net.new"
+    mkdir -p "$RUN/net.new"
+    "$NETAPPLY" factory "$RUN/net.new" && "$NETAPPLY" "$RUN/net.new" > /dev/null 2>&1 < /dev/null
+}
+
+# good_apply: the good settings applied; refused, the factory settings. "" or, when the
+# good settings were refused, the words for that ("the good settings were refused (WHY), the
+# factory settings are applied").
+good_apply() {
+    if net_apply "$GOOD"; then
+        refused=""
+    else
+        refused="the good settings were refused ($why), the factory settings are applied"
+        factory_apply
+    fi
+}
+
+# undo WHAT: the change on trial undone (the trial already ended), logged as an ALERT: WHAT
+# and what was done.
+undo() {
+    good_apply
+    logger -t console -p user.warning "ALERT $1: ${refused:-undone}"
+}
+
+# trial_min: the minutes a change on trial waits to be confirmed: rollback_minutes in the good
+# settings (what was confirmed, never what the change itself sets); 2 when there are none or
+# the value is not one of 2, 4, 6, 8, 10.
+trial_min() {
+    m=$(sed -n 's/.*"rollback_minutes": *\([0-9]*\).*/\1/p' "$GOOD" 2> /dev/null | head -n 1)
+    case "$m" in 2 | 4 | 6 | 8 | 10) echo "$m" ;; *) echo 2 ;; esac
+}
+
+# trial_of FILE: the trial id written in a settings file ("" if none).
+trial_of() { sed -n 's/.*"trial": *"\([0-9A-Za-z]*\)".*/\1/p' "$1" 2> /dev/null | head -n 1; }
+
+# network: see the head of this file (W §5.1 steps 1 and 2).
+network() {
+    if [ -f "$TRIAL" ]; then
+        read -r id deadline < "$TRIAL"
+        case "$deadline" in '' | *[!0-9]*) deadline=0 ;; esac
+        t=$(now) # before the confirmation is looked for: one written in time is always seen (web_net_confirm relies on it)
+        if [ -n "$id" ] && own "$STATE/network.confirm" &&
+            [ "$(head -c 64 "$STATE/network.confirm" 2> /dev/null)" = "$id" ]; then
+            # What is kept is what was applied for this trial, root's own copy of it; a
+            # confirmation of anything else undoes the change.
+            if [ "$(trial_of "$NET/settings.json")" = "$id" ]; then
+                cp "$NET/settings.json" "$GOOD.new" && mv "$GOOD.new" "$GOOD"
+                rm -f "$TRIAL" # (after the good settings: no trial and not the good ones means undone)
+                logger -t console "the network change $id was confirmed"
+            else
+                rm -f "$TRIAL"
+                undo "the network change $id was confirmed, but the settings in force are not that change's"
+            fi
+            return 0
+        fi
+        if [ "$t" -ge "$deadline" ]; then
+            m=$(trial_min)
+            rm -f "$TRIAL"
+            undo "the network change $id was not confirmed in $m minutes"
+            return 0
+        fi
+    fi
+    w=$STATE/network.json
+    own "$w" || return 0
+    sum=$(cksum < "$w")
+    [ "$sum" = "$(cat "$seenn" 2> /dev/null)" ] && return 0
+    echo "$sum" > "$seenn"
+    id=$(trial_of "$w")
+    [ -n "$id" ] || return 0
+    [ "$id" = "$(trial_of "$GOOD")" ] && return 0 # confirmed already
+    if net_apply "$w"; then
+        echo "$id $(($(now) + $(trial_min) * 60))" > "$TRIAL"
+        logger -t console "the network change $id is applied, on trial for $(trial_min) minutes"
+    else
+        logger -t console "the network settings were not applied: $why"
+    fi
+    echo "$id" > "$TAKEN" # (after the trial: con-net confirm reads them the other way round)
+}
+
+# boot: at start, the good settings (the defaults with none; the factory settings if they
+# are refused); a change that was never confirmed is dropped, and the wanted settings as they
+# are now are not news to the rounds.
+boot() {
+    tls_crypto boot
+    tls_pair boot
+    rm -f "$TRIAL"
+    good_apply
+    [ -z "$refused" ] || logger -t console -p user.warning "ALERT at start: $refused"
+    if own "$STATE/network.json"; then cksum < "$STATE/network.json" > "$seenn"; else rm -f "$seenn"; fi
+    if own "$STATE/network.json"; then trial_of "$STATE/network.json" > "$TAKEN"; else rm -f "$TAKEN"; fi
+}
+
+# routes: the static routes ($NET/routes) looked at again, while there are any: net-routes says why.
+routes() {
+    [ -s "$NET/routes" ] || [ -s "$RUN/net-routes.added" ] || return 0
+    "$NETROUTES" "$NET/routes"
+}
+
+# ntp_alive: an ntpd that was started and has died is started again.
+ntp_alive() {
+    p=$(head -c 16 "$RUN/ntpd.pid" 2> /dev/null)
+    [ -n "$p" ] || return 0
+    [ "$(cat "$PROC/$p/comm" 2> /dev/null)" = ntpd ] && return 0
+    "$NETAPPLY" ntp > /dev/null 2>&1 < /dev/null
+}
+
+# dead PIDFILE NAME: the pid file names a process that is no running NAME, now and a second
+# later (one just started may not have its name yet). A program stopped on purpose has no pid
+# file. No program is started to find out, unless it looks dead.
+# KEY (NAME, or what tells its sockets apart) is not started again more often than every 30 s: a
+# service that ends at once takes memory, log lines and time from the rest of the round.
+dead() { gone "$1" "$2" && rested "${3:-$2}" && sleep "${CON_NG_LOOK_AGAIN:-1}" && gone "$1" "$2"; }
+gone() {
+    p=""
+    c=""
+    { read -r p < "$1"; } 2> /dev/null
+    [ -n "$p" ] || return 1
+    { read -r c < "$PROC/$p/comm"; } 2> /dev/null
+    [ "$c" != "$2" ]
+}
+
+# rested KEY: KEY was not started again in the last 30 s. started KEY [WHAT]: it is now
+# ($RUN/KEY.again; with /run full at least this process waits), and that is logged.
+# tried KEY: the same, without the word in the log.
+alive_hold=0
+rested() {
+    t=$(now)
+    [ "$t" -ge "$alive_hold" ] || return 1
+    ! num "$RUN/$1.again" || [ $((t - NUM)) -ge 30 ]
+}
+tried() {
+    now 2> /dev/null > "$RUN/$1.again"
+    num "$RUN/$1.again" || alive_hold=$(($(now) + 30))
+}
+started() {
+    tried "$1"
+    logger -t console "${2:-$1} had ended: started again"
+}
+
+# sshd_lost: S50sshd started sshd ($RUN/sshd.started, which its stop takes away), and there has been
+# no pid file for 5 s, seen in two rounds or more. sshd takes it away while it reads its settings
+# again (HUP), and is gone for good if that fails.
+sshd_since=""
+sshd_lost() {
+    if [ ! -f "$RUN/sshd.started" ] || [ -s "$SSHD_PID" ]; then sshd_since=""; return 1; fi
+    [ -n "$sshd_since" ] || { sshd_since=$(now); return 1; }
+    [ $(($(now) - sshd_since)) -ge 5 ] && rested sshd
+}
+
+syslogd_again() { "$NETAPPLY" syslog > /dev/null 2>&1 < /dev/null; }
+
+# others_alive: sshd (port 22), the sockets' DHCP clients and servers, syslogd and klogd.
+others_alive() {
+    if dead "$SYSLOGD_PID" syslogd; then
+        syslogd_again
+        started syslogd
+    fi
+    if dead "$KLOGD_PID" klogd; then
+        "$S02KLOGD" start > /dev/null 2>&1 < /dev/null
+        started klogd
+    fi
+    for i in eth0 eth1; do
+        if dead "$RUN/udhcpc.$i.pid" udhcpc "dhcp-$i" || dead "$RUN/udhcpd-$i.pid" udhcpd "dhcp-$i"; then
+            started "dhcp-$i" "$i: the DHCP client or server"
+            "$NETAPPLY" dhcp "$i" > /dev/null 2>&1 < /dev/null
+        fi
+    done
+    if dead "$SSHD_PID" sshd || sshd_lost; then
+        tried sshd # (S50sshd says why it starts none)
+        ! "$S50SSHD" again > /dev/null 2>&1 < /dev/null || logger -t console "sshd had ended: started again"
+    fi
+    return 0
+}
+
+# inetd_alive: inetd (SSH to the ports), once S70console has started it. It has no pid file.
+inetd_alive() {
+    [ -f "$RUN/inetd.started" ] || return 0
+    "$PIDOF" inetd > /dev/null 2>&1 && return 0
+    rested inetd || return 0
+    started inetd
+    "$INETD" -R 600 "$RUN/inetd.conf" > /dev/null 2>&1 < /dev/null
+}
+
+# recovery: recovery-store started, when it does not run (the name in /proc: no program is
+# started for this look), the drive is in use, and the settings are not those it ended for
+# (off: RUN/recovery/idle). Not more often than every 5th round: one that ends at once.
+rwait=0
+recovery() {
+    [ "$rwait" -le 0 ] || rwait=$((rwait - 1))
+    [ -e "$RUN/usb/up" ] && own "$STATE/recovery.json" || return 0
+    p="" c=""
+    read -r p 2> /dev/null < "$RUN/recovery/pid"
+    case "$p" in '' | *[!0-9]*) ;; *) read -r c 2> /dev/null < "$PROC/$p/comm" ;; esac
+    [ "$c" != recovery-store ] && [ "$rwait" = 0 ] || return 0
+    [ "$(ls -lni "$STATE/recovery.json" 2> /dev/null)" != "$(cat "$RUN/recovery/idle" 2> /dev/null)" ] || return 0
+    rwait=5
+    "$RSTORE" run > /dev/null 2>&1 < /dev/null &
+}
+
+# listeners: the port settings, the USB consoles and the defined systems (each may have SSH
+# through the unit) as last made into listeners; any changed, they are made again. A unit whose
+# ports were never set has no ports.json: the others count all the same.
+listeners() {
+    sum=""
+    for f in ports.json usb-consoles.json systems.json; do
+        plain "$STATE/$f" && sum="$sum $f $(cksum < "$STATE/$f")"
+    done
+    [ -n "$sum" ] || [ -f "$seenp" ] || return 0
+    [ "$sum" = "$(cat "$seenp" 2> /dev/null)" ] && return 0
+    echo "$sum" > "$seenp"
+    if why=$("$BIN" -state "$STATE" -ports "$PORTS" -first "$FIRST" listeners "$RUN/inetd.conf" "$RUN/ssh-ports" 2>&1); then
+        "$KILLALL" -HUP inetd 2> /dev/null
+    else
+        logger -t console "the SSH listeners were not made from the port settings: $why"
+    fi
+    return 0
+}
+
+# rootfield: root's password field in the accounts written out. On the Opengear root is the
+# console service's user root: its hash is the store's ("*" while it must be changed). If
+# someone changes it another way (passwd as root), the accounts are written out again
+# within a round, which puts the store's back: con-users passwd root sets it.
+rootfield() { sed -n 's/^root:\([^:]*\):.*/\1/p' "$RUN/accounts/shadow" 2> /dev/null; }
+
+# port22: the unit's own SSH takes the administrators' passwords when the SSH passwords
+# switch is on (the accounts are written with it). sshd_config includes the line written
+# here; sshd, the one in the pid file (never the device ports' sshd -i), is told to read
+# its configuration again when it changes.
+port22() {
+    line="PasswordAuthentication no"
+    [ "$(head -c 8 "$RUN/accounts/ssh-passwords" 2> /dev/null)" = yes ] && line="PasswordAuthentication yes"
+    [ "$line" = "$(cat "$RUN/sshd-passwords.conf" 2> /dev/null)" ] && return 0
+    echo "$line" > "$RUN/sshd-passwords.conf.new" && mv "$RUN/sshd-passwords.conf.new" "$RUN/sshd-passwords.conf"
+    sshd_hup
+    return 0
+}
+
+# login_notice: the login notice (the service's notice.txt) as root's own file,
+# $RUN/notice: SSH sends it before the password (Banner, port 22 and the device ports) and
+# the console port's getty shows it before its login prompt (getty_issue's copy). The
+# program makes the copy (notice-copy): it reads only a plain file with one name and checks the text again.
+# Done when the file looks changed ("ls -lni" opens nothing).
+login_notice() {
+    stamp=$(ls -lni "$STATE/notice.txt" 2> /dev/null)
+    [ -f "$RUN/notice" ] && [ -f "$RUN/issue" ] && [ "$stamp" = "$(cat "$RUN/notice.stamp" 2> /dev/null)" ] && return 0
+    echo "$stamp" > "$RUN/notice.stamp"
+    "$BIN" -state "$STATE" notice-copy "$RUN/notice" > /dev/null 2>&1 || logger -t console "the login notice could not be copied"
+    getty_issue
+    return 0
+}
+
+# getty_issue: the copy of $RUN/notice the console port's getty shows before its login prompt
+# (-f $RUN/issue, in the inittab). BusyBox getty reads "\" and "%" there as its own codes
+# (libbb/login.c, print_login_issue), each taking the character after it; doubled, each
+# stands for itself, so that the notice appears as it was written. Written whole (a getty may
+# read it at any moment).
+getty_issue() {
+    [ -f "$RUN/notice" ] || return 0
+    sed 's/\\/\\\\/g; s/%/%%/g' "$RUN/notice" > "$RUN/issue.new" && mv "$RUN/issue.new" "$RUN/issue"
+}
+
+# accounts_now: "NAME:UID:wheel|-:COMMENT" for each console user (uid 2000 and up) in the
+# accounts as written out. The comment says who it is, for a user that mothership gave.
+accounts_now() {
+    w=$(sed -n 's/^wheel:[^:]*:[^:]*://p' "$RUN/accounts/group" 2> /dev/null)
+    awk -F: -v w=",$w," '$3 >= 2000 { print $1 ":" $3 ":" (index(w, "," $1 ",") ? "wheel" : "-") ":" $5 }' "$RUN/accounts/passwd" 2> /dev/null
+}
+
+# lost BEFORE: every process ends that runs (real or effective uid) as one of those in BEFORE
+# (accounts_now as it was) who are gone from the accounts, whose name is another person's now
+# (another uid, or another comment), or who were in wheel and are not now: a shell opened before
+# keeps the groups it was started with, wheel among them. However many are gone, the
+# same few programs run: 1000 users can go at once, from mothership. A process may start another
+# while it is looked for, so it is looked again until none is left, three times at most.
+lost() {
+    gone=$({ echo "$1"; echo "=="; accounts_now; } | awk -F: '
+        $0 == "==" { after = 1; next }
+        after { uid[$1] = $2; wheel[$1] = $3; who[$1] = $4; next }
+        $2 >= 2000 { n++; line[n] = $0 }
+        END {
+            for (i = 1; i <= n; i++) {
+                split(line[i], f, ":")
+                if (!(f[1] in uid) || uid[f[1]] != f[2] || who[f[1]] != f[4]) print f[2], f[1], "removed"
+                else if (f[3] == "wheel" && wheel[f[1]] != "wheel") print f[2], f[1], "no longer an administrator (or a password to change)"
+            }
+        }')
+    [ -n "$gone" ] || return 0
+    ended=""
+    for look in 1 2 3; do
+        found=$({ echo "$gone"; echo "=="; cat "$PROC"/[0-9]*/status 2> /dev/null; } | awk '
+            $0 == "==" { procs = 1; next }
+            !procs { gone[$1] = 1; next }
+            /^State:/ { dead = ($2 == "Z" || $2 == "X") }
+            /^Pid:/ { pid = $2 }
+            /^Uid:/ {
+                u = ($2 in gone) ? $2 : $3
+                if (pid > 1 && !dead && u >= 2000 && (u in gone)) print pid, u
+                pid = 0
+            }')
+        [ -n "$found" ] || break
+        while read -r p u; do # still theirs: the number may be another process's by now
+            ids=""
+            { while read -r k real eff ids; do [ "$k" != Uid: ] || { ids=" $real $eff "; break; }; done < "$PROC/$p/status"; } 2> /dev/null
+            case "$ids" in *" $u "*) "$KILL" -KILL "$p" 2> /dev/null ;; esac
+        done << EOF
+$found
+EOF
+        ended="$ended$found
+"
+    done
+    [ -n "$ended" ] || return 0
+    { echo "$gone"; echo "=="; echo "$ended"; } | awk '
+        $0 == "==" { pids = 1; next }
+        !pids { if (!($1 in text)) { uid[++n] = $1; text[$1] = substr($0, length($1) + 2) }; next }
+        NF == 2 && !($1 in seen) { seen[$1] = 1; count[$2]++ }
+        END { for (i = 1; i <= n; i++) if (count[uid[i]]) print text[uid[i]] ": " count[uid[i]] " of their processes ended" }' |
+        logger -t console # a message for each line
+}
+
+users() {
+    plain "$STATE/users.json" || return 0
+    # (with the list of logins refused for now, con-usb's: "x" if it cannot be read; what the device
+    # account's line is made from; the SSH keys from an LDAP directory, which the service leaves in
+    # memory whenever they change, with who has none by the setting, aaa.json; and the users that
+    # mothership gave, the service's pushed/users.json in memory, there or not)
+    sum="$( { cat "$STATE/users.json"; if [ -e "$RUN/logins-refused" ]; then cat "$RUN/logins-refused" 2> /dev/null || echo x; fi; } | cksum) $(ls -lni "$STATE/recovery.json" "$STATE/aaa.json" "$RUN/console/ldap-keys.json" "$RUN/pushed/users.json" 2> /dev/null)"
+    if [ "$sum" = "$(cat "$seen" 2> /dev/null)" ]; then
+        if [ "$(rootfield)" != "$(cat "$seenr" 2> /dev/null)" ]; then
+            logger -t console "root's password was changed outside the console service: put back (con-users passwd root sets it)"
+        else
+            num "$RUN/console-sync.ldap-at" || return 0
+            [ $(($(now) - NUM)) -ge 300 ] || return 0
+        fi
+    elif [ -e "$seen" ]; then
+        rm -f "$RUN/console-sync.ldap" "$RUN/console-sync.ldap-at"
+    fi
+    echo "$sum" > "$seen"
+    before=$(accounts_now)
+    if why=$("$BIN" -state "$STATE" -accounts-out "$RUN/accounts" accounts 2>&1); then
+        lost "$before"
+        # The keys from LDAP that could not be read just now would be missing until something changes: three
+        # more rounds try it, then one every 5 minutes. It is said once.
+        case "$why" in
+        *"SSH keys from LDAP: none could be read"*)
+            num "$RUN/console-sync.ldap"
+            [ "$NUM" = 0 ] || why=""
+            if [ "$NUM" -lt 3 ]; then
+                echo $((NUM + 1)) > "$RUN/console-sync.ldap"
+                rm -f "$seen"
+            else
+                now > "$RUN/console-sync.ldap-at"
+            fi ;;
+        *) rm -f "$RUN/console-sync.ldap" "$RUN/console-sync.ldap-at" ;;
+        esac
+        [ -z "$why" ] || logger -t console "$why"
+    else
+        logger -t console "the users were not written out as system accounts: $why"
+    fi
+    # Whatever was written replaces the image's own accounts.
+    [ -s "$RUN/accounts/shadow" ] && { mountpoint -q "$ACCOUNTS_MNT" || mount --bind "$RUN/accounts" "$ACCOUNTS_MNT"; }
+    # Whatever happened, root's line as it is now is the one to keep: a failed write is not
+    # tried again every round.
+    rootfield > "$seenr"
+}
+
+# syncing: another console-sync runs (its loop; S70console stop removes the pid file only when
+# the last round has ended).
+syncing() {
+    p=""
+    c=""
+    { read -r p < "$RUN/console-sync.pid"; } 2> /dev/null
+    [ -n "$p" ] && { read -r c < "$PROC/$p/comm"; } 2> /dev/null
+    [ "$c" = console-sync ]
+}
+
+if [ "${1:-}" = crypto ]; then
+    # con-crypto default: the running console-sync does it at its next round, which is waited
+    # for; without one (the console service stopped, or being stopped) it is done here. What
+    # is not in force then is said.
+    waited=0
+    while syncing; do
+        stamp=$(ls -lni "$STATE/crypto.json" 2> /dev/null)
+        ssh_taken "$stamp" && tls_taken "$stamp" && break
+        again_of sshd-crypto
+        [ "$again_stamp" != "$stamp" ] || break
+        again_of tls-crypto
+        [ "$again_stamp" != "$stamp" ] || break
+        if [ "$waited" -ge "${CON_NG_CRYPTO_WAIT:-60}" ]; then
+            echo "con-crypto: not taken by the console service within $waited s (see the log, tags console and web)" >&2
+            exit 1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    if ! syncing; then
+        mkdir -p "$RUN"
+        rm -f "${RUN:?}/sshd-crypto.again" "${RUN:?}/tls-crypto.again"
+        CON_NG_SYNC_ONCE=yes
+        ssh_crypto
+        tls_crypto
+        lighttpd_restart
+    fi
+    cat "$RUN/tls-crypto.failed" "$RUN/sshd-crypto.failed" 2> /dev/null | sed 's/^/con-crypto: not in force: /' >&2
+    [ ! -s "$RUN/tls-crypto.failed" ] && [ ! -s "$RUN/sshd-crypto.failed" ]
+    exit
+fi
+if [ "${1:-}" = boot ]; then
+    mkdir -p "$RUN"
+    boot
+    exit 0
+fi
+if [ "${1:-}" = proxies-stop ]; then # S70console stop, once the service has closed what was open
+    proxies_stop
+    exit 0
+fi
+if [ "${1:-}" = bye ]; then # S70console stop, once the loop has ended: the switch forgets the unit
+    announce_bye
+    exit 0
+fi
+if [ -n "${CON_NG_SYNC_ONCE:-}" ]; then
+    round
+    exit 0
+fi
+# Stopped (S70console stop leaves console.stopped), it ends between rounds: never between
+# taking a socket down and bringing it up again.
+# No trap: after a signal that a trap has caught, BusyBox 1.38's ash never comes back from
+# "read" (nor do its subshells; tests/test_trap_read.sh).
+rm -f "$seenu" # the first round makes con-uplink match the enrolment, whatever was seen before
+while [ ! -e "$RUN/console.stopped" ]; do
+    round
+    [ ! -e "$RUN/console.stopped" ] || exit 0
+    sleep 1
+    proxies_due
+    sleep 1
+done

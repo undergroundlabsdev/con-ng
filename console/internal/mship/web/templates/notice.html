@@ -1,0 +1,15 @@
+{{template "head" "Login notice"}}
+<body class="admin">
+{{template "top" .}}
+<main>
+<nav class="tabs2"><a href="/tags">Tags</a> <a href="/notice" class="on">Login notice</a></nav>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<h2>Login notice</h2>
+<p class="dim">The text shown on the login page, before the name and the password: who may use this system, and that its use is recorded. {{if .Set}}Save it blank to have none.{{else}}There is no login notice.{{end}} Plain letters, digits and punctuation only, at most {{.MaxLen}} bytes and {{.MaxLines}} lines.</p>
+<form method="post" action="/notice">
+<label>Notice <textarea class="notice" name="notice" rows="12" cols="80" maxlength="{{.MaxLen}}" spellcheck="true">{{.Notice}}</textarea></label>
+<button type="submit">Save</button>
+</form>
+</main>
+</body>
+</html>

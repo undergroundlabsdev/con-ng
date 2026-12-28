@@ -1,0 +1,1496 @@
+# The Go con-consoled (GOARCH=386) run step by step, umask 022, from a fresh $T.
+# act ... (put PATH MODE Q, rm PATH, symlink TARGET PATH, link OLD NEW, mkdir PATH MODE,
+# chmod PATH MODE) / run Q... (the arguments) / stdin Q (or stdinrep Q N Q: Q N times, then Q) / exit N / stderr Q (Go's usage
+# text is <USAGE>) / file PATH MODE Q | masked PATH MODE Q (crypt hashes as HASH) | nofile PATH / end
+act	mkdir $T/state 0700
+act	mkdir $T/base 0755
+act	put $T/base/passwd 0644 "root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+act	put $T/base/group 0644 "root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+act	put $T/base/shadow 0600 "root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"alice"
+stdin	"secret one\n"
+exit	0
+stderr	"alice is new: an administrator (the first user)\npassword set for alice\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+masked	$T/root.hash	0600	"$6$rounds=2500$pFxLwr/F7qJ1yv5z$M/Pu2.XT2tSmNZeVep1AtTL25E1H9Q03wRM3Hb7/g4lVqYU8H9vzuhZetDnqPhMXQYSGwqFHA4snUcQjB7vQI.\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"bob"
+stdin	"pw two\r\n"
+exit	0
+stderr	"bob is new: an ordinary user with all serial ports (change: con-users ports)\npassword set for bob\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"bob"
+stdin	""
+exit	1
+stderr	"new password for bob\ncon-users: no password given\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"carol"
+stdin	"\n"
+exit	1
+stderr	"carol is new: an ordinary user with all serial ports (change: con-users ports)\ncon-users: the password is empty\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"carol"
+stdin	"no newline"
+exit	0
+stderr	"carol is new: an ordinary user with all serial ports (change: con-users ports)\npassword set for carol\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"carol"
+stdin	"first\nsecond\n"
+exit	0
+stderr	"new password for carol\npassword set for carol\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ncarol:x:2002:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ncarol:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"sshd"
+stdin	"x\n"
+exit	1
+stderr	"con-users: \"sshd\" is one of the unit's own accounts and cannot be a user\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"root"
+stdin	"x\n"
+exit	1
+stderr	"con-users: \"root\" is one of the unit's own accounts and cannot be a user\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"sshd"
+stdin	"\n"
+exit	1
+stderr	"con-users: the password is empty\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"Bad"
+stdin	"x\n"
+exit	1
+stderr	"con-users: \"Bad\" cannot be a user name (lower-case letters, digits, _ and -, starting with a letter or _, at most 32)\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"Bad"
+stdin	""
+exit	1
+stderr	"con-users: no password given\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"dave"
+stdin	"ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\n"
+exit	1
+stderr	"dave is new: an ordinary user with all serial ports (change: con-users ports)\ncon-users: the password is too long\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"dave"
+stdin	"pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\n"
+exit	0
+stderr	"dave is new: an ordinary user with all serial ports (change: con-users ports)\npassword set for dave\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"keys"	"alice"
+stdin	"# a comment\n\n   ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x  \r\n  # another\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUm\t \n"
+exit	0
+stderr	"2 key(s) set for alice\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ncarol:x:2002:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ncarol:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+file	$T/out/keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUm\n"
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"keys"	"alice"
+stdin	"ssh-rsa AAAA x\n"
+exit	1
+stderr	"con-users: an SSH key must be of type ssh-ed25519 (the only one the unit takes), without options; this one starts \"ssh-rsa\"\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ncarol:x:2002:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ncarol:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+file	$T/out/keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUm\n"
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"keys"	"alice"
+stdin	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\nnot a key\n"
+exit	1
+stderr	"con-users: an SSH key must be of type ssh-ed25519 (the only one the unit takes), without options; this one starts \"not\"\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"keys"	"alice"
+stdin	"ssh-ed25519\tAAAA\n"
+exit	1
+stderr	"con-users: an SSH key line holds a control character\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"keys"	"alice"
+stdin	"\u00a0ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\u00a0\n"
+exit	0
+stderr	"1 key(s) set for alice\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ncarol:x:2002:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ncarol:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+file	$T/out/keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"keys"	"alice"
+stdinrep	"x"	65535	"\n"
+exit	1
+stderr	"con-users: an SSH key line is the key type, the key, and perhaps a comment\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"keys"	"alice"
+stdinrep	"x"	65536	"\n"
+exit	1
+stderr	"con-users: bufio.Scanner: token too long\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"keys"	"alice"
+stdinrep	"x"	65535	"\r\n"
+exit	1
+stderr	"con-users: bufio.Scanner: token too long\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"keys"	"alice"
+stdinrep	"x"	65535	""
+exit	1
+stderr	"con-users: an SSH key line is the key type, the key, and perhaps a comment\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"keys"	"alice"
+stdinrep	"x"	65536	""
+exit	1
+stderr	"con-users: bufio.Scanner: token too long\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"keys"	"nobody"
+stdin	""
+exit	1
+stderr	"con-users: no user \"nobody\"\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"keys"	"nobody"
+stdin	"bad\n"
+exit	1
+stderr	"con-users: no user \"nobody\"\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"keys"	"bob"
+stdin	""
+exit	0
+stderr	"0 key(s) set for bob\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ncarol:x:2002:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ncarol:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+file	$T/out/keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"role"	"bob"	"admin"
+stdin	""
+exit	0
+stderr	"bob is now an administrator\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/bin/sh\ncarol:x:2002:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice,bob\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ncarol:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+file	$T/out/keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"role"	"bob"	"user"
+stdin	""
+exit	0
+stderr	"bob is now an ordinary user\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ncarol:x:2002:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ncarol:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+file	$T/out/keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"role"	"bob"	"boss"
+stdin	""
+exit	1
+stderr	"con-users: unknown role \"boss\" (admin or user)\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"role"	"nobody"	"boss"
+stdin	""
+exit	1
+stderr	"con-users: unknown role \"boss\" (admin or user)\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"role"	"nobody"	"user"
+stdin	""
+exit	1
+stderr	"con-users: no user \"nobody\"\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"role"	"alice"	"user"
+stdin	""
+exit	1
+stderr	"con-users: alice is the last administrator and stays one\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"role"	"alice"	"admin"
+stdin	""
+exit	0
+stderr	"alice is now an administrator\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ncarol:x:2002:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ncarol:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+file	$T/out/keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"deluser"	"nobody"
+stdin	""
+exit	1
+stderr	"con-users: no user \"nobody\"\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"deluser"	"alice"
+stdin	""
+exit	1
+stderr	"con-users: alice is the last administrator and is kept\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"deluser"	"carol"
+stdin	""
+exit	0
+stderr	"user carol removed\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+file	$T/out/keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"deluser"	"bob"
+stdin	""
+exit	0
+stderr	"user bob removed\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+file	$T/out/keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"bob"
+stdin	"back\n"
+exit	0
+stderr	"bob is new: an ordinary user with all serial ports (change: con-users ports)\npassword set for bob\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2000:1001:console user:/var/empty:/bin/sh\nbob:x:2004:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+file	$T/out/keys/alice	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\n"
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"role"	"bob"	"admin"
+stdin	""
+exit	0
+stderr	"bob is now an administrator\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"deluser"	"alice"
+stdin	""
+exit	0
+stderr	"user alice removed\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nbob:x:2004:1001:console user:/var/empty:/bin/sh\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,bob\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nbob:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"deluser"	"bob"
+stdin	""
+exit	1
+stderr	"con-users: bob is the last administrator and is kept\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"alice"
+stdin	"again\n"
+exit	0
+stderr	"alice is new: an ordinary user with all serial ports (change: con-users ports)\npassword set for alice\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2005:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\nbob:x:2004:1001:console user:/var/empty:/bin/sh\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,bob\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"role"	"alice"	"admin"
+stdin	""
+exit	0
+stderr	"alice is now an administrator\n"
+end
+act	put $T/root.hash 0600 "junk\n"
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	0
+stderr	"root's password hash $T/root.hash held no hash: another random password was made\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2005:1001:console user:/var/empty:/bin/sh\nbob:x:2004:1001:console user:/var/empty:/bin/sh\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice,bob\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+masked	$T/root.hash	0600	"$6$rounds=2500$KCgxKcuJyKayQLUM$LegsOgrIEnSLhlTzEgt1U5P9AWTcDfj6Un62eBcHJcQ3e8Y9XNzikE1WGMSWa5qk1cv2ptogR0mvzm1DUzzCl/\n"
+end
+act	put $T/root.hash 0600 ""
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	0
+stderr	"root's password hash $T/root.hash held no hash: another random password was made\n"
+masked	$T/root.hash	0600	"$6$rounds=2500$Mpp5n69qcVR01jTz$gFhC6idb2rYmFHEt3OKNvN3.KEUZzT.5irHbcjzVRDb1Yum1o4UmcwXpvzA.kVD4e7PJYcr.bDFiWQ0QhW/Ue.\n"
+end
+act	put $T/root.hash 0600 "  $5$s$abc  \n"
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	0
+stderr	""
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2005:1001:console user:/var/empty:/bin/sh\nbob:x:2004:1001:console user:/var/empty:/bin/sh\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice,bob\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+file	$T/root.hash	0600	"  $5$s$abc  \n"
+end
+act	rm $T/root.hash
+act	put $T/other 0600 "$6$a$b\n"
+act	symlink $T/other $T/root.hash
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	0
+stderr	"root's password hash $T/root.hash cannot be used ($T/root.hash: too many levels of symbolic links (not a plain file?)): root takes no password\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2005:1001:console user:/var/empty:/bin/sh\nbob:x:2004:1001:console user:/var/empty:/bin/sh\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice,bob\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+act	rm $T/root.hash
+act	mkdir $T/root.hash 0700
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	0
+stderr	"root's password hash $T/root.hash cannot be used ($T/root.hash is not a plain file): root takes no password\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2005:1001:console user:/var/empty:/bin/sh\nbob:x:2004:1001:console user:/var/empty:/bin/sh\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice,bob\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+act	rm $T/root.hash
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	""	"accounts"
+stdin	""
+exit	0
+stderr	""
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2005:1001:console user:/var/empty:/bin/sh\nbob:x:2004:1001:console user:/var/empty:/bin/sh\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice,bob\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"accounts"
+stdin	""
+exit	1
+stderr	"con-consoled: accounts: say where with -accounts-out DIR\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	""	"accounts"
+stdin	""
+exit	1
+stderr	"con-consoled: accounts: say where with -accounts-out DIR\n"
+end
+run	"-state"	"$T/state"	"role"	"alice"	"admin"
+stdin	""
+exit	0
+stderr	"alice is now an administrator\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"	"x"
+stdin	""
+exit	1
+stderr	"con-consoled: unknown command \"accounts x\" (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"
+stdin	""
+exit	1
+stderr	"con-users: unknown command \"passwd\" (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"a"	"b"
+stdin	""
+exit	1
+stderr	"con-users: unknown command \"passwd a b\" (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"frobnicate"	"a b"	"c"
+stdin	""
+exit	1
+stderr	"con-consoled: unknown command \"frobnicate a b c\" (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)\n"
+end
+act	put $T/base/group 0644 "wheel:x:10:\n"
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"alice"
+stdin	"x\n"
+exit	1
+stderr	"new password for alice\npassword set for alice\ncon-users: the system accounts were not written: the unit has no group \"console\"\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2005:1001:console user:/var/empty:/bin/sh\nbob:x:2004:1001:console user:/var/empty:/bin/sh\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice,bob\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+act	put $T/base/group 0644 "root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\n"
+act	rm $T/base/shadow
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	1
+stderr	"con-consoled: the system accounts were not written: open $T/base/shadow: no such file or directory\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nalice:x:2005:1001:console user:/var/empty:/bin/sh\nbob:x:2004:1001:console user:/var/empty:/bin/sh\ndave:x:2003:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,alice,bob\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\nalice:HASH::0:99999:7:::\nbob:HASH::0:99999:7:::\ndave:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+act	put $T/base/shadow 0600 "root:*:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+act	chmod $T/state/users.json 0644
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	1
+stderr	"con-consoled: $T/state/users.json can be read by others (mode 0644): it holds password hashes; want 0600 (written out with no users)\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+file	$T/out/ssh-passwords	0644	"no\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"alice"
+stdin	"x\n"
+exit	1
+stderr	"con-users: $T/state/users.json can be read by others (mode 0644): it holds password hashes; want 0600\n"
+end
+act	chmod $T/state/users.json 0600
+act	put $T/state/users.json 0600 "{"
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	1
+stderr	"con-consoled: $T/state/users.json: unexpected end of JSON input (written out with no users)\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+file	$T/out/ssh-passwords	0644	"no\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+act	put $T/state/users.json 0600 "{\"users\":[],\"no_ssh_passwords\":true}\n"
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	0
+stderr	""
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\n"
+file	$T/out/ssh-passwords	0644	"no\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"zed"
+stdin	"z\n"
+exit	0
+stderr	"zed is new: an administrator (the first user)\npassword set for zed\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nzed:x:2000:1001:console user:/var/empty:/bin/sh\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,zed\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nzed:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"no\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+nofile	$T/out/keys/zed
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"yan"
+stdin	"y\n"
+exit	0
+stderr	"yan is new: an ordinary user with all serial ports (change: con-users ports)\npassword set for yan\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nyan:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\nzed:x:2000:1001:console user:/var/empty:/bin/sh\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,zed\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nyan:HASH::0:99999:7:::\nzed:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"no\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/nope"	"role"	"a"	"user"
+stdin	""
+exit	1
+stderr	"con-users: the state directory: stat $T/nope: no such file or directory\n"
+end
+act	mkdir $T/open 0755
+run	"-state"	"$T/open"	"role"	"a"	"user"
+stdin	""
+exit	1
+stderr	"con-users: $T/open has mode 0755: it holds the TLS key and the users, and must be 0700\n"
+end
+act	mkdir $T/g 0710
+run	"-state"	"$T/g"	"passwd"	"a"
+stdin	"x\n"
+exit	1
+stderr	"con-users: $T/g has mode 0710: it holds the TLS key and the users, and must be 0700\n"
+end
+act	put $T/plain 0600 ""
+run	"-state"	"$T/plain"	"accounts"
+stdin	""
+exit	1
+stderr	"con-consoled: $T/plain is not a directory\n"
+end
+act	symlink $T/state $T/link
+run	"-state"	"$T/link"	"role"	"zed"	"user"
+stdin	""
+exit	1
+stderr	"con-users: zed is the last administrator and stays one\n"
+end
+run	"-state"	"$T/state"	"notice-copy"	"$T/run/notice"
+stdin	""
+exit	1
+stderr	"con-consoled: open $T/run/.notice-3022229030: no such file or directory\n"
+end
+act	mkdir $T/run 0755
+run	"-state"	"$T/state"	"notice-copy"	"$T/run/notice"
+stdin	""
+exit	0
+stderr	""
+file	$T/run/notice	0644	""
+end
+act	put $T/state/notice.txt 0600 "Private.  \r\n\r\n"
+run	"-state"	"$T/state"	"notice-copy"	"$T/run/notice"
+stdin	""
+exit	0
+stderr	""
+file	$T/run/notice	0644	"Private.\n"
+end
+act	put $T/state/notice.txt 0600 "bad \x1b[2J"
+run	"-state"	"$T/state"	"notice-copy"	"$T/run/notice"
+stdin	""
+exit	0
+stderr	""
+file	$T/run/notice	0644	""
+end
+act	put $T/state/notice.txt 0600 "NOTICE: This is a private system, for the use of authorized users only.\nActivity on this system is monitored and recorded. By logging in you consent\nto this monitoring. Unauthorized access or use is prohibited and may lead to\ndisciplinary action and to civil and criminal penalties.\n"
+run	"-state"	"$T/state"	"notice-copy"	"$T/run/notice"
+stdin	""
+exit	0
+stderr	""
+file	$T/run/notice	0644	"NOTICE: This is a private system, for the use of authorized users only.\nActivity on this system is monitored and recorded. By logging in you consent\nto this monitoring. Unauthorized access or use is prohibited and may lead to\ndisciplinary action and to civil and criminal penalties.\n"
+end
+act	link $T/state/notice.txt $T/hard
+run	"-state"	"$T/state"	"notice-copy"	"$T/run/notice"
+stdin	""
+exit	0
+stderr	""
+file	$T/run/notice	0644	""
+end
+act	rm $T/hard
+act	rm $T/state/notice.txt
+act	put $T/secret 0600 "secret\n"
+act	symlink $T/secret $T/state/notice.txt
+run	"-state"	"$T/state"	"notice-copy"	"$T/run/notice"
+stdin	""
+exit	0
+stderr	""
+file	$T/run/notice	0644	""
+end
+act	rm $T/state/notice.txt
+act	mkdir $T/state/notice.txt 0700
+run	"-state"	"$T/state"	"notice-copy"	"$T/run/notice"
+stdin	""
+exit	0
+stderr	""
+file	$T/run/notice	0644	""
+end
+act	rm $T/state/notice.txt
+act	put $T/state/notice.txt 0600 "a\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\n"
+run	"-state"	"$T/state"	"notice-copy"	"$T/run/notice"
+stdin	""
+exit	0
+stderr	""
+file	$T/run/notice	0644	""
+end
+act	rm $T/run/notice
+act	mkdir $T/run/notice 0755
+run	"-state"	"$T/state"	"notice-copy"	"$T/run/notice"
+stdin	""
+exit	1
+stderr	"con-consoled: rename $T/run/.notice-1436301685 $T/run/notice: file exists\n"
+end
+run	"-state"	"$T/state"	"notice-copy"
+stdin	""
+exit	1
+stderr	"con-consoled: unknown command \"notice-copy\" (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)\n"
+end
+run	"-state"	"$T/state"	"listeners"	"$T/run/inetd.conf"	"$T/run/ssh-ports"
+stdin	""
+exit	1
+stderr	"con-consoled: listeners: say where the ports are with -ports PATTERN\n"
+end
+run	"-state"	"$T/state"	"-ports"	"$T/tty"	"listeners"	"$T/run/inetd.conf"	"$T/run/ssh-ports"
+stdin	""
+exit	1
+stderr	"con-consoled: listeners: say where the ports are with -ports PATTERN\n"
+end
+run	"-state"	"$T/state"	"-ports"	"$T/tty%d%d"	"listeners"	"$T/run/inetd.conf"	"$T/run/ssh-ports"
+stdin	""
+exit	1
+stderr	"con-consoled: listeners: say where the ports are with -ports PATTERN\n"
+end
+run	"-state"	"$T/state"	"-ports"	"$T/tty%d"	"listeners"	"$T/run/inetd.conf"	"$T/run/ssh-ports"
+stdin	""
+exit	0
+stderr	""
+file	$T/run/inetd.conf	0644	"# SSH to the device ports: made by con-consoled listeners from the port settings.\n"
+file	$T/run/ssh-ports	0644	""
+end
+act	put $T/tty0 0600 ""
+act	put $T/tty1 0600 ""
+act	put $T/tty2 0600 ""
+act	put $T/tty4 0600 ""
+run	"-state"	"$T/state"	"-ports"	"$T/tty%d"	"listeners"	"$T/run/inetd.conf"	"$T/run/ssh-ports"
+stdin	""
+exit	0
+stderr	""
+file	$T/run/inetd.conf	0644	"# SSH to the device ports: made by con-consoled listeners from the port settings.\n3001\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 1\n3002\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 2\n3003\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 3\n"
+file	$T/run/ssh-ports	0644	"0BB9\n0BBA\n0BBB\n"
+end
+act	put $T/state/ports.json 0600 "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":2222},{\"n\":2,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_off\":true},{\"n\":5,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":4000}]}\n"
+run	"-state"	"$T/state"	"-ports"	"$T/tty%d"	"listeners"	"$T/run/inetd.conf"	"$T/run/ssh-ports"
+stdin	""
+exit	0
+stderr	""
+file	$T/run/inetd.conf	0644	"# SSH to the device ports: made by con-consoled listeners from the port settings.\n2222\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 1\n3003\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 3\n"
+file	$T/run/ssh-ports	0644	"08AE\n0BBB\n"
+end
+act	put $T/state/ports.json 0600 "{\"ports\":[{\"n\":1,\"line\":{\"baud\":9600,\"data_bits\":8,\"parity\":\"N\",\"stop_bits\":1},\"ssh_port\":22}]}\n"
+run	"-state"	"$T/state"	"-ports"	"$T/tty%d"	"listeners"	"$T/run/inetd.conf"	"$T/run/ssh-ports"
+stdin	""
+exit	1
+stderr	"con-consoled: $T/state/ports.json: port 1: TCP port 22 is the unit's own SSH\n"
+file	$T/run/inetd.conf	0644	"# SSH to the device ports: made by con-consoled listeners from the port settings.\n2222\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 1\n3003\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 3\n"
+file	$T/run/ssh-ports	0644	"08AE\n0BBB\n"
+end
+act	put $T/state/ports.json 0644 "{}\n"
+run	"-state"	"$T/state"	"-ports"	"$T/tty%d"	"listeners"	"$T/run/inetd.conf"	"$T/run/ssh-ports"
+stdin	""
+exit	1
+stderr	"con-consoled: $T/state/ports.json can be read by others (mode 0644); want 0600\n"
+end
+act	rm $T/state/ports.json
+run	"-state"	"$T/state"	"-ports"	"$T/tty%d"	"listeners"	"$T/run/inetd.conf"	"$T/nodir/ssh-ports"
+stdin	""
+exit	1
+stderr	"con-consoled: open $T/nodir/.new-97067218: no such file or directory\n"
+file	$T/run/inetd.conf	0644	"# SSH to the device ports: made by con-consoled listeners from the port settings.\n2222\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 1\n3003\tstream\ttcp6\tnowait\troot\t/usr/lib/con-ng/ssh-gate\tssh-gate 3\n"
+end
+run	"-state"	"$T/state"	"-ports"	"$T/tty%d"	"listeners"	"$T/run/inetd.conf"
+stdin	""
+exit	1
+stderr	"con-consoled: unknown command \"listeners $T/run/inetd.conf\" (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)\n"
+end
+run
+stdin	""
+exit	2
+stderr	"<USAGE>"
+end
+run	"accounts"
+stdin	""
+exit	2
+stderr	"<USAGE>"
+end
+run	"-state"	""	"accounts"
+stdin	""
+exit	2
+stderr	"<USAGE>"
+end
+run	"-x"
+stdin	""
+exit	2
+stderr	"flag provided but not defined: -x\n<USAGE>"
+end
+run	"-state"	"$T/state"	"-nope=1"	"accounts"
+stdin	""
+exit	2
+stderr	"flag provided but not defined: -nope\n<USAGE>"
+end
+run	"-h"
+stdin	""
+exit	0
+stderr	"<USAGE>"
+end
+run	"-help"
+stdin	""
+exit	0
+stderr	"<USAGE>"
+end
+run	"--help"
+stdin	""
+exit	0
+stderr	"<USAGE>"
+end
+run	"-h=1"
+stdin	""
+exit	0
+stderr	"<USAGE>"
+end
+run	"-state"
+stdin	""
+exit	2
+stderr	"flag needs an argument: -state\n<USAGE>"
+end
+run	"--state"
+stdin	""
+exit	2
+stderr	"flag needs an argument: -state\n<USAGE>"
+end
+run	"-state"	"$T/state"	"-logs-max"	"abc"	"accounts"
+stdin	""
+exit	2
+stderr	"invalid value \"abc\" for flag -logs-max: parse error\n<USAGE>"
+end
+run	"-state"	"$T/state"	"-logs-max="	"accounts"
+stdin	""
+exit	2
+stderr	"invalid value \"\" for flag -logs-max: parse error\n<USAGE>"
+end
+run	"-state"	"$T/state"	"-logs-max"	"3000000000"	"accounts"
+stdin	""
+exit	2
+stderr	"invalid value \"3000000000\" for flag -logs-max: value out of range\n<USAGE>"
+end
+run	"-state"	"$T/state"	"-logs-max"	"-2147483649"	"accounts"
+stdin	""
+exit	2
+stderr	"invalid value \"-2147483649\" for flag -logs-max: value out of range\n<USAGE>"
+end
+run	"-state"	"$T/state"	"-logs-max"	"0x1_0"	"role"	"zed"	"user"
+stdin	""
+exit	1
+stderr	"con-users: zed is the last administrator and stays one\n"
+end
+run	"-state"	"$T/state"	"-logs-max"	"0x_10"	"role"	"zed"	"user"
+stdin	""
+exit	1
+stderr	"con-users: zed is the last administrator and stays one\n"
+end
+run	"-state"	"$T/state"	"-logs-max"	"1__0"	"role"	"zed"	"user"
+stdin	""
+exit	2
+stderr	"invalid value \"1__0\" for flag -logs-max: parse error\n<USAGE>"
+end
+run	"-state"	"$T/state"	"-logs-max"	"08"	"role"	"zed"	"user"
+stdin	""
+exit	2
+stderr	"invalid value \"08\" for flag -logs-max: parse error\n<USAGE>"
+end
+run	"-state"	"$T/state"	"-logs-max"	"0o17"	"role"	"zed"	"user"
+stdin	""
+exit	1
+stderr	"con-users: zed is the last administrator and stays one\n"
+end
+run	"-state"	"$T/state"	"-logs-max"	"0b102"	"role"	"zed"	"user"
+stdin	""
+exit	2
+stderr	"invalid value \"0b102\" for flag -logs-max: parse error\n<USAGE>"
+end
+run	"-state"	"$T/state"	"-logs-max"	"0x"	"role"	"zed"	"user"
+stdin	""
+exit	2
+stderr	"invalid value \"0x\" for flag -logs-max: parse error\n<USAGE>"
+end
+run	"-state"	"$T/state"	"-logs-max"	"+5"	"role"	"zed"	"user"
+stdin	""
+exit	1
+stderr	"con-users: zed is the last administrator and stays one\n"
+end
+run	"-state"	"$T/state"	"-logs-max"	"-0x80000000"	"role"	"zed"	"user"
+stdin	""
+exit	1
+stderr	"con-users: zed is the last administrator and stays one\n"
+end
+run	"-state"	"$T/state"	"-logs-max"	"0xffffffffff"	"role"	"zed"	"user"
+stdin	""
+exit	2
+stderr	"invalid value \"0xffffffffff\" for flag -logs-max: value out of range\n<USAGE>"
+end
+run	"-state"	"$T/state"	"-logs-max"	"99999999999999999999x"	"role"	"zed"	"user"
+stdin	""
+exit	2
+stderr	"invalid value \"99999999999999999999x\" for flag -logs-max: value out of range\n<USAGE>"
+end
+run	"---state"	"$T/state"
+stdin	""
+exit	2
+stderr	"bad flag syntax: ---state\n<USAGE>"
+end
+run	"-=x"
+stdin	""
+exit	2
+stderr	"bad flag syntax: -=x\n<USAGE>"
+end
+run	"--=x"
+stdin	""
+exit	2
+stderr	"bad flag syntax: --=x\n<USAGE>"
+end
+run	"-"	"accounts"
+stdin	""
+exit	2
+stderr	"<USAGE>"
+end
+run	"--state=$T/state"	"--"	"-x"	"y"
+stdin	""
+exit	1
+stderr	"con-consoled: unknown command \"-x y\" (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)\n"
+end
+run	"-state=$T/state"	"role"	"-x"	"user"
+stdin	""
+exit	1
+stderr	"con-users: no user \"-x\"\n"
+end
+run	"-state"	"$T/state"	"--"	"role"	"zed"	"user"
+stdin	""
+exit	1
+stderr	"con-users: zed is the last administrator and stays one\n"
+end
+run	"-state"	"$T/state"	"-group"	"nogroup"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	1
+stderr	"con-consoled: the system accounts were not written: the unit has no group \"nogroup\"\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nyan:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\nzed:x:2000:1001:console user:/var/empty:/bin/sh\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,zed\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nyan:HASH::0:99999:7:::\nzed:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"no\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-user"	"u"	"-logs"	"/x"	"-attach-socket"	"a"	"-pam-socket"	"p"	"role"	"zed"	"user"
+stdin	""
+exit	1
+stderr	"con-users: zed is the last administrator and stays one\n"
+end
+run	"-state"	"$T/state"	"tftp"
+stdin	""
+exit	1
+stderr	"con-tftp: usage: con-tftp status | on | off | listen [eth0] [eth1] | listen off | cap MIB | slow on|off | upload on|off | sftp on|off | sftp-password | sftp-keys < FILE | sftp-keys off | list | rm NAME | add NAME < FILE\n"
+nofile	$T/state/recovery.json
+end
+run	"-state"	"$T/state"	"tftp"	"status"
+stdin	""
+exit	0
+stderr	"recovery TFTP: off\nnetwork sockets: none\nsize: 256 MiB\nslow clients: on\nupload: off\nsftp and scp: off (no password, 0 SSH keys)\nno store: the log card is not mounted\n"
+nofile	$T/state/recovery.json
+end
+run	"-state"	"$T/state"	"tftp"	"nonsense"
+stdin	""
+exit	1
+stderr	"con-tftp: usage: con-tftp status | on | off | listen [eth0] [eth1] | listen off | cap MIB | slow on|off | upload on|off | sftp on|off | sftp-password | sftp-keys < FILE | sftp-keys off | list | rm NAME | add NAME < FILE\n"
+nofile	$T/state/recovery.json
+end
+run	"-state"	"$T/state"	"tftp"	"on"	"x"
+stdin	""
+exit	1
+stderr	"con-tftp: usage: con-tftp status | on | off | listen [eth0] [eth1] | listen off | cap MIB | slow on|off | upload on|off | sftp on|off | sftp-password | sftp-keys < FILE | sftp-keys off | list | rm NAME | add NAME < FILE\n"
+nofile	$T/state/recovery.json
+end
+run	"-state"	"$T/state"	"tftp"	"listen"	"eth0"	"eth1"
+stdin	""
+exit	0
+stderr	"listening on eth0, eth1\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": false,\n  \"listen\": [\n    \"eth0\",\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 256,\n  \"slow_clients\": true,\n  \"tftp_upload\": false,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"status"
+stdin	""
+exit	0
+stderr	"recovery TFTP: off\nnetwork sockets: eth0, eth1\nsize: 256 MiB\nslow clients: on\nupload: off\nsftp and scp: off (no password, 0 SSH keys)\nno store: the log card is not mounted\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": false,\n  \"listen\": [\n    \"eth0\",\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 256,\n  \"slow_clients\": true,\n  \"tftp_upload\": false,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"listen"	"eth2"
+stdin	""
+exit	1
+stderr	"con-tftp: \"eth2\" is not a network socket ([eth0 eth1])\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": false,\n  \"listen\": [\n    \"eth0\",\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 256,\n  \"slow_clients\": true,\n  \"tftp_upload\": false,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"listen"	"eth0"	"eth0"
+stdin	""
+exit	1
+stderr	"con-tftp: \"eth0\" is listed twice\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": false,\n  \"listen\": [\n    \"eth0\",\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 256,\n  \"slow_clients\": true,\n  \"tftp_upload\": false,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"listen"
+stdin	""
+exit	0
+stderr	"network sockets: eth0, eth1\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": false,\n  \"listen\": [\n    \"eth0\",\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 256,\n  \"slow_clients\": true,\n  \"tftp_upload\": false,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"listen"	"eth1"
+stdin	""
+exit	0
+stderr	"listening on eth1\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": false,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 256,\n  \"slow_clients\": true,\n  \"tftp_upload\": false,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"cap"	"64"
+stdin	""
+exit	0
+stderr	"size 64 MiB\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": false,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": true,\n  \"tftp_upload\": false,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"cap"	"x"
+stdin	""
+exit	1
+stderr	"con-tftp: the size is a number of MiB, not \"x\"\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": false,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": true,\n  \"tftp_upload\": false,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"cap"	"0"
+stdin	""
+exit	1
+stderr	"con-tftp: the size is 16 to 4096 MiB, not 0\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": false,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": true,\n  \"tftp_upload\": false,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"cap"	"5000"
+stdin	""
+exit	1
+stderr	"con-tftp: the size is 16 to 4096 MiB, not 5000\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": false,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": true,\n  \"tftp_upload\": false,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"cap"
+stdin	""
+exit	1
+stderr	"con-tftp: usage: con-tftp status | on | off | listen [eth0] [eth1] | listen off | cap MIB | slow on|off | upload on|off | sftp on|off | sftp-password | sftp-keys < FILE | sftp-keys off | list | rm NAME | add NAME < FILE\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": false,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": true,\n  \"tftp_upload\": false,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"on"
+stdin	""
+exit	0
+stderr	"on\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": true,\n  \"tftp_upload\": false,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"slow"	"off"
+stdin	""
+exit	0
+stderr	"slow clients off\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": false,\n  \"tftp_upload\": false,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"upload"	"on"
+stdin	""
+exit	0
+stderr	"upload on\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": false,\n  \"tftp_upload\": true,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"upload"	"maybe"
+stdin	""
+exit	1
+stderr	"con-tftp: usage: con-tftp status | on | off | listen [eth0] [eth1] | listen off | cap MIB | slow on|off | upload on|off | sftp on|off | sftp-password | sftp-keys < FILE | sftp-keys off | list | rm NAME | add NAME < FILE\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": false,\n  \"tftp_upload\": true,\n  \"sftp_enabled\": false\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"sftp"	"on"
+stdin	""
+exit	0
+stderr	"sftp on\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": false,\n  \"tftp_upload\": true,\n  \"sftp_enabled\": true\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"sftp-keys"
+stdin	"# none\n\n  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMk dev \r\n"
+exit	0
+stderr	"the device account's SSH keys set (1)\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": false,\n  \"tftp_upload\": true,\n  \"sftp_enabled\": true,\n  \"sftp_keys\": [\n    \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMk dev\"\n  ]\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"sftp-keys"
+stdin	"nonsense\n"
+exit	1
+stderr	"con-tftp: an SSH key line is the key type, the key, and perhaps a comment\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": false,\n  \"tftp_upload\": true,\n  \"sftp_enabled\": true,\n  \"sftp_keys\": [\n    \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMk dev\"\n  ]\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"sftp-password"
+stdin	"short\nshort\n"
+exit	1
+stderr	"con-tftp: the password is 8 to 128 characters\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": false,\n  \"tftp_upload\": true,\n  \"sftp_enabled\": true,\n  \"sftp_keys\": [\n    \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMk dev\"\n  ]\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"sftp-password"
+stdin	"long enough\nlong enougj\n"
+exit	1
+stderr	"con-tftp: the two do not match\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": false,\n  \"tftp_upload\": true,\n  \"sftp_enabled\": true,\n  \"sftp_keys\": [\n    \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMk dev\"\n  ]\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"sftp-password"
+stdin	"only one line\n"
+exit	1
+stderr	"con-tftp: give the password twice, on two lines\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": false,\n  \"tftp_upload\": true,\n  \"sftp_enabled\": true,\n  \"sftp_keys\": [\n    \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMk dev\"\n  ]\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"sftp-password"
+stdin	""
+exit	1
+stderr	"con-tftp: give the password twice, on two lines\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": false,\n  \"tftp_upload\": true,\n  \"sftp_enabled\": true,\n  \"sftp_keys\": [\n    \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMk dev\"\n  ]\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"list"
+stdin	""
+exit	1
+stderr	"con-tftp: no store: the log card is not mounted\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": false,\n  \"tftp_upload\": true,\n  \"sftp_enabled\": true,\n  \"sftp_keys\": [\n    \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMk dev\"\n  ]\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"rm"	"x"
+stdin	""
+exit	1
+stderr	"con-tftp: no store: the log card is not mounted\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": false,\n  \"tftp_upload\": true,\n  \"sftp_enabled\": true,\n  \"sftp_keys\": [\n    \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMk dev\"\n  ]\n}\n"
+end
+run	"-state"	"$T/state"	"tftp"	"add"	"x"
+stdin	"x"
+exit	1
+stderr	"con-tftp: no store: the log card is not mounted\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": false,\n  \"tftp_upload\": true,\n  \"sftp_enabled\": true,\n  \"sftp_keys\": [\n    \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMk dev\"\n  ]\n}\n"
+end
+run	"-state"	"$T/state"	"recovery-env"
+stdin	""
+exit	0
+stderr	"ENABLED=1\nCAP_MIB=64\nIFACES=\"eth1\"\nSLOW=0\nUPLOAD=1\nSFTP=1\n"
+end
+run	"-state"	"$T/state"	"recovery-env"	"x"
+stdin	""
+exit	1
+stderr	"con-consoled: unknown command \"recovery-env x\" (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	0
+stderr	""
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nrecovery:x:1990:1990:recovery TFTP store:/files:/bin/con-recovery-shell\nyan:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\nzed:x:2000:1001:console user:/var/empty:/bin/sh\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,zed\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nrecovery:*::0:99999:7:::\nyan:HASH::0:99999:7:::\nzed:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"no\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+file	$T/out/keys/recovery	0644	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMk dev\n"
+end
+run	"-state"	"$T/state"	"tftp"	"sftp"	"off"
+stdin	""
+exit	0
+stderr	"sftp off\n"
+file	$T/state/recovery.json	0600	"{\n  \"enabled\": true,\n  \"listen\": [\n    \"eth1\"\n  ],\n  \"size_cap_mib\": 64,\n  \"slow_clients\": false,\n  \"tftp_upload\": true,\n  \"sftp_enabled\": false,\n  \"sftp_keys\": [\n    \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMk dev\"\n  ]\n}\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	0
+stderr	""
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nyan:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\nzed:x:2000:1001:console user:/var/empty:/bin/sh\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,zed\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nyan:HASH::0:99999:7:::\nzed:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"no\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+nofile	$T/out/keys/recovery
+end
+act	put $T/state/recovery.json 0600 "{}"
+run	"-state"	"$T/state"	"recovery-env"
+stdin	""
+exit	1
+stderr	"con-consoled: $T/state/recovery.json: the size is 16 to 4096 MiB, not 0\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	0
+stderr	"no recovery account: $T/state/recovery.json: the size is 16 to 4096 MiB, not 0\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nyan:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\nzed:x:2000:1001:console user:/var/empty:/bin/sh\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,zed\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nyan:HASH::0:99999:7:::\nzed:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"no\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"tftp"	"on"
+stdin	""
+exit	1
+stderr	"con-tftp: $T/state/recovery.json: the size is 16 to 4096 MiB, not 0\n"
+file	$T/state/recovery.json	0600	"{}"
+end
+act	rm $T/state/recovery.json
+run	"-state"	"$T/state"	"recovery-env"
+stdin	""
+exit	0
+stderr	"ENABLED=0\nCAP_MIB=256\nIFACES=\"\"\nSLOW=1\nUPLOAD=0\nSFTP=0\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"recovery"
+stdin	"x\n"
+exit	1
+stderr	"con-users: \"recovery\" is one of the unit's own accounts and cannot be a user\n"
+end
+act	put $T/state/recovery.json 0600 "{\"size_cap_mib\":16,\"sftp_enabled\":true,\"sftp_hash\":\"$6$rounds=2500$def$uvw\"}"
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	0
+stderr	""
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nrecovery:x:1990:1990:recovery TFTP store:/files:/bin/con-recovery-shell\nyan:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\nzed:x:2000:1001:console user:/var/empty:/bin/sh\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,zed\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nrecovery:HASH::0:99999:7:::\nyan:HASH::0:99999:7:::\nzed:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"no\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"tftp"	"status"
+stdin	""
+exit	0
+stderr	"recovery TFTP: off\nnetwork sockets: none\nsize: 16 MiB\nslow clients: off\nupload: off\nsftp and scp: on (password set, 0 SSH keys)\nno store: the log card is not mounted\n"
+file	$T/state/recovery.json	0600	"{\"size_cap_mib\":16,\"sftp_enabled\":true,\"sftp_hash\":\"$6$rounds=2500$def$uvw\"}"
+end
+act	put $T/state/users.json 0600 "{\"users\":[{\"name\":\"amy\",\"hash\":\"$6$rounds=2500$abc$xyz\",\"role\":\"admin\",\"uid\":2000},{\"name\":\"consoled\",\"hash\":\"$6$rounds=2500$def$uvw\",\"role\":\"user\",\"uid\":2001},{\"name\":\"sshd\",\"hash\":\"$6$rounds=2500$def$uvw\",\"role\":\"admin\",\"uid\":2002}],\"next_uid\":2003}"
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"accounts"
+stdin	""
+exit	0
+stderr	"user \"consoled\" has the name of one of the unit's own accounts and cannot log in by SSH or at the serial console, only to the web UI: make a user with another name in its place, then delete this one\nuser \"sshd\" has the name of one of the unit's own accounts and cannot log in by SSH or at the serial console, only to the web UI: make a user with another name in its place, then delete this one\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nrecovery:x:1990:1990:recovery TFTP store:/files:/bin/con-recovery-shell\namy:x:2000:1001:console user:/var/empty:/bin/sh\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,amy\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nrecovery:HASH::0:99999:7:::\namy:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"deluser"	"amy"
+stdin	""
+exit	1
+stderr	"con-users: amy is the last administrator who can log in by SSH and at the serial console and is kept (sshd has the name of one of the unit's own accounts)\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"role"	"amy"	"user"
+stdin	""
+exit	1
+stderr	"con-users: amy is the last administrator who can log in by SSH and at the serial console and stays one (sshd has the name of one of the unit's own accounts)\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"deluser"	"sshd"
+stdin	""
+exit	0
+stderr	"user sshd removed\nuser \"consoled\" has the name of one of the unit's own accounts and cannot log in by SSH or at the serial console, only to the web UI: make a user with another name in its place, then delete this one\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nrecovery:x:1990:1990:recovery TFTP store:/files:/bin/con-recovery-shell\namy:x:2000:1001:console user:/var/empty:/bin/sh\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,amy\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nrecovery:HASH::0:99999:7:::\namy:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"deluser"	"consoled"
+stdin	""
+exit	0
+stderr	"user consoled removed\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nrecovery:x:1990:1990:recovery TFTP store:/files:/bin/con-recovery-shell\namy:x:2000:1001:console user:/var/empty:/bin/sh\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,amy\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nrecovery:HASH::0:99999:7:::\namy:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"deluser"	"amy"
+stdin	""
+exit	1
+stderr	"con-users: amy is the last administrator and is kept\n"
+end
+act	rm $T/state/users.json
+run	"-state"	"$T/state"	"list"
+stdin	""
+exit	0
+stderr	"no users\n"
+end
+act	put $T/state/users.json 0600 "{\"users\":[{\"name\":\"amy\",\"hash\":\"$6$rounds=2500$abc$xyz\",\"role\":\"admin\",\"uid\":2000},{\"name\":\"bartholomew\",\"hash\":\"$6$rounds=2500$def$uvw\",\"role\":\"user\",\"uid\":2001,\"ports\":[1,2,3,7],\"watch\":[5],\"manage\":[9,10],\"systems\":{\"101\":\"use\",\"116\":\"watch\"},\"must_change\":true},{\"name\":\"cy\",\"hash\":\"$6$rounds=2500$def$uvw\",\"role\":\"user\",\"uid\":2002,\"ports\":[],\"keys\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh a@x\"]}],\"next_uid\":2003}"
+run	"-state"	"$T/state"	"list"
+stdin	""
+exit	0
+stderr	"amy          administrator  ports all; no keys\nbartholomew  ordinary user  ports 1-3,7; watch 5; manage 9-10; NET-A use; NET-P watch; no keys; must change the password\ncy           ordinary user  ports none; 1 key\n"
+end
+run	"-state"	"$T/state"	"list"	"x"
+stdin	""
+exit	1
+stderr	"con-users: unknown command \"list x\" (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)\n"
+end
+run	"-state"	"$T/state"	"ports"
+stdin	""
+exit	1
+stderr	"con-users: unknown command \"ports\" (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"
+stdin	""
+exit	0
+stderr	"cy: ports none\n"
+end
+run	"-state"	"$T/state"	"ports"	"amy"
+stdin	""
+exit	0
+stderr	"amy: ports all\n"
+end
+run	"-state"	"$T/state"	"ports"	"nobody"
+stdin	""
+exit	1
+stderr	"con-users: no user \"nobody\"\n"
+end
+run	"-state"	"$T/state"	"ports"	"nobody"	"all"
+stdin	""
+exit	1
+stderr	"con-users: no user \"nobody\"\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	"1-4,9"
+stdin	""
+exit	0
+stderr	"cy: ports 1-4,9\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	"9,1-4,2"
+stdin	""
+exit	0
+stderr	"cy: ports 1-4,9\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	"all"
+stdin	""
+exit	0
+stderr	"cy: ports all\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	"none"
+stdin	""
+exit	0
+stderr	"cy: ports none\n"
+end
+run	"-state"	"$T/state"	"ports"	"amy"	"3"
+stdin	""
+exit	0
+stderr	"amy: ports all\nan administrator has all ports, whatever is set here\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	"0"
+stdin	""
+exit	1
+stderr	"con-users: \"0\" is not a list of ports: all, none, or numbers such as 1-4,9\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	"4-2"
+stdin	""
+exit	1
+stderr	"con-users: \"4-2\" is not a list of ports: all, none, or numbers such as 1-4,9\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	"01"
+stdin	""
+exit	1
+stderr	"con-users: \"01\" is not a list of ports: all, none, or numbers such as 1-4,9\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	"49"
+stdin	""
+exit	1
+stderr	"con-users: \"49\" is not a list of ports: all, none, or numbers such as 1-4,9\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	"1,"
+stdin	""
+exit	1
+stderr	"con-users: \"1,\" is not a list of ports: all, none, or numbers such as 1-4,9\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	""
+stdin	""
+exit	1
+stderr	"con-users: \"\" is not a list of ports: all, none, or numbers such as 1-4,9\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	"1, 2"
+stdin	""
+exit	1
+stderr	"con-users: \"1, 2\" is not a list of ports: all, none, or numbers such as 1-4,9\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	"1-2-3"
+stdin	""
+exit	1
+stderr	"con-users: \"1-2-3\" is not a list of ports: all, none, or numbers such as 1-4,9\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	"1"	"2"
+stdin	""
+exit	1
+stderr	"con-users: unknown command \"ports cy 1 2\" (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	"48"
+stdin	""
+exit	0
+stderr	"cy: ports 48\n"
+end
+run	"-state"	"$T/state"	"ports"	"cy"	"1-48"
+stdin	""
+exit	0
+stderr	"cy: ports all\n"
+end
+run	"-state"	"$T/state"	"list"
+stdin	""
+exit	0
+stderr	"amy          administrator  ports all; no keys\nbartholomew  ordinary user  ports 1-3,7; watch 5; manage 9-10; NET-A use; NET-P watch; no keys; must change the password\ncy           ordinary user  ports all; 1 key\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"keys"	"cy"	"off"
+stdin	""
+exit	0
+stderr	"0 key(s) set for cy\n"
+file	$T/out/passwd	0644	"root:x:0:0:root:/root:/bin/sh\nsshd:x:100:101:SSH privilege separation:/var/empty:/bin/false\nconsoled:x:1000:1001::/:/bin/false\nrecovery:x:1990:1990:recovery TFTP store:/files:/bin/con-recovery-shell\namy:x:2000:1001:console user:/var/empty:/bin/sh\nbartholomew:x:2001:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\ncy:x:2002:1001:console user:/var/empty:/usr/lib/con-ng/ports-shell\n"
+file	$T/out/group	0644	"root:x:0:\nwheel:x:10:root,amy\ndialout:x:18:consoled\nsshd:x:101:\nconsole:x:1001:\nrecovery:x:1990:consoled\n"
+masked	$T/out/shadow	0600	"root:HASH:::::::\nsshd:*:::::::\nconsoled:*:::::::\nrecovery:HASH::0:99999:7:::\namy:HASH::0:99999:7:::\nbartholomew:*::0:99999:7:::\ncy:HASH::0:99999:7:::\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+nofile	$T/out/keys/alice
+nofile	$T/out/keys/bob
+nofile	$T/out/keys/carol
+nofile	$T/out/keys/cy
+end
+run	"-state"	"$T/state"	"keys"	"nobody"	"off"
+stdin	""
+exit	1
+stderr	"con-users: no user \"nobody\"\n"
+end
+run	"-state"	"$T/state"	"keys"	"cy"	"on"
+stdin	""
+exit	1
+stderr	"con-users: unknown command \"keys cy on\" (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"cy"
+stdin	"x\n"
+exit	0
+stderr	"new password for cy\npassword set for cy\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"passwd"	"new"
+stdin	"x\n"
+exit	0
+stderr	"new is new: an ordinary user with all serial ports (change: con-users ports)\npassword set for new\n"
+end
+run	"-state"	"$T/state"	"ssh-passwords"
+stdin	""
+exit	0
+stderr	"ssh-passwords on: SSH to the serial ports takes passwords and keys\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"ssh-passwords"	"off"
+stdin	""
+exit	0
+stderr	"ssh-passwords off: SSH to the serial ports takes keys only\n"
+file	$T/out/ssh-passwords	0644	"no\n"
+end
+run	"-state"	"$T/state"	"ssh-passwords"
+stdin	""
+exit	0
+stderr	"ssh-passwords off: SSH to the serial ports takes keys only\n"
+end
+run	"-state"	"$T/state"	"-accounts-out"	"$T/out"	"-accounts-base"	"$T/base"	"-root-hash"	"$T/root.hash"	"ssh-passwords"	"on"
+stdin	""
+exit	0
+stderr	"ssh-passwords on: SSH to the serial ports takes passwords and keys\n"
+file	$T/out/ssh-passwords	0644	"yes\n"
+end
+run	"-state"	"$T/state"	"ssh-passwords"	"maybe"
+stdin	""
+exit	1
+stderr	"con-users: unknown command \"ssh-passwords maybe\" (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)\n"
+end
+run	"-state"	"$T/state"	"login-servers"
+stdin	""
+exit	0
+stderr	"login servers: none; the unit's own passwords decide\n"
+end
+run	"-state"	"$T/state"	"login-servers"	"off"
+stdin	""
+exit	0
+stderr	"login servers: none; the unit's own passwords decide\n"
+end
+run	"-state"	"$T/state"	"login-servers"	"on"
+stdin	""
+exit	1
+stderr	"con-users: unknown command \"login-servers on\" (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)\n"
+end
+act	put $T/state/aaa.json 0600 "{\"mode\":\"radius\",\"servers\":[\"192.0.2.1:1812\",\"192.0.2.2:1812\"],\"secret\":\"abc\",\"timeout_s\":3}"
+run	"-state"	"$T/state"	"login-servers"
+stdin	""
+exit	0
+stderr	"login servers: RADIUS, 192.0.2.1:1812, 192.0.2.2:1812\nback to the unit's own passwords: con-users login-servers off\n"
+file	$T/state/aaa.json	0600	"{\"mode\":\"radius\",\"servers\":[\"192.0.2.1:1812\",\"192.0.2.2:1812\"],\"secret\":\"abc\",\"timeout_s\":3}"
+end
+run	"-state"	"$T/state"	"login-servers"
+stdin	""
+exit	0
+stderr	"login servers: RADIUS, 192.0.2.1:1812, 192.0.2.2:1812\nback to the unit's own passwords: con-users login-servers off\n"
+end
+run	"-state"	"$T/state"	"login-servers"	"off"
+stdin	""
+exit	0
+stderr	"login servers: none; the unit's own passwords decide\n"
+file	$T/state/aaa.json	0600	"{\n  \"mode\": \"off\",\n  \"servers\": [\n    \"192.0.2.1:1812\",\n    \"192.0.2.2:1812\"\n  ],\n  \"secret\": \"abc\",\n  \"timeout_s\": 3\n}\n"
+end
+run	"-state"	"$T/state"	"login-servers"
+stdin	""
+exit	0
+stderr	"login servers: none; the unit's own passwords decide\n"
+end
+act	put $T/state/aaa.json 0600 "{\"mode\":\"tacacs\",\"servers\":[\"192.0.2.1:300\"],\"timeout_s\":3,\"transport\":\"tls\"}"
+run	"-state"	"$T/state"	"login-servers"
+stdin	""
+exit	0
+stderr	"login servers: TACACS+ over TLS, 192.0.2.1:300\nback to the unit's own passwords: con-users login-servers off\n"
+file	$T/state/aaa.json	0600	"{\"mode\":\"tacacs\",\"servers\":[\"192.0.2.1:300\"],\"timeout_s\":3,\"transport\":\"tls\"}"
+end
+act	put $T/state/aaa.json 0600 "{\"mode\":\"ta"
+run	"-state"	"$T/state"	"login-servers"
+stdin	""
+exit	1
+stderr	"con-users: the login servers' setting cannot be read ($T/state/aaa.json: unexpected end of JSON input); back to the unit's own passwords: con-users login-servers off\n"
+file	$T/state/aaa.json	0600	"{\"mode\":\"ta"
+end
+act	put $T/state/aaa.json 0600 "{\"mode\":\"ta"
+run	"-state"	"$T/state"	"login-servers"	"off"
+stdin	""
+exit	0
+stderr	"login servers: none; the unit's own passwords decide\n"
+file	$T/state/aaa.json	0600	"{\n  \"mode\": \"off\",\n  \"servers\": null,\n  \"secret\": \"\",\n  \"timeout_s\": 0\n}\n"
+end
+run	"-state"	"$T/state"	"cert"
+stdin	""
+exit	1
+stderr	"con-cert: usage: con-cert show | install (the private key and the full chain, PEM, on standard input)\n"
+end
+run	"-state"	"$T/state"	"crypto"
+stdin	""
+exit	1
+stderr	"con-crypto: usage: con-crypto show|default\n"
+end
+run	"-state"	"$T/state"	"crypto"	"x"
+stdin	""
+exit	1
+stderr	"con-crypto: usage: con-crypto show|default\n"
+end
+run	"-state"	"$T/state"	"policy"	"restart"
+stdin	""
+exit	1
+stderr	"con-mothership: usage: con-mothership policy [KEY VALUE]: ports none|watch|use|manage|default, shell|updates|restore|admin off|on|default, systems none|watch|use|manage|default, restart|usb on|off, take-updates off|once|on, users off|ordinary|administrators [FINGERPRINT]\n"
+end
+run	"-state"	"$T/state"	"policy"	"restart"	"maybe"
+stdin	""
+exit	1
+stderr	"con-mothership: usage: con-mothership policy restart on|off\n"
+end

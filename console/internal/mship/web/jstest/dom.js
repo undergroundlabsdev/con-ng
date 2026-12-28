@@ -85,6 +85,13 @@ class Element {
     this.childNodes.push(n);
     return n;
   }
+  cloneNode(deep) {
+    const c = new Element(this.ownerDocument, this.tagName.toLowerCase());
+    c.className = this.className;
+    Object.assign(c.attrs, this.attrs);
+    if (deep) this.childNodes.forEach(function (n) { c.appendChild(n.nodeType === 3 ? new Text(n.data) : n.cloneNode(true)); });
+    return c;
+  }
   append() { for (const n of arguments) this.appendChild(n); }
   insertBefore(n, ref) {
     if (!ref) return this.appendChild(n);

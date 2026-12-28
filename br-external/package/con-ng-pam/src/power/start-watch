@@ -1,0 +1,290 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# shellcheck shell=sh
+# start-watch: is this start good, and what if not? The part of usr/lib/con-ng/boot-confirm that both makes
+# share; each make's boot-confirm reads it in and gives it the rest:
+#
+#   check         looks once: $missing (words; "" when all is there), $lack (the same in letters),
+#                 $ids (the processes that answered: other ones mean that it began anew), $people (on
+#                 the device ports)
+#   confirm       confirms the start; 1 if that cannot be done, why in $why
+#   proven        0 if a start of exactly this image was confirmed before
+#   way           0 if a restart can lead to another system; else 1, why in $why
+#   note_try      writes down that a restart is made; 1 if that cannot be kept, why in $why
+#   by_force      restarts although con-power has refused for REFUSED seconds, and returns if it does not come
+#                 about; "by_force ask": 0 if this make does so
+#   $NAME         what runs, for the messages
+#
+# The rules (docs/superpowers/specs/2026-12-25-good-start-design.md): a start is good once everything has been
+# there for SETTLE seconds with the same processes. If it is not after LIMIT seconds (AGAIN seconds at a later
+# try) it is bad: an alert, and if this image never had a good start and there is another system to go
+# to, a warning, WARN seconds, and a restart. Never while someone is at work; after that the time begins
+# anew. (People on device ports or systems: an hour in a start, PEOPLE_HOLD, so that a forgotten session keeps
+# no bad system for ever; then the warning.) A proven image is never given up. It goes on looking until the start is good, without an end.
+#
+# All times are the kernel's uptime. The surroundings come from variables so that tests can replace them.
+RUN=${CON_NG_RUN:-/run/con-ng}
+PROC=${CON_NG_PROC:-/proc}
+SYSTTY=${CON_NG_SYSTTY:-/sys/class/tty}
+CONSOLED=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+POWER=${CON_NG_POWER:-/usr/sbin/con-power}
+ANSWERS=${CON_NG_ANSWERS:-/usr/lib/con-ng/con-answers}
+SOCK=${CON_NG_ATTACH_SOCK:-$RUN/console/attach.sock}
+PORT=${CON_NG_SSH_PORT:-22}
+PIDFILE=${CON_NG_PIDFILE:-/var/run/sshd.pid}
+ACCOUNTS=${CON_NG_ACCOUNTS:-/etc/accounts}
+MOUNTPOINT=${CON_NG_MOUNTPOINT:-mountpoint}
+SLEEP=${CON_NG_SLEEP:-sleep}
+LIMIT=${CON_NG_CONFIRM_LIMIT:-600}
+AGAIN=${CON_NG_CONFIRM_AGAIN:-300}
+SETTLE=${CON_NG_CONFIRM_SETTLE:-60}
+STEP=${CON_NG_CONFIRM_STEP:-10}
+WARN=${CON_NG_CONFIRM_WARN:-60}
+HOLD=${CON_NG_CONFIRM_HOLD:-3600}     # the page's "hold"
+PEOPLE_HOLD=${CON_NG_CONFIRM_PEOPLE:-3600}
+REFUSED=${CON_NG_CONFIRM_REFUSED:-600} # con-power refuses so long, whatever the reason: by_force
+COMING=${CON_NG_CONFIRM_COMING:-660}  # for a restart that was taken (con-power's locks last 600 s)
+GIVENUP=$RUN/boot-given-up             # nothing confirms this start any more: it is being ended
+CONFIRMED=$RUN/boot-confirmed          # the one mark of a confirmed start
+MARK=$RUN/boot-state                   # for the web page: see state()
+
+now() { read -r t _ < "$PROC/uptime"; t=${t%%.*}; }
+
+# Nothing that is said here holds up a restart, a confirmation or the way down: a log or a console that takes
+# nothing is waited for two seconds once, then hardly at all. (The same in con-power and con-reset.)
+patience=20
+turn=0
+briefly() {
+    turn=$((turn + 1))
+    told=$RUN/start.told.$$.$turn
+    ( "$@"; : > "$told" ) < /dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- &
+    n=$patience
+    while [ ! -e "$told" ]; do
+        [ $n -gt 0 ] || { patience=2; return 0; }
+        sleep 0.1
+        n=$((n - 1))
+    done
+    rm -f "$told"
+}
+to_log() { briefly logger "$@" > /dev/null 2>&1; }
+to_console() { echo "$1" >> "${CON_NG_CONSOLE:-/dev/console}"; }
+say() {
+    briefly to_console "boot-confirm: $*" > /dev/null 2>&1
+    to_log -t boot-confirm "$*"
+}
+# (the record in the background: the service's program may be what hangs)
+alert() {
+    briefly to_console "boot: ALERT $*" > /dev/null 2>&1
+    to_log -t boot -p user.warning "ALERT $*"
+    "$CONSOLED" -state "$STATE" audit system - "ALERT boot: $*" > /dev/null 2>&1 < /dev/null &
+}
+# state WORD UPTIME WHY: what the web page shows (GET /api/status): "restart" (at that uptime), "held" (someone
+# is at work; until that uptime if the page holds it, else 0), "stays" (no restart by itself). "" : nothing.
+state() {
+    if [ -z "$1" ]; then rm -f "$MARK"; return; fi
+    ( umask 022; printf '%s\n%s\n%s\n%s\n' "$1" "$2" "$missing" "$3" > "$MARK.new" ) 2> /dev/null && mv -f "$MARK.new" "$MARK"
+}
+
+# looked: check's three words, from con-answers and what else both makes have. "ssh": the SSH server alone.
+looked() {
+    missing="" lack="" ids="" spid="" people=0
+    a=$("$ANSWERS" "$PORT" "$SOCK" 2> /dev/null < /dev/null)
+    read -r spid 2> /dev/null < "$PIDFILE"
+    case "$spid" in '' | *[!0-9]*) spid=0 ;; esac
+    { [ -d "$PROC/$spid" ] && [ "$spid" != 0 ]; } || a=${a#ssh=yes}
+    case "$a" in ssh=yes*) ;; *) lacks s "the SSH server" ;; esac
+    ids="$spid"
+    [ "${1:-}" != ssh ] || return 0
+    case "$a" in *console=yes*) ;; *) lacks c "the console service" ;; esac
+    [ -s "$ACCOUNTS/shadow" ] && "$MOUNTPOINT" -q "$ACCOUNTS" 2> /dev/null || lacks a "the users' accounts"
+    ids="$spid ${a##*pid=}"
+    people=${a##*people=} people=${people%% *}
+    case "$people" in '' | *[!0-9]*) people=0 ;; esac
+}
+lacks() { lack=$lack$1; missing="${missing:+$missing, }$2"; }
+
+# at_work: someone is working on the unit, so that it is not restarted by itself: who, into $why, and until
+# when that counts, into $until (0: as long as they are there). $over: only people whose hour is over are there.
+at_work() {
+    over="" until=0
+    if [ -e "$RUN/console.stopped" ]; then why="the console service was stopped by hand"; return 0; fi
+    if [ "$held_until" -gt "$t" ]; then why="an administrator holds it from the web page" until=$held_until; return 0; fi
+    # A program whose terminal is the serial console's, but the login itself.
+    tty="" dev=""
+    read -r tty 2> /dev/null < "$SYSTTY/console/active"
+    tty=${tty##* }
+    [ -z "$tty" ] || read -r dev 2> /dev/null < "$SYSTTY/$tty/dev"
+    case "$dev" in
+    [0-9]*:[0-9]*) nr=$(((${dev%:*} << 8) | (${dev#*:} & 255) | ((${dev#*:} & ~255) << 12))) ;;
+    *) nr=none ;;
+    esac
+    for p in "$PROC"/[0-9]*; do
+        { read -r line < "$p/stat"; } 2> /dev/null || continue
+        comm=${line#*\(}
+        comm=${comm%\)*}
+        # shellcheck disable=SC2086 # words: state, parent, group, session, terminal
+        set -f; set -- ${line##*\) }; set +f
+        [ "${1:-Z}" != Z ] || continue
+        if [ "${5:-0}" = "$nr" ]; then
+            # (its name: it may be one left behind)
+            case "$comm" in getty | login) ;; '' | *[!A-Za-z0-9._+-]*) why="someone is on the serial console"; return 0 ;; *) why="someone is on the serial console ($comm)"; return 0 ;; esac
+        fi
+        # An administrator's shell or command over SSH: every other user has ports-shell.
+        case "$comm" in sshd* | ports-shell | con-attach | con-recovery-sh*) continue ;; esac
+        up=""
+        { read -r up < "$PROC/${2:-0}/comm"; } 2> /dev/null
+        case "$up" in sshd*) why="an administrator is there over SSH"; return 0 ;; esac
+    done
+    # People on device ports or systems, by the web page, SSH or mothership, those who only watch too.
+    [ "$people" != 0 ] || return 1
+    [ -n "$people_at" ] || people_at=$t
+    until=$((people_at + PEOPLE_HOLD))
+    if [ "$t" -ge "$until" ]; then over=yes until=0; return 1; fi
+    why="$people people are on device ports or systems"
+    [ "$people" != 1 ] || why="one person is on a device port or a system"
+}
+# held_from_page: an administrator pressed "hold" there: the service (not root) wrote "hold UPTIME" into its
+# own folder. One that was left lying, or is no plain file, counts for nothing.
+held_from_page() {
+    f=$RUN/console/start.hold
+    [ -f "$f" ] && [ ! -L "$f" ] || return 0
+    mv -f "$f" "$RUN/start.hold" 2> /dev/null || return 0
+    word=""
+    [ ! -f "$RUN/start.hold" ] || [ -L "$RUN/start.hold" ] || word=$(head -c 40 "$RUN/start.hold" 2> /dev/null | head -n 1)
+    rm -f "$RUN/start.hold"
+    when=${word#* } word=${word%% *}
+    case "$word:$when" in hold:*[!0-9]* | hold: | hold:0* | hold:???????????*) return 0 ;; hold:*) ;; *) return 0 ;; esac
+    [ $((t - when)) -ge 0 ] && [ $((t - when)) -le 60 ] || return 0
+    held_until=$((t + HOLD))
+}
+
+# give_up: the restart, by con-power. 0 if it was taken (and has not come about), or if the time is to begin
+# anew; 1 if con-power refuses: an update, a restore, a reset under way (why in $why); 2 if there is none.
+# power ARGS...: con-power, what it says into $said. (Through a file: something that hangs beside it would keep a
+# pipe open, and this program waiting.)
+power() {
+    CON_NG_POWER_FROM=start "$POWER" "$@" > "$RUN/boot-said" 2>&1 < /dev/null
+    rc=$?
+    said=$(cat "$RUN/boot-said" 2> /dev/null)
+    return $rc
+}
+give_up() {
+    forced=""
+    if power check; then
+        # What it was refused for has ended: as after someone's work.
+        if [ -n "$refused" ]; then refused=""; return 0; fi
+    else
+        why=${said#con-power: not now: }
+        [ -n "$refused" ] || refused=$t
+        [ $((t - refused)) -ge "$REFUSED" ] && by_force ask || return 1
+        forced=yes
+    fi
+    if [ -z "$noted" ]; then
+        note_try || return 2
+        noted=yes
+    fi
+    : > "$GIVENUP" || { why="$RUN cannot be written"; return 2; }
+    if [ -n "$forced" ]; then
+        by_force
+    elif power restart -y; then
+        "$SLEEP" "$COMING"
+    else
+        rm -f "$GIVENUP"
+        why=${said#con-power: not now: } refused=$t
+        return 1
+    fi
+    rm -f "$GIVENUP"
+    noted="" refused=""
+    now
+    say "that restart did not come about"
+}
+
+# watch TRIED: until the start is confirmed. TRIED: the restarts made for this image already.
+watch() {
+    held_until=0 people_at="" noted="" refused="" refusal="" tale="" since="" was="" at="" bad="" norecord=""
+    limit=$LIMIT
+    [ "$1" = 0 ] || limit=$AGAIN
+    now
+    begin=$t
+    while :; do
+        check
+        now
+        if [ -n "$missing" ]; then since=""
+        elif [ -z "$since" ] || [ "$ids" != "$was" ]; then since=$t; fi
+        was=$ids
+        if [ -n "$since" ] && [ $((t - since)) -ge "$SETTLE" ]; then
+            if confirm; then state ""; return 0; fi
+            [ "$norecord" = "$why" ] || say "not confirmed: $why"
+            norecord=$why
+            # Nothing is missing, so nothing is given up; it is tried again.
+            state ""
+            "$SLEEP" 60
+            continue
+        fi
+        held_from_page
+        # Bad: something is missing now, or it goes on ending and beginning again.
+        if [ -z "$bad" ] && [ $((t - begin)) -ge "$limit" ] &&
+            { [ -n "$missing" ] || [ $((t - begin)) -ge $((limit + 2 * SETTLE)) ]; }; then bad=$t; fi
+        pause=$STEP
+        [ -z "$bad" ] || bad_start
+        "$SLEEP" $pause
+    done
+}
+
+# given_up: the warning. warned [MORE]: its words, for a make that has something to add.
+given_up() { warned; }
+warned() {
+    alert "this start ($NAME) is not good after $((t - begin)) s (missing: $missing). The unit restarts in $WARN s, and comes back to the other system by itself if that does not help. Whoever logs in on the serial console holds the restart up${1:-}"
+}
+# bad_start: one look at a start that is not good in its time.
+bad_start() {
+    [ -n "$missing" ] || missing="a service that goes on running (one ends again and again)"
+    [ -n "$lack" ] || lack=e
+    if proven; then
+        stays "a start of this image was good before, so it is not given up: something else stops it"
+    elif ! way; then
+        stays "$why"
+    elif at_work; then
+        # The time begins anew once they have gone.
+        state held $until "$why"
+        [ "$tale" = held ] || say "this start ($NAME) is not good (missing: $missing); the unit is not restarted: $why"
+        tale=held at="" bad=""
+        # (looked at again soon, not only after the whole limit: the page and the console say so)
+        while at_work; do
+            check
+            [ -n "$missing" ] || { begin=$t; state ""; return 0; }
+            "$SLEEP" "$STEP"
+            now
+            held_from_page
+            state held $until "$why"
+        done
+        [ -z "$over" ] || { bad=$t; return 0; } # (their hour is over: the warning is next)
+        begin=$t
+        state ""
+    elif [ -z "$at" ]; then
+        at=$((t + WARN)) tale=warned
+        state restart $at ""
+        given_up
+    elif [ "$t" -ge "$at" ]; then
+        # (it may just be coming up: one more SETTLE for that, no more)
+        [ -z "$since" ] || [ "$t" -ge $((at + 2 * SETTLE)) ] || return 0
+        state restart "$t" ""
+        give_up
+        case $? in
+        0) at="" bad="" begin=$t ;;
+        1)
+            # (once for each reason: it is asked again every minute)
+            [ "$refusal" = "$why" ] || say "not restarted yet: $why"
+            refusal=$why
+            at=$((t + 60)); state held 0 "$why" ;;
+        2) stays "$why" ;;
+        esac
+    fi
+}
+stays() {
+    at="" pause=60 # (nothing is waited for)
+    state stays 0 "$1"
+    [ "$tale" != "stays $lack" ] || return 0
+    tale="stays $lack"
+    alert "this start ($NAME) is not good (missing: $missing). The unit stays as it is: $1"
+}

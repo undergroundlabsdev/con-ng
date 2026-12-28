@@ -1,0 +1,22 @@
+{{template "head" .Title}}
+<body class="admin">
+{{template "top" .}}
+<main>
+{{if .Me.RootAdmin}}<nav class="tabs2"><a href="/updates" class="on">Updates</a> <a href="/images">Images</a></nav>
+{{end}}<h2>Updates</h2>
+<p class="dim">An update brings a con-ng version to units: to one alone first, and when that has run well for a while, to the others. One at a time. A unit takes part only while its own settings allow it, and they do not until somebody there turns it on. On the unit: <em>Settings, Mothership, Updates of con-ng: once</em>.</p>
+{{if .Busy}}<p>An update is under way: a new one can be started when it has ended.</p>
+{{else if .Images}}<h3>Start one</h3>
+<ul>{{range .Images}}<li><a href="/updates/new?image={{.ID}}">{{.Label}}</a> for the {{family .Family}}, put there {{stamp .At}}</li>
+{{end}}</ul>
+{{else}}<p>There is no image to update with yet: Root's administrators put them on the tab {{if .Me.RootAdmin}}<a href="/images">Images</a>{{else}}Images{{end}}.</p>{{end}}
+{{if .Jobs}}<h3>Under way, and the last ones</h3>
+<table class="ports">
+<thead><tr><th>Version</th><th>Started</th><th>Units</th><th>State</th></tr></thead>
+<tbody>
+{{range .Jobs}}<tr><td><a href="/updates/{{.ID}}">{{.Label}}</a></td><td>{{stamp .At}}, {{.ByName}}</td><td>{{len .Units}}</td><td>{{.State}}</td></tr>
+{{end}}</tbody>
+</table>{{end}}
+</main>
+</body>
+</html>

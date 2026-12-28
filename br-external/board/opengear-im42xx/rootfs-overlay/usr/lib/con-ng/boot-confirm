@@ -1,0 +1,137 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Confirms this start in the boot record (S00second reads it at the next), as the SLC's boot-confirm does
+# for its boot loader: once sshd greets, the console service answers and the users' accounts are in
+# place, for a minute (usr/lib/con-ng/start-watch, which also says what happens when they are not).
+# "now", at a shutdown: only if they are at this moment, and only an image that is proven.
+#
+#   the flash's system    "C": its starts are counted from zero again; and its image is proven, and becomes
+#                         the second one too, the one before it staying as "previous" (con-flash confirm-image)
+#   the second image      "H": it goes on at the next starts (after a trial: only noted)
+#
+# Not good in its time: an ALERT. The unit restarts as long as S00second's guard (boot-guard) says that
+# this can lead somewhere, if the image is not proven and the drive has another one:
+#   - the flash's image: after three such starts S00second starts the second image;
+#   - the second image after a failover: proven once it was good (the record's "prefer");
+#   - an image on trial: once, back to the flash's system;
+#   - neither sshd nor the console service answers: the unit is of no use to anyone, so whatever the image.
+# S00second has counted the start already; con-power makes the restart, or, if it has refused for ten minutes (a
+# drive that hangs), force-restart, which never falls into a write to the flash.
+# The surroundings come from variables so that tests can replace them.
+WATCH=${CON_NG_START_WATCH:-/usr/lib/con-ng/start-watch}
+SECOND=${CON_NG_SECOND:-/usr/sbin/con-second}
+CONFLASH=${CON_NG_CON_FLASH:-/usr/sbin/con-flash}
+FORCE=${CON_NG_FORCE_RESTART:-/usr/lib/con-ng/force-restart}
+. "$WATCH" || exit 0
+
+what=$(cat "$RUN/image-running" 2> /dev/null)
+case "$what" in
+flash) NAME="the flash's system" ;;
+failover) NAME="the second image" ;;
+trial) NAME="the image on trial" ;;
+*) exit 0 ;;
+esac
+[ ! -e "$CONFIRMED" ] || exit 0
+# Never one that S00second found cut off, even if it answers: it would become the second image too.
+if [ -e "$RUN/not-whole" ]; then
+    [ "${1:-}" = now ] ||
+        alert "this system ($what) was not unpacked whole ($(cat "$RUN/not-whole")): files are missing, and this start is not confirmed. Write a good image to the flash: con-flash"
+    wait
+    exit 0
+fi
+
+check() {
+    looked
+    # The drive comes up in the background, sometimes late: asked again until there is an answer.
+    [ -z "$other_at" ] || known || [ $((t - other_at)) -lt 30 ] || ask_flash
+}
+confirm() {
+    case "$what" in
+    flash) set -- C ;;
+    failover) set -- H 0 ;;
+    trial) set -- H 1 ;;
+    esac
+    why=$("$SECOND" add "$@" 2>&1) || { why="the boot record: $why"; return 1; }
+    : > "$CONFIRMED"
+}
+dead() { case "$lack" in sc*) return 0 ;; esac; return 1; }
+# ask_flash: con-flash proven, and when. That the image is proven is kept in boot-proven, whichever answer
+# said so, also for "now": the flash is not read again on the way down.
+ask_flash() {
+    other_at=$t
+    answer=$("$CONFLASH" proven 2> /dev/null < /dev/null)
+    case "$answer" in *proven=yes*) : > "$RUN/boot-proven" ;; esac
+}
+known() { case "$what $answer" in flash*proven=yes* | flash*proven=no*) return 0 ;; flash*) return 1 ;; esac; }
+proven() {
+    ! dead || return 1
+    case "$what" in
+    trial) return 1 ;;
+    failover) "$SECOND" show 2> /dev/null | grep -qx prefer=yes ;;
+    flash) [ -e "$RUN/boot-proven" ] ;;
+    esac
+}
+way() {
+    [ -e "$RUN/boot-guard" ] || { why="a restart would lead to no other system (that failed too, there is none, or the flash is being written)"; return 1; }
+    [ "$what" = flash ] && ! dead || return 0
+    # (reads both images whole: not at every look)
+    if known && [ $((t - other_at)) -ge 600 ]; then ask_flash; fi
+    if proven; then why="a start of this image was good before, so it is not given up: something else stops it"; return 1; fi
+    case "$answer" in
+    *proven=unknown*) why="the internal USB drive is not in use, or the flash was written since the start, so there is nothing known to go back to" ;;
+    *other=yes*) return 0 ;;
+    *) why="there is no other whole image on the internal USB drive to go back to" ;;
+    esac
+    return 1
+}
+note_try() { return 0; }
+by_force() {
+    [ -e "$RUN/boot-guard" ] || return 1
+    [ "${1:-}" != ask ] || return 0
+    "$FORCE" -g -s # (looks at the guard again, under the lock con-flash writes under)
+}
+
+other_at="" answer=""
+if [ "${1:-}" = now ]; then
+    # (not one that is being ended as not good: such restarts have to count, or they never end)
+    [ ! -e "$GIVENUP" ] && proven || exit 0
+    check
+    [ -n "$missing" ] || confirm
+    exit 0
+fi
+rm -f "$MARK" "$GIVENUP" "$RUN/boot-proven"
+now
+[ "$what" != flash ] || ask_flash
+tried=0
+case "$what" in
+flash) tried=$("$SECOND" show 2> /dev/null | sed -n 's/^starts=//p'); [ "${tried:-1}" -gt 1 ] || tried=0 ;;
+failover) tried=$("$SECOND" show 2> /dev/null | sed -n 's/^second_fails=//p'); [ "${tried:-1}" -gt 1 ] || tried=0 ;;
+esac
+watch "$tried"
+to_log -t boot "this start is confirmed ($what): sshd and the console service answer"
+# keep_image: the image is noted as proven and becomes the second one. If con-flash or con-key is at work (75), until
+# it has been done: an image that is not noted would be given up for a setting. If the drive is not in use
+# (76) or does not keep the word (77), for an hour.
+keep_image() {
+    now
+    begin=$t
+    while :; do
+        "$CONFLASH" confirm-image > /dev/null 2>&1 < /dev/null
+        rc=$?
+        now
+        case $rc in
+        75) ;;
+        76 | 77) [ $((t - begin)) -lt 3600 ] || break ;;
+        *) return ;;
+        esac
+        "$SLEEP" 60
+    done
+    [ $rc != 77 ] || alert "this start is good, but that could not be noted on the internal USB drive: if a later start is not good, the unit may go over to the second image"
+}
+case "$what" in
+flash) keep_image ;;
+failover) alert "the flash's system did not start well: the second image, from the internal USB drive, runs in its place, now and at the next starts. con-flash update writes a good image to the flash; con-flash use-flash goes back to the one there" ;;
+trial) alert "the image on trial from the internal USB drive came up healthy. The next start is the flash's system again; con-flash update --staged writes the tried image to the flash" ;;
+esac
+wait
+exit 0

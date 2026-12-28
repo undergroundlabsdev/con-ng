@@ -323,3 +323,62 @@ func TestStaleTimerDoesNotAlertOnlineUnit(t *testing.T) {
 		t.Fatalf("%d events for a unit that is online", n)
 	}
 }
+
+func TestUsersLeftOut(t *testing.T) {
+	e := newEnv(t)
+	e.sink.open = map[string]int{"u|users": 1} // from before mothership's restart
+	open := func() int { return e.sink.open["u|users"] }
+	e.m.UsersLeftOut("u", 0, 5)
+	if open() != 0 || len(e.sink.list()) != 0 {
+		t.Fatalf("all fit: %d open, %v", open(), e.sink.list())
+	}
+	for i := range 10 { // other limits all the time
+		e.m.UsersLeftOut("u", 1+i%2, 5)
+		e.m.UsersLeftOut("u", 0, 5)
+	}
+	if n := len(e.sink.list()); n != 1 || open() != 0 {
+		t.Fatalf("%d alerts within an hour, %d open", n, open())
+	}
+	// passed over within the hour: the caller is told when to say it again
+	e.now = e.now.Add(40 * time.Minute)
+	if d := e.m.UsersLeftOut("u", 2, 5); d != 20*time.Minute {
+		t.Errorf("again in %v", d)
+	}
+	e.now = e.now.Add(20 * time.Minute)
+	if d := e.m.UsersLeftOut("u", 2, 5) + e.m.UsersLeftOut("u", 2, 5); d != 0 {
+		t.Errorf("again in %v", d)
+	}
+	if n := len(e.sink.list()); n != 2 || open() != 1 {
+		t.Fatalf("%d alerts, %d open", n, open())
+	}
+	var none *Monitor
+	none.UsersLeftOut("u", 2, 5)
+}
+
+// One alert for each unit until it is settled, and one an hour whatever its link says.
+func TestUsersWait(t *testing.T) {
+	e := newEnv(t)
+	e.sink.open = map[string]int{"u|users-wait": 1} // from before mothership's restart
+	open := func() int { return e.sink.open["u|users-wait"] }
+	e.m.UsersWait("u", "its key")
+	e.m.UsersWait("u", "another key")
+	if n := len(e.sink.list()); n != 1 || open() != 1 {
+		t.Fatalf("%d alerts, %d open", n, open())
+	}
+	for range 10 {
+		e.m.UsersWait("u", "")
+		if open() != 0 {
+			t.Fatal("settled, and open")
+		}
+		if d := e.m.UsersWait("u", "its key"); d != time.Hour {
+			t.Fatalf("again in %v", d)
+		}
+	}
+	e.m.UsersWait("v", "its key") // each by itself
+	e.now = e.now.Add(time.Hour)
+	if d := e.m.UsersWait("u", "its key"); d != 0 || open() != 1 || len(e.sink.list()) != 3 {
+		t.Errorf("again in %v, %d open, %d alerts", d, open(), len(e.sink.list()))
+	}
+	var none *Monitor
+	none.UsersWait("u", "x")
+}

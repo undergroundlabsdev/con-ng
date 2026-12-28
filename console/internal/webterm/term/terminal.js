@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The terminal on a port: xterm.js on a WebSocket. Binary frames are the device's bytes
-// one way and the keyboard's the other; the text frame "break" asks for a break.
+// one way and the keyboard's the other; the text frame "break" asks for a break, "dtr" for a drop of DTR.
 //
 // One file for the unit's web UI and mothership's; the page says what is its own, in data
 // attributes of the #terminal element:
@@ -10,10 +10,12 @@
 //                 text of #portname, if the page has one, and the end of the title), for a page rendered
 //                 before its host knew it
 //   data-access   "watch": watch only (the Watch button is set and cannot be cleared); any other: not
-//   data-buttons  the footer's buttons this page has, by id: break watch view keys (all if absent)
+//   data-buttons  the footer's buttons this page has, by id: break watch view keys (all if absent);
+//                 and dtr, no button: the port has a DTR line, and the Keys menu offers to drop it
 //   data-who      the path of the list of ports with who is attached (a list the page's host serves);
-//                 absent: nobody else is listed. Its shape: a JSON array with port N at index N-1, each
-//                 port an object whose "attached" is an array of {"user": NAME, "via": HOW}, as the
+//                 absent: nobody else is listed. Its shape: a JSON array whose elements have an "n", the
+//                 port's number (a person given some ports has only those, so the port is found by its
+//                 "n", not by its place), each port an object whose "attached" is an array of {"user": NAME, "via": HOW}, as the
 //                 unit's list of ports gives it (more fields are left alone)
 //   data-login    where a login that has ended goes (absent: nowhere)
 "use strict";
@@ -52,6 +54,7 @@
   var watching = false, pasting = null;
   function send(s) { if (ws.readyState === WebSocket.OPEN && !watching) ws.send(enc.encode(s)); }
   function brk() { if (ws.readyState === WebSocket.OPEN && !watching) ws.send("break"); }
+  function dtr() { if (ws.readyState === WebSocket.OPEN && !watching) ws.send("dtr"); }
   var pasteEl = document.getElementById("paste");
   function paste(lines, delay) {
     if (watching) { alert("Watching only: nothing is sent. Click Watch to type again."); return; }
@@ -82,7 +85,7 @@
       watchBtn.title = "You may only watch this port";
     }
   }
-  SLCKeys.onPaste(el, term, paste);
+  SLCKeys.onPaste(el, paste);
   // The find box, copy-on-select and download sit beside the View button, so without it the page has none.
   var tools = !button("view") ? null : SLCTerm.attach({ term: term, host: el, n: port, fit: fit, button: button("view"),
     label: function () { return el.dataset.name || ""; }, done: function () { term.focus(); } });
@@ -103,7 +106,10 @@
     term.focus();
   });
   var keysBtn = button("keys");
-  if (keysBtn) SLCKeys.attach(keysBtn, { send: send, brk: brk, paste: paste, done: function () { term.focus(); } });
+  // Without Break among the buttons (a defined system), the Keys menu sends no break either.
+  if (keysBtn) SLCKeys.attach(keysBtn, { send: send, brk: offered.indexOf("break") >= 0 ? brk : null,
+    dtr: offered.indexOf("dtr") >= 0 ? dtr : null,
+    done: function () { term.focus(); } });
 
   // Who else is on this port.
   async function who() {
@@ -111,7 +117,8 @@
     try { resp = await fetch(el.dataset.who, { credentials: "same-origin", cache: "no-store" }); } catch (e) { return; }
     if (resp.status === 401) { ws.close(); if (el.dataset.login) location.href = el.dataset.login; return; }
     if (!resp.ok) return;
-    var p = (await resp.json())[Number(port) - 1];
+    var all = await resp.json(), p = null;
+    for (var i = 0; i < all.length; i++) if (all[i].n === Number(port)) { p = all[i]; break; }
     if (!p) return;
     if (p.label && p.label !== el.dataset.name) setName(p.label);
     var list = p.attached.map(function (a) { return a.user + " (" + a.via + ")"; });

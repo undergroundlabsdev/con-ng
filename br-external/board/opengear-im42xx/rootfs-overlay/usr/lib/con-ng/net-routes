@@ -1,0 +1,224 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The static routes, as root (the same file on both makes).
+#
+#   net-routes FILE            the kernel brought to FILE's routes, one a line, "eth0 198.51.100.0/24
+#                              192.0.2.254" (con-consoled network-files makes it from checked
+#                              settings; no file: none): those added here before that are no
+#                              longer in it go, those missing are added. Nothing else is
+#                              touched: not a route that was there without this script, no
+#                              socket. A route to a network a socket is on by now (a DHCP lease's,
+#                              which the check of the settings cannot know), or into one, is not
+#                              set, and taken away if it was: it would cut that network off.
+#                              console-sync runs it after a change and every 10 s: a lease
+#                              comes after the change, and a socket taken down loses its routes.
+#                              With nothing changed since the last time it starts no program. A route
+#                              that cannot be added twice in a row is logged, once, and tried
+#                              again when something changes, and every minute.
+#   net-routes flush-ra IFACE  the IPv6 routes the socket got from router advertisements go.
+#                              Not "ip -6 route flush dev IFACE proto ra": BusyBox's ip ignores
+#                              the "proto ra" and takes the socket's own network, its link-local
+#                              one and its gateway too.
+#
+# The surroundings come from variables so that tests can replace them.
+IP=${CON_NG_IP:-ip}
+RUN=${CON_NG_RUN:-/run/con-ng}
+LOGGER=${CON_NG_LOGGER:-logger}
+SYSNET=${CON_NG_SYSNET:-/sys/class/net}
+ROUTE4=${CON_NG_ROUTE4:-/proc/net/route}
+ROUTE6=${CON_NG_ROUTE6:-/proc/net/ipv6_route}
+ADDED=$RUN/net-routes.added     # the routes added here, as FILE's lines
+NOTES=$RUN/net-routes.notes     # those not set: "once", "told" (failed, not yet or already logged) or "own", and the line
+SEEN=$RUN/net-routes.seen       # FILE and the kernel's routes, if the last run changed nothing and nothing else did meanwhile
+TRIES=$RUN/net-routes.tries     # the looks since a failing one was last tried
+NL='
+'
+
+# ip4or6 VERB NET GATEWAY IFACE
+ip4or6() {
+    case "$2" in
+    *:*) "$IP" -6 route "$1" "$2" via "$3" dev "$4" ;;
+    *) "$IP" -4 route "$1" "$2" via "$3" dev "$4" ;;
+    esac
+}
+
+# slurp FILE: its lines in $text, without a program; empty when there is none.
+slurp() {
+    text=
+    [ -s "$1" ] || return 0
+    while read -r l; do text=$text$l$NL; done < "$1"
+}
+
+# has LINES LINE
+has() { case "$NL$1" in *"$NL$2$NL"*) return 0 ;; esac; return 1; }
+
+# look: in $state, $want and the kernel's routes, of IPv6 only if $want has any; without a program.
+# (Not the counters: they change by themselves.)
+look() {
+    state=$want
+    while read -r d n g f _ _ _ m _; do state="$state$d $n $g $f $m$NL"; done 2> /dev/null < "$ROUTE4"
+    case "$want" in *:*) ;; *) return 0 ;; esac
+    while read -r n p _ _ g _ _ _ f d; do [ "$d" = lo ] || state="$state$d $n $p $g $f$NL"; done 2> /dev/null < "$ROUTE6"
+}
+
+# sort_out: for each line of $want: "own NETWORK on SOCKET", "there" or "add", a tab, the line; and
+# "end" last. Without that something was missing (memory, mostly), and nothing must be done.
+# A single address is shown by ip without its prefix; a socket's own network has no "via".
+sort_out() {
+    now=$("$IP" -4 route show 2> /dev/null) || return 0
+    case "$want" in *:*) now=$now$NL$("$IP" -6 route show 2> /dev/null) || return 0 ;; esac
+    printf '%s\n%s\n' "$want" "$now" | awk '
+        function bits(n,  a, b, i, k, v, g, h, c) { # NET/PREFIX: its first PREFIX bits
+            split(n, a, "/"); b = ""
+            if (a[1] !~ /:/) {
+                split(a[1], g, ".")
+                for (i = 1; i <= 4; i++) for (k = 128; k >= 1; k /= 2) if (g[i] >= k) { g[i] -= k; b = b "1" } else b = b "0"
+            } else {
+                h = split(a[1], g, ":"); c = 0
+                for (i = 1; i <= h; i++) if (g[i] != "") c++
+                v = 0
+                for (i = 1; i <= h; i++) {
+                    if (g[i] != "") b = b hex(g[i])
+                    else if (!v) { v = 1; for (k = c; k < 8; k++) b = b "0000000000000000" }
+                }
+            }
+            return substr(b, 1, a[2]) }
+        function hex(s,  i, k, v, b) {
+            b = ""; s = substr("0000", length(s) + 1) s
+            for (i = 1; i <= 4; i++) { v = index("0123456789abcdef", substr(s, i, 1)) - 1
+                for (k = 8; k >= 1; k /= 2) if (v >= k) { v -= k; b = b "1" } else b = b "0" }
+            return b }
+        !kernel && NF == 0 { kernel = 1; next }
+        !kernel { want[++w] = $0; next }
+        $1 == "default" { next }
+        { n = $1; if (n !~ "/") n = n (n ~ ":" ? "/128" : "/32") }
+        $2 == "via" && $4 == "dev" { there[$5 " " n " " $3] = 1; next }
+        $2 == "dev" && $3 != "lo" { own[++o] = n; dev[o] = $3; pre[o] = bits(n) }
+        END { for (i = 1; i <= w; i++) {
+            split(want[i], f, " "); b = bits(f[2]); say = want[i] in there ? "there" : "add"
+            for (k = 1; k <= o; k++)
+                if ((own[k] ~ /:/) == (f[2] ~ /:/) && length(b) >= length(pre[k]) && substr(b, 1, length(pre[k])) == pre[k]) { say = "own " own[k] " on " dev[k]; break }
+            print say "\t" want[i] }
+            print "end" }'
+}
+
+routes() {
+    [ -s "$1" ] || [ -s "$ADDED" ] || [ -e "$NOTES" ] || [ -e "$SEEN" ] || return 0
+    slurp "$1"
+    want=
+    while read -r l; do
+        # The sockets could not be joined: eth0 is used alone, with bond0's settings (net-addr).
+        case "$l" in "bond0 "*) [ -e "$SYSNET/bond0" ] || l="eth0 ${l#* }" ;; esac
+        case "$l" in '' | *[!0-9a-z.:/\ ]*) ;; *) want=$want$l$NL ;; esac
+    done << EOT
+$text
+EOT
+    look
+    slurp "$SEEN"
+    if [ -n "$text" ] && [ "$state" = "$text" ]; then
+        slurp "$NOTES"
+        case "$NL$text" in
+        *"${NL}once "*) ;;
+        *"${NL}told "*)
+            n=0
+            [ ! -s "$TRIES" ] || read -r n < "$TRIES"
+            if [ "$n" -lt 5 ]; then echo $((n + 1)) > "$TRIES"; return 0; fi ;;
+        *) return 0 ;;
+        esac
+    fi
+    # One at a time: the DHCP client's hook runs this too. (Without flock: as it is.)
+    exec 9> "$RUN/net-routes.lock"
+    flock 9 2> /dev/null
+    said=
+    bring
+    exec 9>&- # logged without the lock: a hanging syslogd must not hold up the others
+    while read -r l; do [ -z "$l" ] || "$LOGGER" -t network "$l"; done << EOT
+$said
+EOT
+}
+
+# record LINES: they are the routes added here. False if that could not be written.
+record() {
+    if [ -z "$1" ]; then rm -f "$ADDED"; return; fi
+    { printf '%s' "$1" > "$ADDED.new"; } 2> /dev/null
+    slurp "$ADDED.new"
+    [ "$text" = "$1" ] && mv "$ADDED.new" "$ADDED"
+}
+
+# bring: the kernel brought to $want, under the lock; what is to be logged in $said.
+bring() {
+    look # before the routes are judged: what comes meanwhile is then seen at the end
+    before=$state left=
+    if [ -n "$want" ]; then
+        left=$NL$(sort_out)
+        case "$left" in *"${NL}end") left=${left%end} ;; *) return 0 ;; esac
+    fi
+    slurp "$ADDED"; had=$text
+    slurp "$NOTES"; notes=$text
+    # What goes, first: those no longer wanted, and those to a network of the unit's own by now.
+    while read -r dev net gw; do
+        [ -n "$gw" ] || continue
+        has "$want" "$dev $net $gw" || ip4or6 del "$net" "$gw" "$dev" 2> /dev/null
+    done << EOT
+$had
+EOT
+    added='' missing='' new=''
+    while IFS='	' read -r what line; do
+        [ -n "$line" ] || continue
+        case "$what" in
+        own*)
+            read -r dev net gw << EOT2
+$line
+EOT2
+            ! has "$had" "$line" || ip4or6 del "$net" "$gw" "$dev" 2> /dev/null
+            new="${new}own $line$NL"
+            has "$notes" "own $line" ||
+                said="${said}the route to $net via $gw on $dev is not set: the unit is on that network itself (${what#own })$NL" ;;
+        there) ! has "$had" "$line" || added=$added$line$NL ;;
+        *) missing=$missing$line$NL ;;
+        esac
+    done << EOT
+$left
+EOT
+    # Known as added here before they are: ended in between, it would leave routes nobody takes away.
+    record "$added$missing" || { rm -f "$SEEN"; return 0; }
+    while read -r dev net gw; do
+        [ -n "$gw" ] || continue
+        line="$dev $net $gw"
+        if why=$(ip4or6 add "$net" "$gw" "$dev" 2>&1); then
+            added=$added$line$NL
+        elif has "$notes" "told $line"; then
+            new="${new}told $line$NL"
+        elif has "$notes" "once $line"; then
+            new="${new}told $line$NL"
+            said="${said}the route to $net via $gw on $dev could not be set (tried again when the network changes, and every minute): ${why%%"$NL"*}$NL"
+        else
+            new="${new}once $line$NL"
+        fi
+    done << EOT
+$missing
+EOT
+    record "$added"
+    rm -f "$TRIES" "$SEEN"
+    if [ -n "$new" ]; then printf '%s' "$new" > "$NOTES"; else rm -f "$NOTES"; fi
+    [ -n "$want" ] || return 0
+    look
+    [ "$state" != "$before" ] || printf '%s' "$state" > "$SEEN"
+}
+
+# flush_ra IFACE: /proc/net/ipv6_route's lines: network, its prefix (hex), source, its prefix,
+# gateway, metric, count, use, flags, socket. The flag of a route an advertisement gave:
+# RTF_ADDRCONF, 0x00040000.
+flush_ra() {
+    awk -v dev="$1" 'function hex(s,  i, v) { v = 0; for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return v }
+        function addr(s,  i, a) { a = substr(s, 1, 4); for (i = 5; i < 32; i += 4) a = a ":" substr(s, i, 4); return a }
+        $10 == dev && substr($9, 4, 1) ~ /[4-7c-f]/ { print addr($1) "/" hex($2), $5 ~ /^0+$/ ? "" : addr($5) }' "$ROUTE6" 2> /dev/null |
+        while read -r net gw; do "$IP" -6 route del "$net" ${gw:+via "$gw"} dev "$1" 2> /dev/null; done
+}
+
+case "$#:${1:-}" in
+2:flush-ra) flush_ra "$2" ;;
+1:/*) [ -d "$RUN" ] || mkdir -p "$RUN"; routes "$1" ;;
+*) echo "usage: net-routes FILE | flush-ra IFACE" >&2; exit 2 ;;
+esac
+exit 0

@@ -47,44 +47,72 @@ func tacPad(session []byte, key string, version, seq byte, n int) []byte {
 	return out[:n]
 }
 
-func tacacsCheck(ctx context.Context, server, key string, timeout time.Duration, user, password, from string) Result {
+// tacacsCheck asks one server whether the password is right; cfg set: over TLS 1.3 (RFC
+// 9887), with no obfuscation and no key.
+func tacacsCheck(ctx context.Context, server, key string, cfg *tls.Config, timeout time.Duration, user, password, from string) Result {
 	if len(user) > 255 || len(password) > 255 || len(from) > 255 {
 		return Result{Reached: true, Server: server, Message: "user name or password too long for TACACS+: refused"}
 	}
-	d := net.Dialer{Timeout: timeout}
-	conn, err := d.DialContext(ctx, "tcp", server)
+	conn, work, err := dial(ctx, server, cfg, timeout)
 	if err != nil {
-		return Result{Server: server, Message: err.Error()}
+		return unanswered(server, err)
 	}
 	defer conn.Close()
-	conn.SetDeadline(deadlineOf(ctx, timeout))
-	return tacacsExchange(conn, server, key, false, user, password, from)
+	r := tacacsLogin(conn, server, key, cfg != nil, user, password, from)
+	r.Shake = work
+	return r
 }
 
-// tacacsTLSCheck is TACACS+ over TLS 1.3 (RFC 9887): no obfuscation, the unencrypted flag
-// on every packet, and a reply without it ends the session.
-func tacacsTLSCheck(ctx context.Context, server string, cfg *tls.Config, timeout time.Duration, user, password, from string) Result {
-	if len(user) > 255 || len(password) > 255 || len(from) > 255 {
-		return Result{Reached: true, Server: server, Message: "user name or password too long for TACACS+: refused"}
-	}
-	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: timeout}, Config: cfg}
-	dctx, cancel := context.WithDeadline(ctx, deadlineOf(ctx, timeout))
-	defer cancel()
-	conn, err := d.DialContext(dctx, "tcp", server)
-	if err != nil {
-		return Result{Server: server, Message: "TLS: " + err.Error()}
-	}
-	defer conn.Close()
-	conn.SetDeadline(deadlineOf(ctx, timeout))
-	return tacacsExchange(conn, server, "", true, user, password, from)
-}
-
-// tacacsExchange sends one PAP authentication START and reads its REPLY: obfuscated with
-// key, or (inTLS) in the clear inside TLS.
-func tacacsExchange(conn net.Conn, server, key string, inTLS bool, user, password, from string) Result {
-	fail := func(err error) Result { return Result{Server: server, Message: err.Error()} }
+// tacacsAsk sends one packet of type typ, the first of its session, and reads the answer's
+// body: obfuscated with key, or (inTLS) in the clear inside TLS, with the unencrypted flag
+// on every packet; an answer without it ends the session.
+func tacacsAsk(conn net.Conn, key string, inTLS bool, version, typ byte, body []byte) ([]byte, error) {
 	session := make([]byte, 4)
 	rand.Read(session)
+	flags := byte(0)
+	if inTLS {
+		flags = tacUnencrypted
+	} else {
+		p := tacPad(session, key, version, 1, len(body))
+		for i := range body {
+			body[i] ^= p[i]
+		}
+	}
+	hdr := []byte{version, typ, 1, flags, session[0], session[1], session[2], session[3], 0, 0, 0, 0}
+	binary.BigEndian.PutUint32(hdr[8:], uint32(len(body)))
+	if _, err := conn.Write(append(hdr, body...)); err != nil {
+		return nil, err
+	}
+
+	rh := make([]byte, 12)
+	if _, err := io.ReadFull(conn, rh); err != nil {
+		return nil, fmt.Errorf("no answer: %v", err)
+	}
+	n := binary.BigEndian.Uint32(rh[8:])
+	if rh[0]>>4 != 0xc || rh[1] != typ || rh[2] != 2 || string(rh[4:8]) != string(session) || n < 6 || n > 65536 {
+		return nil, errors.New("the server's answer does not make sense")
+	}
+	reply := make([]byte, n)
+	if _, err := io.ReadFull(conn, reply); err != nil {
+		return nil, fmt.Errorf("no whole answer: %v", err)
+	}
+	switch {
+	case inTLS && rh[3]&tacUnencrypted == 0:
+		return nil, errors.New("the server obfuscated its answer inside TLS (RFC 9887 forbids it): not believed")
+	case !inTLS && rh[3]&tacUnencrypted != 0:
+		return nil, errors.New("the server answered without the shared key's obfuscation: not believed")
+	case !inTLS:
+		p := tacPad(session, key, rh[0], rh[2], len(reply))
+		for i := range reply {
+			reply[i] ^= p[i]
+		}
+	}
+	return reply, nil
+}
+
+// tacacsLogin sends one PAP authentication START and reads its REPLY.
+func tacacsLogin(conn net.Conn, server, key string, inTLS bool, user, password, from string) Result {
+	fail := func(err error) Result { return unanswered(server, err) }
 	port := "ssh"
 	body := []byte{tacActionLogin, tacPrivUser, tacTypePAP, tacServiceLogin,
 		byte(len(user)), byte(len(port)), byte(len(from)), byte(len(password))}
@@ -92,43 +120,9 @@ func tacacsExchange(conn net.Conn, server, key string, inTLS bool, user, passwor
 	body = append(body, port...)
 	body = append(body, from...)
 	body = append(body, password...)
-	flags := byte(0)
-	if inTLS {
-		flags = tacUnencrypted
-	} else {
-		p := tacPad(session, key, tacVersionPAP, 1, len(body))
-		for i := range body {
-			body[i] ^= p[i]
-		}
-	}
-	hdr := []byte{tacVersionPAP, tacAuthen, 1, flags, session[0], session[1], session[2], session[3], 0, 0, 0, 0}
-	binary.BigEndian.PutUint32(hdr[8:], uint32(len(body)))
-	if _, err := conn.Write(append(hdr, body...)); err != nil {
+	reply, err := tacacsAsk(conn, key, inTLS, tacVersionPAP, tacAuthen, body)
+	if err != nil {
 		return fail(err)
-	}
-
-	rh := make([]byte, 12)
-	if _, err := io.ReadFull(conn, rh); err != nil {
-		return fail(fmt.Errorf("no answer: %v", err))
-	}
-	n := binary.BigEndian.Uint32(rh[8:])
-	if rh[0]>>4 != 0xc || rh[1] != tacAuthen || rh[2] != 2 || string(rh[4:8]) != string(session) || n < 6 || n > 65536 {
-		return fail(errors.New("the server's answer does not make sense"))
-	}
-	reply := make([]byte, n)
-	if _, err := io.ReadFull(conn, reply); err != nil {
-		return fail(fmt.Errorf("no whole answer: %v", err))
-	}
-	switch {
-	case inTLS && rh[3]&tacUnencrypted == 0:
-		return fail(errors.New("the server obfuscated its answer inside TLS (RFC 9887 forbids it): not believed"))
-	case !inTLS && rh[3]&tacUnencrypted != 0:
-		return fail(errors.New("the server answered without the shared key's obfuscation: not believed"))
-	case !inTLS:
-		p := tacPad(session, key, rh[0], rh[2], len(reply))
-		for i := range reply {
-			reply[i] ^= p[i]
-		}
 	}
 	ml, dl := int(binary.BigEndian.Uint16(reply[2:])), int(binary.BigEndian.Uint16(reply[4:]))
 	if 6+ml+dl != len(reply) {

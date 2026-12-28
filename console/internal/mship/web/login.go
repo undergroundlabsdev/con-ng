@@ -9,13 +9,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"con-ng/console/internal/auth"
+	"con-ng/console/internal/guard"
 	"con-ng/console/internal/mship/store"
 	"con-ng/console/internal/mship/totp"
+	"con-ng/console/internal/mship/userdb"
 	"con-ng/console/internal/safefile"
 )
 
@@ -40,7 +43,7 @@ var decoyHash = sync.OnceValue(func() string {
 })
 
 func (s *Server) loginView(w http.ResponseWriter, status int, errText string) {
-	render(w, status, "login.html", map[string]any{"Error": errText})
+	render(w, status, "login.html", map[string]any{"Error": errText, "Notice": s.notice()})
 }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +62,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		forbidden(w)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	received, ok := s.receivedForm(w, r)
+	if !ok {
+		return
+	}
+	defer received()
 	name, password := r.PostFormValue("name"), r.PostFormValue("password")
 	addr := addrOf(r)
 	done, allowed := s.attempt(name, addr)
@@ -68,6 +75,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.loginView(w, http.StatusTooManyRequests, msgLocked)
 		return
 	}
+	defer s.checking(r)()
 	var u store.User
 	var found bool
 	s.DB.View(func(v *store.View) { u, found = v.UserByName(name) })
@@ -85,24 +93,49 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.loginView(w, http.StatusUnauthorized, msgWrong)
 		return
 	}
+	s.noteLong(u, password)
 	s.endSession(r) // whatever this browser had before
 	if u.TOTPEnabled {
 		// A right password does not clear the user's failed logins: wrong codes count on.
 		done(partway)
-		if err := s.startSession(w, u, true, true, time.Time{}); err != nil {
-			http.Error(w, "cannot start a session", http.StatusInternalServerError)
-			return
-		}
-		http.Redirect(w, r, "/login/code", http.StatusSeeOther)
+		s.begin(w, u, true, true, time.Time{}, "/login/code", "cannot start a session")
 		return
 	}
 	done(passed)
-	if err := s.startSession(w, u, false, false, time.Time{}); err != nil {
-		http.Error(w, "cannot start a session", http.StatusInternalServerError)
+	if !s.begin(w, u, false, false, time.Time{}, landing(u), "cannot start a session") {
 		return
 	}
+	s.keep(r)
 	s.logf("web login: %s from %s (password only: TOTP off)", u.Name, addr)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// noteLong notes at a login that the password is long enough for units, of one that was set before
+// mothership noted it: the hash does not tell. (With TOTP on, before the code: the password was
+// right, and that is all it says.)
+func (s *Server) noteLong(u store.User, password string) {
+	if u.LongPassword || !userdb.LongEnough(password) {
+		return
+	}
+	err := s.DB.Update(u.ID, func(tx *store.Tx) error {
+		cur, ok := tx.User(u.ID)
+		if !ok || cur.Hash != u.Hash || cur.LongPassword {
+			return nil
+		}
+		cur.LongPassword = true
+		return tx.Put(cur)
+	})
+	if err != nil {
+		s.logf("web: %s's password could not be noted as long enough for units: %v", u.Name, err)
+	}
+}
+
+// landing is where a whole login goes: the password page for a user who must change the
+// password, the front page for the others.
+func landing(u store.User) string {
+	if u.MustChange {
+		return "/password"
+	}
+	return "/"
 }
 
 func (s *Server) codeView(w http.ResponseWriter, status int, errText string) {
@@ -116,7 +149,7 @@ func (s *Server) codePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := s.halfDone(r); !ok {
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		s.loader(w)
 		return
 	}
 	s.codeView(w, http.StatusOK, "")
@@ -130,12 +163,20 @@ func (s *Server) loginCode(w http.ResponseWriter, r *http.Request) {
 		forbidden(w)
 		return
 	}
-	se, ok := s.halfDone(r)
+	if _, ok := s.halfDone(r); !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	received, ok := s.receivedForm(w, r)
+	if !ok {
+		return
+	}
+	defer received()
+	se, ok := s.halfDone(r) // the code may have been long in coming
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	addr := addrOf(r)
 	done, allowed := s.attempt(se.name, addr)
 	if !allowed {
@@ -145,9 +186,10 @@ func (s *Server) loginCode(w http.ResponseWriter, r *http.Request) {
 		s.loginView(w, http.StatusTooManyRequests, msgLocked)
 		return
 	}
+	defer s.checking(r)()
 	var u store.User
 	s.DB.View(func(v *store.View) { u, ok = v.User(se.user) })
-	if !ok || !s.checkCode(u.ID, u.TOTPSecret, r.PostFormValue("code")) {
+	if !ok || u.Hash != se.stamp || !s.checkCode(u.ID, u.TOTPSecret, r.PostFormValue("code")) {
 		done(failed)
 		s.logf("web login refused (wrong code): %s from %s", se.name, addr)
 		s.codeView(w, http.StatusUnauthorized, msgCode)
@@ -155,12 +197,11 @@ func (s *Server) loginCode(w http.ResponseWriter, r *http.Request) {
 	}
 	done(passed)
 	s.endSession(r)
-	if err := s.startSession(w, u, true, false, time.Time{}); err != nil {
-		http.Error(w, "cannot start a session", http.StatusInternalServerError)
+	if !s.begin(w, u, true, false, time.Time{}, landing(u), "cannot start a session") {
 		return
 	}
+	s.keep(r)
 	s.logf("web login: %s from %s", u.Name, addr)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -168,7 +209,9 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		forbidden(w)
 		return
 	}
-	s.endSession(r)
+	if guard.Proved(r) { // without the proof only this browser forgets the login
+		s.endSession(r)
+	}
 	clearCookie(w)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
@@ -179,11 +222,10 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) totpPage(w http.ResponseWriter, r *http.Request) {
 	se, ok := s.current(r)
 	if !ok {
-		to := "/login"
-		if _, half := s.halfDone(r); half {
-			to = "/login/code"
-		}
-		http.Redirect(w, r, to, http.StatusSeeOther)
+		s.toLogin(w, r)
+		return
+	}
+	if mustRefuse(w, r, se) {
 		return
 	}
 	s.totpView(w, r, http.StatusOK, se, "")
@@ -239,22 +281,6 @@ func (s *Server) offeredSecret(r *http.Request) ([]byte, error) {
 // msgChange is the answer to a wrong password or code when TOTP is turned on or off.
 const msgChange = "Wrong password or code. Check the app's clock, and type the code it shows now."
 
-// changeTOTP is what turning TOTP on and off share: the request must come from our pages
-// and carry a whole login.
-func (s *Server) changeTOTP(w http.ResponseWriter, r *http.Request) (session, bool) {
-	if !sameOrigin(r) {
-		forbidden(w)
-		return session{}, false
-	}
-	se, ok := s.current(r)
-	if !ok {
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
-		return session{}, false
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	return se, true
-}
-
 // checkChange checks the user's password and a TOTP code of secret, counted as a login is
 // (a stolen session cannot guess codes here, nor change TOTP without the password). It
 // answers the request itself when they are wrong or the user name is locked out.
@@ -285,11 +311,7 @@ func (s *Server) checkChange(w http.ResponseWriter, r *http.Request, se session,
 // for the secret this session's TOTP page offered: right, the secret is stored with TOTP
 // enabled, every other session of the user ends (their secrets are worth nothing now),
 // and this one goes on under a new id.
-func (s *Server) enableTOTP(w http.ResponseWriter, r *http.Request) {
-	se, ok := s.changeTOTP(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) enableTOTP(w http.ResponseWriter, r *http.Request, se session) {
 	if se.code {
 		http.Error(w, "TOTP is on already", http.StatusConflict)
 		return
@@ -301,23 +323,20 @@ func (s *Server) enableTOTP(w http.ResponseWriter, r *http.Request) {
 	if !s.checkChange(w, r, se, se.secret) {
 		return
 	}
-	u, err := s.setTOTP(se, se.secret)
+	u, err := s.setTOTP(r, se, se.secret)
 	if err != nil {
 		http.Error(w, "TOTP was not enabled: "+err.Error(), http.StatusConflict)
 		return
 	}
 	s.logf("TOTP enabled: %s from %s", u.Name, addrOf(r))
-	s.restart(w, r, u, se)
+	s.restart(w, r, u, se, "TOTP was enabled")
 }
 
 // disableTOTP turns the user's TOTP off, given the password and a current code: every
 // other session of the user ends, and this one goes on under a new id.
-func (s *Server) disableTOTP(w http.ResponseWriter, r *http.Request) {
-	se, ok := s.changeTOTP(w, r)
-	if !ok {
-		return
-	}
+func (s *Server) disableTOTP(w http.ResponseWriter, r *http.Request, se session) {
 	var u store.User
+	var ok bool
 	s.DB.View(func(v *store.View) { u, ok = v.User(se.user) })
 	if !ok || !u.TOTPEnabled {
 		http.Error(w, "TOTP is not on", http.StatusConflict)
@@ -326,20 +345,20 @@ func (s *Server) disableTOTP(w http.ResponseWriter, r *http.Request) {
 	if !s.checkChange(w, r, se, u.TOTPSecret) {
 		return
 	}
-	u, err := s.setTOTP(se, nil)
+	u, err := s.setTOTP(r, se, nil)
 	if err != nil {
 		http.Error(w, "TOTP was not turned off: "+err.Error(), http.StatusConflict)
 		return
 	}
 	s.logf("TOTP turned off: %s from %s", u.Name, addrOf(r))
-	s.restart(w, r, u, se)
+	s.restart(w, r, u, se, "TOTP was turned off")
 }
 
 // setTOTP stores the user's TOTP secret (nil: TOTP off), if the user is still as the
 // session logged in.
-func (s *Server) setTOTP(se session, secret []byte) (store.User, error) {
+func (s *Server) setTOTP(r *http.Request, se session, secret []byte) (store.User, error) {
 	var u store.User
-	err := s.DB.Update(se.user, func(tx *store.Tx) error {
+	err := s.saving(r).Update(se.user, func(tx *store.Tx) error {
 		cur, ok := tx.User(se.user)
 		if !ok || cur.Hash != se.stamp || cur.Name != se.name || cur.TOTPEnabled != se.code {
 			return errors.New("the user was changed meanwhile: log in again")
@@ -352,14 +371,92 @@ func (s *Server) setTOTP(se session, secret []byte) (store.User, error) {
 }
 
 // restart ends every session of the user and gives this browser a new one, after TOTP was
-// turned on or off; the new one ends when the old would have (no new 12 hours).
-func (s *Server) restart(w http.ResponseWriter, r *http.Request, u store.User, old session) {
+// turned on or off or the password changed (what says which); the new one ends when the
+// old would have (no new 12 hours).
+func (s *Server) restart(w http.ResponseWriter, r *http.Request, u store.User, old session, what string) {
 	s.EndUser(u.ID)
-	if err := s.startSession(w, u, u.TOTPEnabled, false, old.began); err != nil {
-		http.Error(w, "TOTP was changed, but a session could not be started: log in again", http.StatusInternalServerError)
+	s.begin(w, u, u.TOTPEnabled, false, old.began, "/", what+", but a session could not be started: log in again")
+}
+
+// --- One's own password ---
+
+func (s *Server) passwordView(w http.ResponseWriter, status int, se session, errText string) {
+	render(w, status, "password.html", map[string]any{"Name": se.name, "Must": se.must, "Min": userdb.MinPassword,
+		"Error": errText})
+}
+
+// passwordPage is GET /password: the form that changes one's own password.
+func (s *Server) passwordPage(w http.ResponseWriter, r *http.Request, se session) {
+	s.passwordView(w, http.StatusOK, se, "")
+}
+
+const homeNote = "home" // the front page's key among the flashes
+
+// changePassword is POST /password: the user's own password, given the current one and
+// the new one twice, at least userdb.MinPassword characters and not the current one. A wrong
+// current password counts as a failed login (a stolen session cannot guess it here).
+// Right, the new password is stored and MustChange cleared, every other session of the
+// user ends, and this one goes on under a new id.
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, se session) {
+	current, n1, n2 := r.PostFormValue("current"), r.PostFormValue("new"), r.PostFormValue("again")
+	switch {
+	case n1 != n2:
+		s.passwordView(w, http.StatusBadRequest, se, "The two new passwords are not the same.")
+		return
+	case !userdb.LongEnough(n1):
+		s.passwordView(w, http.StatusBadRequest, se, "The new password is shorter than "+strconv.Itoa(userdb.MinPassword)+" characters.")
+		return
+	case n1 == current:
+		s.passwordView(w, http.StatusBadRequest, se, "The new password must not be the current one.")
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	addr := addrOf(r)
+	done, allowed := s.attempt(se.name, addr)
+	if !allowed {
+		s.logf("password change refused (locked out): %s from %s", se.name, addr)
+		s.passwordView(w, http.StatusTooManyRequests, se, msgLocked)
+		return
+	}
+	var u store.User
+	var ok bool
+	s.DB.View(func(v *store.View) { u, ok = v.User(se.user) })
+	if !ok || !auth.VerifyPassword(u.Hash, current) {
+		done(failed)
+		s.logf("password change refused (wrong password): %s from %s", se.name, addr)
+		s.passwordView(w, http.StatusUnauthorized, se, "The current password is wrong.")
+		return
+	}
+	done(passed)
+	u, err := s.setOwnPassword(r, se, n1)
+	if err != nil {
+		s.passwordView(w, statusOf(err), se, "The password was not changed: "+err.Error())
+		return
+	}
+	s.logf("web: %s changed their password (from %s)", u.Name, addr)
+	if _, offline, _ := s.reachesOf(u.ID); len(offline) > 0 {
+		s.setNote(u.ID, homeNote, pageNote{notice: "Your password is changed. " + stillThere(offline, oldPassword)})
+	}
+	s.restart(w, r, u, se, "the password was changed")
+}
+
+// setOwnPassword stores the user's new password and clears MustChange, if the user is
+// still as the session logged in. The change log has it as the user's.
+func (s *Server) setOwnPassword(r *http.Request, se session, password string) (store.User, error) {
+	hash, err := newHash(password)
+	if err != nil {
+		return store.User{}, err
+	}
+	var u store.User
+	err = s.saving(r).Update(se.user, func(tx *store.Tx) error {
+		cur, ok := tx.User(se.user)
+		if !ok || cur.Hash != se.stamp || cur.Name != se.name || cur.TOTPEnabled != se.code {
+			return conflict("the user was changed meanwhile: log in again")
+		}
+		cur.Hash, cur.MustChange, cur.LongPassword = hash, false, true
+		u = cur
+		return tx.Put(cur)
+	})
+	return u, err
 }
 
 // --- The last TOTP step of each user ---

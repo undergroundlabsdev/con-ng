@@ -107,6 +107,9 @@ func (s *Server) takeEvents(device string, c net.Conn) error {
 		if err := s.Events.Put(device, f.Run, e); err != nil {
 			return storeErr(err)
 		}
+		if s.SawEvent != nil {
+			s.SawEvent(device, e)
+		}
 	}
 }
 

@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# What the front panel is allowed, as root on the unit (an administrator: doas con-panel ...);
+# the web UI's Settings › Restart and reset tab sets the same:
+#
+#   con-panel                       each setting: on (allowed, the default) or off
+#   con-panel factory-reset on|off  the panel's Factory reset
+#   con-panel reset-users on|off    the panel's Reset users
+#   con-panel restart on|off        the panel's Restart
+#
+# One turned off shows "disabled by the administrator" on its screen, and SELECT held there
+# does nothing (it is logged). The panel's "ethN to DHCP?" screens have no setting. The
+# settings are kept with the others (in their backup); a factory reset turns all on again.
+# The change is recorded in the activity record; the panel takes it within 2 seconds.
+#:
+case "${1:-}" in help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;; esac
+[ -d /var/lib/con-ng/console ] || { echo "con-panel: the console service's state is not mounted (see the log, tag console)" >&2; exit 1; }
+exec /usr/sbin/con-consoled -state /var/lib/con-ng/console panel-settings "$@"

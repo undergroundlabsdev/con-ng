@@ -3,6 +3,7 @@
 package auth
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -238,6 +239,39 @@ func TestTryCountsFirst(t *testing.T) {
 	}
 }
 
+// An IPv6 sender has a whole /64: its addresses are one source. IPv4 in IPv6 is IPv4.
+func TestLimiterCountsSources(t *testing.T) {
+	l := NewLimiter()
+	for i := range 5 {
+		l.Fail("admin", fmt.Sprintf("2001:db8:1:2::%x", i+1))
+	}
+	if l.Allow("admin", "2001:db8:1:2:ffff::9") || l.Allow("other", "2001:db8:1:2::77") {
+		t.Error("another address of the /64 is not held off")
+	}
+	if !l.Allow("admin", "2001:db8:1:3::1") {
+		t.Error("another /64 is held off")
+	}
+	l.Success("admin", "2001:db8:1:2::8")
+	if !l.Allow("admin", "2001:db8:1:2::1") {
+		t.Error("a success from the /64 did not clear it")
+	}
+	for range 3 {
+		l.Fail("bob", "192.0.2.7")
+	}
+	for range 2 {
+		l.Fail("bob", "::ffff:192.0.2.7")
+	}
+	if l.Allow("bob", "192.0.2.7") || l.Allow("bob", "::ffff:192.0.2.7") || !l.Allow("bob", "::ffff:192.0.2.8") {
+		t.Error("IPv4 in IPv6 is not counted as IPv4")
+	}
+	for i := range 5 {
+		l.Fail("eve", fmt.Sprintf("fe80::%x%%eth0", i+1))
+	}
+	if l.Allow("eve", "fe80::99%eth0") || !l.Allow("eve", "fe80::1%eth1") {
+		t.Error("a link's own addresses are not one source for each link")
+	}
+}
+
 func TestPasswordLength(t *testing.T) {
 	if _, err := HashPassword(strings.Repeat("x", 129)); err == nil {
 		t.Error("a password of 129 bytes was hashed")
@@ -260,5 +294,24 @@ func TestSessionLifetime(t *testing.T) {
 	}
 	if _, ok := ss.User(tok); ok {
 		t.Error("a session in use lived past a day")
+	}
+}
+
+// A grant's key that is no system says what the systems are, by number and label.
+func TestCheckSystemsRangeText(t *testing.T) {
+	err := CheckSystems(map[string]string{"117": "use"})
+	if err == nil || err.Error() != `system "117": systems are 101 (NET-A) to 116 (NET-P)` {
+		t.Errorf("%v", err)
+	}
+}
+
+// The recovery store's device account: no new user may take its name.
+func TestRecoveryNameReserved(t *testing.T) {
+	s, err := OpenStore(filepath.Join(t.TempDir(), "users.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Create("recovery", "a long enough password 1", RoleUser, nil, nil, false); err == nil {
+		t.Error("a user named recovery was added")
 	}
 }

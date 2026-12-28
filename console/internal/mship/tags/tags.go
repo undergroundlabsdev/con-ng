@@ -27,6 +27,7 @@ import (
 
 	"con-ng/console/internal/mship/rights"
 	"con-ng/console/internal/mship/store"
+	"con-ng/console/internal/unitid"
 )
 
 // The limits of design 10 and 10.1.
@@ -296,13 +297,21 @@ func DeleteTx(tx *store.Tx, id uint16) error {
 				delete(d.PortTags, port)
 			}
 		}
-		if !changed {
+		usb := false
+		for i := range d.USB {
+			if n := len(d.USB[i].Tags); n > 0 {
+				d.USB[i].Tags = slices.DeleteFunc(d.USB[i].Tags, func(x uint16) bool { return x == id })
+				usb = usb || len(d.USB[i].Tags) < n
+			}
+		}
+		if !changed && !usb {
 			continue
 		}
-		ports = true
+		ports = ports || changed
 		if len(d.PortTags) == 0 {
 			d.PortTags = nil
 		}
+		d.USB = usbTagged(d.USB)
 		if err := tx.Put(d); err != nil {
 			return err
 		}
@@ -323,12 +332,21 @@ func DeleteTx(tx *store.Tx, id uint16) error {
 	return raiseTagDB(tx, m)
 }
 
-// Uses counts the ports (of every device) that carry a tag and the constellations whose
-// rule names it: what deleting it takes it from.
-func Uses(v *store.View, id uint16) (ports, constellations int) {
+// USBThere says whether a device's USB console can be opened now. One that cannot is shown
+// nowhere and counted nowhere; without a USBThere (nil) none is.
+type USBThere func(deviceID, usb string) bool
+
+// Uses counts the ports (of every device) that carry a tag, USB consoles as there says, and the
+// constellations whose rule names it.
+func Uses(v *store.View, id uint16, there USBThere) (ports, constellations int) {
 	for _, d := range v.Devices() {
 		for _, ids := range d.PortTags {
 			if slices.Contains(ids, id) {
+				ports++
+			}
+		}
+		for _, p := range d.USB {
+			if there != nil && slices.Contains(p.Tags, id) && there(d.ID, p.ID) {
 				ports++
 			}
 		}
@@ -417,6 +435,79 @@ func SetPortTagsTx(tx *store.Tx, deviceID string, port int, ids []uint16) error 
 		return err
 	}
 	return raiseUnitDB(tx, tx.Meta())
+}
+
+// usbTagged is ps without those that carry no tag; nil when none is left.
+func usbTagged(ps []store.USBPort) []store.USBPort {
+	ps = slices.DeleteFunc(ps, func(p store.USBPort) bool { return len(p.Tags) == 0 })
+	if len(ps) == 0 {
+		return nil
+	}
+	return ps
+}
+
+// USBTags is the tags the device's USB console carries.
+func USBTags(d store.Device, usb string) []uint16 {
+	for _, p := range d.USB {
+		if p.ID == usb {
+			return p.Tags
+		}
+	}
+	return nil
+}
+
+// SetUSBTags is SetPortTags for a USB console, by its id. Its tags are mothership's alone: they are
+// not in the unit's database, whose version so does not rise.
+func SetUSBTags(db *store.DB, by, deviceID, usb string, ids []uint16) error {
+	return db.Update(by, func(tx *store.Tx) error {
+		if rights.DeviceLevel(&tx.View, by, deviceID) != rights.Admin {
+			return ErrNoRights
+		}
+		d, ok := tx.Device(deviceID)
+		if !ok {
+			return ErrNoDevice
+		}
+		if unitid.Valid(usb) == "" {
+			return refuse(ErrNoPort, "there is no such USB console")
+		}
+		set, err := tagSet(&tx.View, ids)
+		if err != nil {
+			return err
+		}
+		if len(set) > MaxOnPort {
+			return refuse(ErrTooManyOnPort, "a port carries at most %d tags (%d were given)", MaxOnPort, len(set))
+		}
+		if slices.Equal(USBTags(d, usb), set) {
+			return nil
+		}
+		i := slices.IndexFunc(d.USB, func(p store.USBPort) bool { return p.ID == usb })
+		switch {
+		case i >= 0:
+			d.USB[i].Tags = set
+		case len(d.USB) >= store.MaxUSBPorts:
+			return refuse(ErrNoPort, "%d USB consoles of this unit carry tags already, the most there can be", store.MaxUSBPorts)
+		default:
+			d.USB = append(d.USB, store.USBPort{ID: usb, Tags: set})
+		}
+		d.USB = usbTagged(d.USB)
+		return tx.Put(d)
+	})
+}
+
+// KeepUSBTx drops the tags of the device's USB consoles that are not among those known: the ids
+// its unit remembers.
+func KeepUSBTx(tx *store.Tx, deviceID string, known []string) error {
+	d, ok := tx.Device(deviceID)
+	if !ok {
+		return nil
+	}
+	n := len(d.USB)
+	d.USB = slices.DeleteFunc(d.USB, func(p store.USBPort) bool { return !slices.Contains(known, p.ID) })
+	if len(d.USB) == n {
+		return nil
+	}
+	d.USB = usbTagged(d.USB)
+	return tx.Put(d)
 }
 
 // MayManage tells whether the user may create, edit or delete a constellation with this
@@ -539,32 +630,34 @@ func DeleteConstellation(db *store.DB, by, id string) error {
 	})
 }
 
-// DevicePort is one port of one device.
+// DevicePort is one port of one device; a USB console has its id in USB, and no Port.
 type DevicePort struct {
 	DeviceID string
 	Port     int
+	USB      string
 }
 
 // MatchingPorts lists the ports that carry any (or all) of the constellation's tags, on
 // devices in its scope that the user may see (at least viewer on the device's branch): a
-// constellation grants nothing. Ordered by device name, then port.
-func MatchingPorts(v *store.View, userID string, c store.Constellation) []DevicePort {
-	return matching(v, c, func(d store.Device) bool { return rights.DeviceLevel(v, userID, d.ID) >= rights.Viewer })
+// constellation grants nothing. USB consoles are among them as there says. Ordered by device
+// name, then port, the USB consoles after.
+func MatchingPorts(v *store.View, userID string, c store.Constellation, there USBThere) []DevicePort {
+	return matching(v, c, there, func(d store.Device) bool { return rights.DeviceLevel(v, userID, d.ID) >= rights.Viewer })
 }
 
 // AllMatchingPorts is MatchingPorts on every device, whoever may see it: for mothership's
 // own command line, whose user is trusted as Root's admins are.
 func AllMatchingPorts(v *store.View, c store.Constellation) []DevicePort {
-	return matching(v, c, func(store.Device) bool { return true })
+	return matching(v, c, nil, func(store.Device) bool { return true })
 }
 
-func matching(v *store.View, c store.Constellation, sees func(d store.Device) bool) []DevicePort {
+func matching(v *store.View, c store.Constellation, there USBThere, sees func(d store.Device) bool) []DevicePort {
 	var out []DevicePort
 	if len(c.Tags) == 0 {
 		return out
 	}
 	for _, d := range v.Devices() { // by name
-		if len(d.PortTags) == 0 || !inScope(v, d.Branch, c.Scope) || !sees(d) {
+		if len(d.PortTags)+len(d.USB) == 0 || !inScope(v, d.Branch, c.Scope) || !sees(d) {
 			continue
 		}
 		ports := make([]int, 0, len(d.PortTags))
@@ -576,6 +669,11 @@ func matching(v *store.View, c store.Constellation, sees func(d store.Device) bo
 		slices.Sort(ports)
 		for _, p := range ports {
 			out = append(out, DevicePort{DeviceID: d.ID, Port: p})
+		}
+		for _, p := range d.USB {
+			if there != nil && matches(p.Tags, c.Tags, c.Match == "all") && there(d.ID, p.ID) {
+				out = append(out, DevicePort{DeviceID: d.ID, USB: p.ID})
+			}
 		}
 	}
 	return out

@@ -1,0 +1,6 @@
+#!/bin/sh
+# The probe's stand-in for the systems' API steps, as "con-consoled probe HOST PORT": what the
+# file offer beside it holds, or the error in offer-fail and 1.
+d=${0%/*}
+[ -s "$d/offer-fail" ] && { cat "$d/offer-fail"; exit 1; }
+cat "$d/offer"

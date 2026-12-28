@@ -1,0 +1,808 @@
+con-ng's changes to noVNC 1.7.0 (MPL 2.0, as the files they change). A hostile server could stop
+the viewer for hours with a few bytes, and in Firefox the page around it too: huge pictures in
+a small message, thousands of them in one update, pictures outside the screen, a JPEG with
+thousands of passes. So:
+- drawing is done in slices of 50 ms, or 64 million points, with a pause as long after each;
+- a picture outside the screen, a screen of more than 8192 x 4320 points and a pointer of more
+  than 512 x 512 end the session; so does a name of more than 1 MB;
+- a JPEG or PNG goes to the browser only after a look at its parts: one that is neither, that has
+  another size than its place, or a JPEG with more than 64 passes, or with more points in all of
+  them than 12 whole screens of 8192 x 4320, ends the session. It is decoded by
+  createImageBitmap(), and one that fails there, or takes more than 30 s, ends the session;
+- what waits behind an unfinished picture is bounded, in number and in bytes (64 MB);
+- a PNG with 16 bits or interlaced ends the session too;
+- the encoding JPEG takes at most 4 MB and 1000 parts for one picture, and 64 KB of tables;
+- the clipboard, which con-ng does not use, is neither offered nor read: its texts are passed
+  over as they come, up to 256 MB each;
+- H.264, which con-ng does not offer, is left out.
+
+--- a/core/decoders/hextile.js
++++ b/core/decoders/hextile.js
+@@ -126,6 +126,11 @@
+             }
+             this._lastsubencoding = subencoding;
+             this._tiles--;
++
++            // con-ng: the caller comes again after a pause
++            if (this._tiles > 0 && display.tired()) {
++                return false;
++            }
+         }
+ 
+         return true;
+--- a/core/decoders/jpeg.js
++++ b/core/decoders/jpeg.js
+@@ -7,6 +7,11 @@
+  *
+  */
+ 
++// con-ng: as much as Tight can have in one picture, and more parts than any has
++const MAX_PICTURE = 4 * 1024 * 1024;
++const MAX_SEGMENTS = 1000;
++const MAX_TABLES = 64 * 1024;   // remembered, and copied into each picture without any
++
+ export default class JPEGDecoder {
+     constructor() {
+         // RealVNC will reuse the quantization tables
+@@ -15,6 +20,8 @@
+         this._cachedHuffmanTables = [];
+ 
+         this._segments = [];
++        this._bytes = 0;
++        this._scanned = 0; // con-ng: of a scan that has not come to its end
+     }
+ 
+     decodeRect(x, y, width, height, sock, display, depth) {
+@@ -25,6 +32,11 @@
+                 return false;
+             }
+             this._segments.push(segment);
++            // con-ng: a picture has an end
++            this._bytes += segment.length;
++            if (this._segments.length > MAX_SEGMENTS || this._bytes > MAX_PICTURE) {
++                throw new Error("The JPEG image is too long");
++            }
+             // End of image?
+             if (segment[1] === 0xD9) {
+                 break;
+@@ -44,6 +56,10 @@
+             }
+         }
+ 
++        if (huffmanTables.concat(quantTables).reduce((n, s) => n + s.length, 0) > MAX_TABLES) {
++            throw new Error("The JPEG image's tables are too long");
++        }
++
+         const sofIndex = this._segments.findIndex(
+             x => x[1] == 0xC0 || x[1] == 0xC2
+         );
+@@ -82,6 +98,7 @@
+         }
+ 
+         this._segments = [];
++        this._bytes = 0;
+ 
+         return true;
+     }
+@@ -116,7 +133,8 @@
+             return null;
+         }
+ 
+-        let extra = 0;
++        let extra = this._scanned;
++        this._scanned = 0;
+         if (type === 0xDA) {
+             // start of scan
+             if (sock.rQwait("JPEG", length-2 + 2, 4)) {
+@@ -128,12 +146,17 @@
+ 
+             while (true) {
+                 let idx = data.indexOf(0xFF, length-2+extra);
++                if (idx === -1 && len > MAX_PICTURE || extra > MAX_PICTURE) {
++                    throw new Error("The JPEG image is too long");
++                }
+                 if (idx === -1) {
++                    this._scanned = len - (length-2);
+                     sock.rQwait("JPEG", Infinity, 4);
+                     return null;
+                 }
+ 
+                 if (idx === len-1) {
++                    this._scanned = idx - (length-2);
+                     sock.rQwait("JPEG", Infinity, 4);
+                     return null;
+                 }
+--- a/core/decoders/rre.js
++++ b/core/decoders/rre.js
+@@ -37,6 +37,11 @@
+             display.fillRect(x + sx, y + sy, swidth, sheight, color);
+ 
+             this._subrects--;
++
++            // con-ng: the caller comes again after a pause
++            if (this._subrects > 0 && display.tired()) {
++                return false;
++            }
+         }
+ 
+         return true;
+--- a/core/decoders/zrle.js
++++ b/core/decoders/zrle.js
+@@ -15,6 +15,7 @@
+ export default class ZRLEDecoder {
+     constructor() {
+         this._length = 0;
++        this._tile = 0; // con-ng: the next one, after a pause
+         this._inflator = new Inflate();
+ 
+         this._pixelBuffer = new Uint8Array(ZRLE_TILE_WIDTH * ZRLE_TILE_HEIGHT * 4);
+@@ -28,18 +29,29 @@
+             }
+             this._length = sock.rQshift32();
+         }
+-        if (sock.rQwait("Zlib data", this._length)) {
+-            return false;
+-        }
+-
+-        const data = sock.rQshiftBytes(this._length, false);
++        if (this._tile === 0) {
++            if (sock.rQwait("Zlib data", this._length)) {
++                return false;
++            }
+ 
+-        this._inflator.setInput(data);
++            this._inflator.setInput(sock.rQshiftBytes(this._length));
++        }
++        display.unfinished = false;
+ 
++        let tile = 0;
+         for (let ty = y; ty < y + height; ty += ZRLE_TILE_HEIGHT) {
+             let th = Math.min(ZRLE_TILE_HEIGHT, y + height - ty);
+ 
+             for (let tx = x; tx < x + width; tx += ZRLE_TILE_WIDTH) {
++                if (tile++ < this._tile) {
++                    continue;
++                }
++                if (tile > 1 && display.tired()) {
++                    this._tile = tile - 1;
++                    display.unfinished = true;
++                    return false;
++                }
++
+                 let tw = Math.min(ZRLE_TILE_WIDTH, x + width - tx);
+ 
+                 const tileSize = tw * th;
+@@ -67,6 +79,7 @@
+             }
+         }
+         this._length = 0;
++        this._tile = 0;
+         return true;
+     }
+ 
+--- a/core/display.js
++++ b/core/display.js
+@@ -7,11 +7,84 @@
+  */
+ 
+ import * as Log from './util/logging.js';
+-import Base64 from "./base64.js";
+ import { toSigned32bit } from './util/int.js';
+ 
++// con-ng: a hostile server can ask for hours of work, and gigabytes, in a few bytes, and what
++// stands still then is not this frame alone. So work is done in slices with pauses between.
++const SLICE_TIME = 50;                  // ms
++const SLICE_PIXELS = 64 * 1024 * 1024;  // the browser may do the drawing later than it says
++const MAX_PIXELS = 8192 * 4320;         // of the framebuffer
++const MAX_QUEUED = 64 * 1024 * 1024;    // bytes that wait for an earlier picture
++const MAX_PASSES = 64;                  // of a JPEG; honest ones have about ten,
++const MAX_PASSED = 12 * MAX_PIXELS;     // and points in all of its passes
++const PICTURE_TIME = 30000;             // ms for the browser to decode one
++
++// con-ng: whether a browser may have this picture. It goes by the content, not by the name, and
++// decodes all of it in one go: a JPEG of 1 MB can hold minutes of passes over the same points.
++function decodable(data, width, height) {
++    const u16 = at => data[at] << 8 | data[at + 1];
++    if ([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52].every((b, i) => data[i] === b)) { // PNG, IHDR
++        return data.length > 33 && u16(16) === 0 && u16(18) === width && u16(20) === 0 && u16(22) === height &&
++               data[24] <= 8 && data[28] === 0; // 16 bits and interlaced: seconds to decode
++    }
++    if (u16(0) !== 0xffd8) {
++        return false;
++    }
++    let passes = 0, frame = false;
++    for (let at = 2; at + 4 <= data.length || u16(at) === 0xffd9;) {
++        if (data[at] !== 0xff) {
++            return false;
++        }
++        const kind = data[at + 1];
++        if (kind === 0xff) { // it may come more than once
++            at++;
++            continue;
++        }
++        if (kind === 0xd9) {
++            return frame && passes > 0;
++        }
++        if (kind < 0xc0 || kind >= 0xd0 && kind <= 0xd8 || u16(at + 2) < 2) {
++            return false;
++        }
++        if (kind >= 0xc0 && kind <= 0xcf && kind !== 0xc4) {
++            if (frame || kind > 0xc2 || u16(at + 5) !== height || u16(at + 7) !== width) {
++                return false;
++            }
++            frame = true;
++        }
++        at += 2 + u16(at + 2);
++        if (kind === 0xda) {
++            passes++;
++            if (passes > MAX_PASSES || passes * width * height > MAX_PASSED) {
++                return false;
++            }
++            for (;;) { // over the pass itself, to the next marker
++                at = data.indexOf(0xff, at);
++                if (at < 0 || at + 1 >= data.length) {
++                    return false;
++                }
++                if (data[at + 1] === 0xff) {
++                    at++;
++                } else if (data[at + 1] === 0 || data[at + 1] >= 0xd0 && data[at + 1] <= 0xd7) {
++                    at += 2;
++                } else {
++                    break;
++                }
++            }
++        }
++    }
++    return false;
++}
++
+ export default class Display {
+     constructor(target) {
++        this._sliceBegan = 0;
++        this._slicePixels = 0;
++        this._queued = 0;
++        this.onbad = () => {}; // a picture cannot be drawn: called with the reason
++        this._resting = false;
++        this.unfinished = false; // a decoder has paused in a picture whose bytes it has
++
+         this._drawCtx = null;
+ 
+         this._renderQ = [];  // queue drawing actions for in-oder rendering
+@@ -89,6 +162,39 @@
+ 
+     // ===== PUBLIC METHODS =====
+ 
++    // con-ng: a slice of work begins
++    beginSlice() {
++        this._sliceBegan = performance.now();
++        this._slicePixels = 0;
++    }
++
++    // con-ng: it is time for a pause
++    tired() {
++        return this.full() || this._spent();
++    }
++
++    _spent() {
++        return this._slicePixels > SLICE_PIXELS || performance.now() - this._sliceBegan > SLICE_TIME;
++    }
++
++    // con-ng: how long: as long as was worked
++    pause() {
++        return Math.min(1000, Math.max(10, performance.now() - this._sliceBegan));
++    }
++
++    // con-ng: too much waits to be drawn
++    full() {
++        return this._queued > MAX_QUEUED;
++    }
++
++    static fits(width, height) {
++        return width * height <= MAX_PIXELS;
++    }
++
++    _worked(width, height) {
++        this._slicePixels += Math.min(width, this._fbWidth) * Math.min(height, this._fbHeight) + 1024;
++    }
++
+     viewportChangePos(deltaX, deltaY) {
+         const vp = this._viewportLoc;
+         deltaX = Math.floor(deltaX);
+@@ -283,6 +389,7 @@
+             }
+ 
+             if ((w > 0) && (h > 0)) {
++                this._worked(w, h);
+                 // FIXME: We may need to disable image smoothing here
+                 //        as well (see copyImage()), but we haven't
+                 //        noticed any problem yet.
+@@ -324,6 +431,7 @@
+                 'color': color
+             });
+         } else {
++            this._worked(width, height);
+             this._setFillColor(color);
+             this._drawCtx.fillRect(x, y, width, height);
+             this._damage(x, y, width, height);
+@@ -342,6 +450,8 @@
+                 'height': h,
+             });
+         } else {
++            this._worked(w, h);
++
+             // Due to this bug among others [1] we need to disable the image-smoothing to
+             // avoid getting a blur effect when copying data.
+             //
+@@ -367,28 +477,37 @@
+             return;
+         }
+ 
+-        const img = new Image();
+-        img.src = "data: " + mime + ";base64," + Base64.encode(arr);
+-
+-        this._renderQPush({
++        // con-ng: not by an <img>: that is decoded while it is drawn, and in Firefox the page
++        // around the viewer waits for it; and one that is broken would be waited for for ever
++        if (!decodable(arr, width, height)) {
++            throw new Error("Not a picture, or not one of this size, or one with too many passes");
++        }
++        const a = {
+             'type': 'img',
+-            'img': img,
+-            'x': x,
+-            'y': y,
+-            'width': width,
+-            'height': height
+-        });
+-    }
+-
+-    videoFrame(x, y, width, height, frame) {
+-        this._renderQPush({
+-            'type': 'frame',
+-            'frame': frame,
++            'img': null,
++            'bytes': arr.length,
+             'x': x,
+             'y': y,
+             'width': width,
+             'height': height
++        };
++        const late = setTimeout(() => this.onbad("A picture was not decoded in time"), PICTURE_TIME);
++        createImageBitmap(new Blob([arr], { type: mime }), { colorSpaceConversion: "none" }).then((img) => {
++            clearTimeout(late);
++            if (img.width !== width || img.height !== height) {
++                this.onbad("A picture has another size");
++                return;
++            }
++            a.img = img;
++            if (this._renderQ[0] === a && !this._resting) {
++                this.beginSlice();
++                this._scanRenderQ();
++            }
++        }, () => {
++            clearTimeout(late);
++            this.onbad("A picture cannot be decoded");
+         });
++        this._renderQPush(a);
+     }
+ 
+     blitImage(x, y, width, height, arr, offset, fromQueue) {
+@@ -407,6 +526,8 @@
+                 'height': height,
+             });
+         } else {
++            this._worked(width, height);
++
+             // NB(directxman12): arr must be an Type Array view
+             let data = new Uint8ClampedArray(arr.buffer,
+                                              arr.byteOffset + offset,
+@@ -418,6 +539,7 @@
+     }
+ 
+     drawImage(img, ...args) {
++        this._worked(img.width, img.height);
+         this._drawCtx.drawImage(img, ...args);
+ 
+         if (args.length <= 4) {
+@@ -481,6 +603,7 @@
+ 
+     _renderQPush(action) {
+         this._renderQ.push(action);
++        this._queued += this._weight(action);
+         if (this._renderQ.length === 1) {
+             // If this can be rendered immediately it will be, otherwise
+             // the scanner will wait for the relevant event
+@@ -488,11 +611,9 @@
+         }
+     }
+ 
+-    _resumeRenderQ() {
+-        // "this" is the object that is ready, not the
+-        // display object
+-        this.removeEventListener('load', this._noVNCDisplay._resumeRenderQ);
+-        this._noVNCDisplay._scanRenderQ();
++    // con-ng: the bytes that an action of the queue holds, about
++    _weight(action) {
++        return 300 + (action.bytes || 0) + ('data' in action || 'img' in action ? action.width * action.height * 4 : 0);
+     }
+ 
+     _scanRenderQ() {
+@@ -513,58 +634,26 @@
+                     this.blitImage(a.x, a.y, a.width, a.height, a.data, 0, true);
+                     break;
+                 case 'img':
+-                    if (a.img.complete) {
+-                        if (a.img.width !== a.width || a.img.height !== a.height) {
+-                            Log.Error("Decoded image has incorrect dimensions. Got " +
+-                                      a.img.width + "x" + a.img.height + ". Expected " +
+-                                      a.width + "x" + a.height + ".");
+-                            return;
+-                        }
++                    if (a.img !== null) {
+                         this.drawImage(a.img, a.x, a.y);
+-                        // This helps the browser free the memory right
+-                        // away, rather than ballooning
+-                        a.img.src = "";
+-                    } else {
+-                        a.img._noVNCDisplay = this;
+-                        a.img.addEventListener('load', this._resumeRenderQ);
+-                        // We need to wait for this image to 'load'
+-                        // to keep things in-order
+-                        ready = false;
+-                    }
+-                    break;
+-                case 'frame':
+-                    if (a.frame.ready) {
+-                        // The encoded frame may be larger than the rect due to
+-                        // limitations of the encoder, so we need to crop the
+-                        // frame.
+-                        let frame = a.frame.frame;
+-                        if (frame.codedWidth < a.width || frame.codedHeight < a.height) {
+-                            Log.Warn("Decoded video frame does not cover its full rectangle area. Expecting at least " +
+-                                      a.width + "x" + a.height + " but got " +
+-                                      frame.codedWidth + "x" + frame.codedHeight);
+-                        }
+-                        const sx = 0;
+-                        const sy = 0;
+-                        const sw = a.width;
+-                        const sh = a.height;
+-                        const dx = a.x;
+-                        const dy = a.y;
+-                        const dw = sw;
+-                        const dh = sh;
+-                        this.drawImage(frame, sx, sy, sw, sh, dx, dy, dw, dh);
+-                        frame.close();
++                        a.img.close();
+                     } else {
+-                        let display = this;
+-                        a.frame.promise.then(() => {
+-                            display._scanRenderQ();
+-                        });
+-                        ready = false;
++                        ready = false; // imageRect() goes on when it is decoded
+                     }
+                     break;
+             }
+ 
+             if (ready) {
+-                this._renderQ.shift();
++                this._queued -= this._weight(this._renderQ.shift());
++                if (this._renderQ.length > 0 && this._spent()) {
++                    this._resting = true;
++                    setTimeout(() => {
++                        this._resting = false;
++                        this.beginSlice();
++                        this._scanRenderQ();
++                    }, this.pause());
++                    return;
++                }
+             }
+         }
+ 
+--- a/core/rfb.js
++++ b/core/rfb.js
+@@ -10,7 +10,7 @@
+ import { toUnsigned32bit, toSigned32bit } from './util/int.js';
+ import * as Log from './util/logging.js';
+ import { encodeUTF8, decodeUTF8 } from './util/strings.js';
+-import { dragThreshold, supportsWebCodecsH264Decode } from './util/browser.js';
++import { dragThreshold } from './util/browser.js';
+ import { clientToElement } from './util/element.js';
+ import { setCapture } from './util/events.js';
+ import EventTargetMixin from './util/eventtarget.js';
+@@ -36,7 +36,6 @@
+ import TightPNGDecoder from "./decoders/tightpng.js";
+ import ZRLEDecoder from "./decoders/zrle.js";
+ import JPEGDecoder from "./decoders/jpeg.js";
+-import H264Decoder from "./decoders/h264.js";
+ 
+ // How many seconds to wait for a disconnect to finish
+ const DISCONNECT_TIMEOUT = 3;
+@@ -87,6 +86,12 @@
+ const extendedClipboardActionNotify  = 1 << 27;
+ const extendedClipboardActionProvide = 1 << 28;
+ 
++// con-ng: limits for what a server says of itself, and no clipboard
++const NO_CLIPBOARD = true;
++const MAX_TEXT = 1024 * 1024;
++const MAX_CLIPBOARD = 256 * 1024 * 1024;
++const MAX_CURSOR = 512;
++
+ export default class RFB extends EventTargetMixin {
+     constructor(target, urlOrChannel, options) {
+         if (!target) {
+@@ -164,6 +169,7 @@
+         this._sock = null;              // Websock object
+         this._display = null;           // Display object
+         this._flushing = false;         // Display flushing state
++        this._passOver = 0;  // con-ng: bytes of a clipboard's text still to come
+         this._keyboard = null;          // Keyboard input handler object
+         this._gestures = null;          // Gesture input handler object
+         this._resizeObserver = null;    // Resize observer object
+@@ -255,12 +261,16 @@
+         this._decoders[encodings.encodingTightPNG] = new TightPNGDecoder();
+         this._decoders[encodings.encodingZRLE] = new ZRLEDecoder();
+         this._decoders[encodings.encodingJPEG] = new JPEGDecoder();
+-        this._decoders[encodings.encodingH264] = new H264Decoder();
+ 
+         // NB: nothing that needs explicit teardown should be done
+         // before this point, since this can throw an exception
+         try {
+             this._display = new Display(this._canvas);
++            this._display.onbad = (why) => { // con-ng
++                if (this._rfbConnectionState === 'connected') {
++                    this._fail(why);
++                }
++            };
+         } catch (exc) {
+             Log.Error("Display exception: " + exc);
+             throw exc;
+@@ -983,7 +993,7 @@
+     }
+ 
+     _handleMessage() {
+-        if (this._sock.rQwait("message", 1)) {
++        if (!this._display.unfinished && this._sock.rQwait("message", 1)) {
+             Log.Warn("handleMessage called on an empty receive queue");
+             return;
+         }
+@@ -993,6 +1003,10 @@
+                 Log.Error("Got data while disconnected");
+                 break;
+             case 'connected':
++                if (this._flushing) {
++                    break;
++                }
++                this._display.beginSlice();
+                 while (true) {
+                     if (this._flushing) {
+                         break;
+@@ -1003,7 +1017,11 @@
+                     if (this._sock.rQwait("message", 1)) {
+                         break;
+                     }
++                    if (this._display.tired()) {
++                        break;
++                    }
+                 }
++                this._rest();
+                 break;
+             case 'connecting':
+                 while (this._rfbConnectionState === 'connecting') {
+@@ -2163,6 +2181,9 @@
+ 
+         /* Connection name/title */
+         const nameLength = this._sock.rQshift32();
++        if (nameLength > MAX_TEXT) {
++            return this._fail("The desktop's name is too long");
++        }
+         if (this._sock.rQwait('server init name', nameLength, 24)) { return false; }
+         let name = this._sock.rQshiftStr(nameLength);
+         name = decodeUTF8(name, true);
+@@ -2207,6 +2228,7 @@
+         // we're past the point where we could backtrack, so it's safe to call this
+         this._setDesktopName(name);
+         this._resize(width, height);
++        if (this._rfbConnectionState !== 'connecting') { return false; }
+ 
+         if (!this._viewOnly) { this._keyboard.grab(); }
+ 
+@@ -2232,9 +2254,6 @@
+         encs.push(encodings.encodingCopyRect);
+         // Only supported with full depth support
+         if (this._fbDepth == 24) {
+-            if (supportsWebCodecsH264Decode) {
+-                encs.push(encodings.encodingH264);
+-            }
+             encs.push(encodings.encodingTight);
+             encs.push(encodings.encodingTightPNG);
+             encs.push(encodings.encodingZRLE);
+@@ -2258,7 +2277,9 @@
+         encs.push(encodings.pseudoEncodingFence);
+         encs.push(encodings.pseudoEncodingContinuousUpdates);
+         encs.push(encodings.pseudoEncodingDesktopName);
+-        encs.push(encodings.pseudoEncodingExtendedClipboard);
++        if (!NO_CLIPBOARD) {
++            encs.push(encodings.pseudoEncodingExtendedClipboard);
++        }
+         encs.push(encodings.pseudoEncodingExtendedMouseButtons);
+ 
+         if (this._fbDepth == 24) {
+@@ -2333,8 +2354,16 @@
+         let length = this._sock.rQshift32();
+         length = toSigned32bit(length);
+ 
++        // con-ng: the clipboard is off; what comes is passed over unread
++        // as it comes, so its length does not matter; but this one is no text
++        if (Math.abs(length) > MAX_CLIPBOARD) {
++            return this._fail("The clipboard's text is too long");
++        }
++        if (NO_CLIPBOARD) {
++            this._passOver = Math.abs(length);
++            return this._passedOver();
++        }
+         if (this._sock.rQwait("ServerCutText content", Math.abs(length), 8)) { return false; }
+-
+         if (length >= 0) {
+             //Standard msg
+             const text = this._sock.rQshiftStr(length);
+@@ -2556,7 +2585,37 @@
+         return true;
+     }
+ 
++    // con-ng: a pause after a slice of work. What is left is done after it.
++    _rest() {
++        if (this._flushing || this._rfbConnectionState !== 'connected' || !this._display.tired()) {
++            return;
++        }
++        if (this._display.full()) {
++            this._waitForDisplay();
++            return;
++        }
++        this._flushing = true;
++        setTimeout(() => {
++            this._flushing = false;
++            if (this._rfbConnectionState === 'connected' && (this._display.unfinished || !this._sock.rQwait("message", 1))) {
++                this._handleMessage();
++            }
++        }, this._display.pause());
++    }
++
++    // con-ng: passes over what is there of a text; true at its end
++    _passedOver() {
++        const n = Math.min(this._passOver, this._sock.rQlen());
++        this._sock.rQskipBytes(n);
++        this._passOver -= n;
++        return this._passOver === 0;
++    }
++
+     _normalMsg() {
++        if (this._passOver > 0) {
++            return this._passedOver();
++        }
++
+         let msgType;
+         if (this._FBU.rects > 0) {
+             msgType = 0;
+@@ -2614,6 +2673,19 @@
+         }
+     }
+ 
++    _waitForDisplay() {
++        this._flushing = true;
++        this._display.flush()
++            .then(() => {
++                this._flushing = false;
++                // Resume processing
++                if (this._rfbConnectionState === 'connected' && (this._display.unfinished || !this._sock.rQwait("message", 1))) {
++                    this._handleMessage();
++                }
++            });
++        return false;
++    }
++
+     _framebufferUpdate() {
+         if (this._FBU.rects === 0) {
+             if (this._sock.rQwait("FBU header", 3, 1)) { return false; }
+@@ -2623,16 +2695,7 @@
+             // Make sure the previous frame is fully rendered first
+             // to avoid building up an excessive queue
+             if (this._display.pending()) {
+-                this._flushing = true;
+-                this._display.flush()
+-                    .then(() => {
+-                        this._flushing = false;
+-                        // Resume processing
+-                        if (!this._sock.rQwait("message", 1)) {
+-                            this._handleMessage();
+-                        }
+-                    });
+-                return false;
++                return this._waitForDisplay();
+             }
+         }
+ 
+@@ -2656,6 +2719,17 @@
+ 
+             this._FBU.rects--;
+             this._FBU.encoding = null;
++
++            if (this._rfbConnectionState !== 'connected') {
++                return false; // con-ng: _resize() may have failed
++            }
++
++            if (this._FBU.rects > 0 && this._display.full()) {
++                return this._waitForDisplay();
++            }
++            if (this._FBU.rects > 0 && this._display.tired()) {
++                return false;
++            }
+         }
+ 
+         this._display.flip();
+@@ -2706,6 +2780,9 @@
+         const hoty = this._FBU.y;  // hotspot-y
+         const w = this._FBU.width;
+         const h = this._FBU.height;
++        if (w > MAX_CURSOR || h > MAX_CURSOR) {
++            return this._fail("The pointer's picture is too large");
++        }
+         if (this._sock.rQwait("VMware cursor encoding", 1)) {
+             return false;
+         }
+@@ -2823,6 +2900,10 @@
+         const w = this._FBU.width;
+         const h = this._FBU.height;
+ 
++        if (w > MAX_CURSOR || h > MAX_CURSOR) {
++            return this._fail("The pointer's picture is too large");
++        }
++
+         const pixelslength = w * h * 4;
+         const masklength = Math.ceil(w / 8) * h;
+ 
+@@ -2861,6 +2942,9 @@
+ 
+         let length = this._sock.rQshift32();
+ 
++        if (length > MAX_TEXT) {
++            return this._fail("The desktop's name is too long");
++        }
+         if (this._sock.rQwait("DesktopName", length, 4)) {
+             return false;
+         }
+@@ -2981,6 +3065,11 @@
+             return false;
+         }
+ 
++        // con-ng: only what is on the screen is drawn
++        if (this._FBU.x + this._FBU.width > this._fbWidth || this._FBU.y + this._FBU.height > this._fbHeight) {
++            return this._fail("A picture outside the screen");
++        }
++
+         try {
+             return decoder.decodeRect(this._FBU.x, this._FBU.y,
+                                       this._FBU.width, this._FBU.height,
+@@ -3001,6 +3090,11 @@
+ 
+     // Handle resize-messages from the server
+     _resize(width, height) {
++        // con-ng: the unit's part and this one have a limit
++        if (!Display.fits(width, height)) {
++            return this._fail("The screen is too large: " + width + "x" + height);
++        }
++
+         this._fbWidth = width;
+         this._fbHeight = height;
+ 
+--- a/core/util/browser.js
++++ b/core/util/browser.js
+@@ -149,7 +149,7 @@
+ 
+     return true;
+ }
+-supportsWebCodecsH264Decode = await _checkWebCodecsH264DecodeSupport();
++// con-ng: H.264 is left out
+ 
+ /*
+  * The functions for detection of platforms and browsers below are exported

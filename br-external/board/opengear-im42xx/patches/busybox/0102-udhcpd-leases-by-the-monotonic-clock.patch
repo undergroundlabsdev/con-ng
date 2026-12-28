@@ -1,0 +1,106 @@
+udhcpd: leases go by the monotonic clock
+
+They ended by the wall clock: set forward (the first answer of a time server
+after a start without a clock), all were over at once; set back, they lasted
+that much longer and the range could run full.
+
+The leases file has the monotonic clock too, and dumpleases reads it so: the
+file is good for this start of the system only. Here it is in /run.
+
+--- a/networking/udhcp/dhcpd.c
++++ b/networking/udhcp/dhcpd.c
+@@ -136,7 +136,7 @@
+ static struct dyn_lease *oldest_expired_lease(void)
+ {
+ 	struct dyn_lease *oldest_lease = NULL;
+-	leasetime_t oldest_time = time(NULL);
++	leasetime_t oldest_time = monotonic_sec();
+ 	unsigned i;
+ 
+ 	/* Unexpired leases have g_leases[i].expires >= current time
+@@ -209,7 +209,7 @@
+ 		if (chaddr)
+ 			memcpy(oldest->lease_mac, chaddr, 6);
+ 		oldest->lease_nip = yiaddr;
+-		oldest->expires = time(NULL) + leasetime;
++		oldest->expires = monotonic_sec() + leasetime;
+ 	}
+ 
+ 	return oldest;
+@@ -218,7 +218,7 @@
+ /* True if a lease has expired */
+ static int is_expired_lease(struct dyn_lease *lease)
+ {
+-	return (lease->expires < (leasetime_t) time(NULL));
++	return (lease->expires < (leasetime_t) monotonic_sec());
+ }
+ 
+ /* Find the first lease that matches MAC, NULL if no match */
+@@ -466,7 +466,7 @@
+ 	if (fd < 0)
+ 		return;
+ 
+-	curr = written_at = time(NULL);
++	curr = written_at = monotonic_sec();
+ 
+ 	written_at = SWAP_BE64(written_at);
+ 	full_write(fd, &written_at, sizeof(written_at));
+@@ -520,7 +520,7 @@
+ 		goto ret;
+ 	written_at = SWAP_BE64(written_at);
+ 
+-	time_passed = time(NULL) - written_at;
++	time_passed = monotonic_sec() - written_at;
+ 	/* Strange written_at, or lease file from old version of udhcpd
+ 	 * which had no "written_at" field? */
+ 	if ((uint64_t)time_passed > 12 * 60 * 60)
+@@ -1288,7 +1288,7 @@
+ 			 && requested_nip == lease->lease_nip
+ 			) {
+ 				memset(lease->lease_mac, 0, sizeof(lease->lease_mac));
+-				lease->expires = time(NULL) + server_data.decline_time;
++				lease->expires = monotonic_sec() + server_data.decline_time;
+ 			}
+ 			break;
+ 
+@@ -1306,7 +1306,7 @@
+ 			 && lease  /* chaddr matches this lease */
+ 			 && packet.ciaddr == lease->lease_nip
+ 			) {
+-				lease->expires = time(NULL);
++				lease->expires = monotonic_sec();
+ 			}
+ 			break;
+ 
+--- a/networking/udhcp/dhcpd.h
++++ b/networking/udhcp/dhcpd.h
+@@ -69,7 +69,8 @@
+ typedef int32_t signed_leasetime_t;
+ 
+ struct dyn_lease {
+-	/* Unix time when lease expires. Kept in memory in host order.
++	/* When lease expires, in seconds of the monotonic clock: a wall clock
++	 * that is set ends or lengthens no lease. Kept in memory in host order.
+ 	 * When written to file, converted to network order
+ 	 * and adjusted (current time subtracted) */
+ 	leasetime_t expires;
+--- a/networking/udhcp/dumpleases.c
++++ b/networking/udhcp/dumpleases.c
+@@ -64,7 +64,7 @@
+ 
+ 	xread(fd, &written_at, sizeof(written_at));
+ 	written_at = SWAP_BE64(written_at);
+-	curr = time(NULL);
++	curr = monotonic_sec(); /* as udhcpd wrote it */
+ 	if (curr < written_at)
+ 		written_at = curr; /* lease file from future! :) */
+ 
+@@ -111,7 +111,7 @@
+ 				printf("%u days ", d);
+ 			printf("%02u:%02u:%02u\n", h, m, (unsigned)expires);
+ 		} else { /* -a */
+-			time_t t = expires_abs;
++			time_t t = time(NULL) + (expires_abs - curr);
+ 			fputs_stdout(ctime(&t));
+ 		}
+ 	}

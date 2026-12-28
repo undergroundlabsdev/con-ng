@@ -1,0 +1,346 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The Opengear's network, as root: what S40network (at boot) and console-sync (a change, on
+# trial, or its undoing) run to bring the sockets to the network settings. The SLC does this
+# with ifupdown; the Opengear has no interfaces file, and this does it with ip, udhcpc and
+# udhcpd from the files con-consoled network-files made (console-c/src/netcfg.h): eth0 and
+# eth1 (key=value lines), udhcpd-ethN.conf, routes, resolv.conf, hostname, ntp, syslog.
+#
+#   net-apply DIR   DIR (an absolute path, made by network-files) becomes the files in force,
+#                   /run/con-ng/net, and the unit follows them: each socket whose file (or
+#                   DHCP server's conf) differs from the one in force is taken down (its DHCP
+#                   client and server stopped, what the client added let go, its addresses
+#                   and routes flushed) and brought up as set; a socket whose files did not
+#                   change is not touched, so that a change to eth1 or to the host name never
+#                   takes eth0 off the network. Then the static routes (net-routes), the host name, resolv.conf (when no
+#                   socket takes DHCP; emptied when the last one stops taking it), syslogd's
+#                   server and ntpd. Run twice, the second run changes nothing.
+#   net-apply ntp   ntpd on the time servers set, else those DHCP offered (the DHCP script
+#                   records them in /run/con-ng/ntp-dhcp.IFACE and runs this when they
+#                   change; console-sync runs it when ntpd has died), else the built-in
+#                   default, pool.ntp.org (owner, 2026-12-23); started again only when they
+#                   change or it is not running (client only).
+#   net-apply step | stratum | periodic | unsync
+#                   ntpd's events (ntpd -S runs this, with stratum in the environment): on
+#                   step, stratum and periodic (every 11 minutes), at a stratum below 16 (the
+#                   clock synchronised), the RTC is set from the clock (hwclock -w -u), as the
+#                   SLC's console-sync does; a failure is logged once until a write works.
+#                   S01rtc reads the RTC at the next boot. Nothing else writes the RTC.
+#   net-apply dhcp IFACE
+#                   the socket's DHCP client or server, as its file in force says, started
+#                   when it is not running (console-sync, when it has ended).
+#   net-apply syslog
+#                   syslogd started again (console-sync, when it has ended or hangs).
+#   net-apply stop  both sockets down, the daemons stopped, no files in force.
+#   net-apply factory DIR
+#                   the factory settings' files written in DIR (an empty directory), as
+#                   con-consoled network-files writes the Opengear's defaults (ruling R1):
+#                   eth0 192.168.0.1/24 and DHCP, eth1 192.168.250.1/24 with no DHCP server.
+#                   S40network and console-sync apply them (net-apply DIR) when the good
+#                   settings are refused, so that the unit is always reachable.
+#
+# A socket's modes: dhcp (udhcpc), static (the address, the gateway if one is set, and
+# udhcpd when it has a DHCP server: the emergency port, ruling R2), both (the fixed address
+# and udhcpc beside it: the Opengear's eth0 pair, ruling R1; the DHCP script removes the
+# fixed address only when the network's router or DHCP server has it, D-14), off (down,
+# unless IPv6 keeps it on). IPv6: off disables it, auto takes addresses and routes from router
+# advertisements, static keeps the fixed address (and routes from advertisements only when no
+# gateway is set). Each socket's accept_ra says whether advertisements are taken at all ("no":
+# none, whatever the mode; IPv6 stays on with its link-local and any fixed address): by default
+# yes on eth0 and no on eth1, where a laptop sharing its connection would otherwise give the
+# unit an address and a route. A DHCP server there makes no difference.
+#
+# The daemons run in the foreground in the background, each with its pid in /run/con-ng
+# (udhcpc.IFACE.pid, udhcpd-IFACE.pid, which the conf names too, ntpd.pid); one is stopped
+# only if its pid file names a running process of that program. Every value is taken from
+# the files network-files wrote from settings it checked whole; each is checked again here
+# (letters, digits, '.', ':', '/', not first a '-') and always quoted, never split.
+# The surroundings come from variables so that tests can replace them.
+IP=${CON_NG_IP:-ip}
+UDHCPC=${CON_NG_UDHCPC:-udhcpc}
+UDHCPD=${CON_NG_UDHCPD:-udhcpd}
+NTPD=${CON_NG_NTPD:-ntpd}
+HOSTNAMECMD=${CON_NG_HOSTNAME:-hostname}
+SSD=${CON_NG_SSD:-start-stop-daemon}
+NETROUTES=${CON_NG_NET_ROUTES:-/usr/lib/con-ng/net-routes}
+SCRIPT=${CON_NG_DHCP_SCRIPT:-/usr/lib/con-ng/dhcp-script}
+HWCLOCK=${CON_NG_HWCLOCK:-hwclock}
+RTC=${CON_NG_RTC:-/dev/rtc0}
+# The time server when none is set and DHCP offers none.
+NTP_DEFAULT=pool.ntp.org
+RUN=${CON_NG_RUN:-/run/con-ng}
+RESOLV=${CON_NG_RESOLV:-/etc/resolv.conf}
+V6CONF=${CON_NG_IPV6_CONF:-/proc/sys/net/ipv6/conf}
+PROC=${CON_NG_PROC:-/proc}
+SYSLOGD_PID=${CON_NG_SYSLOGD_PID:-/var/run/syslogd.pid}
+KILL=${CON_NG_KILL:-kill}
+LOGGER=${CON_NG_LOGGER:-logger}
+NET=$RUN/net
+
+log() { "$LOGGER" -t network "$*"; }
+
+usage() {
+    echo "usage: net-apply DIR | ntp | dhcp IFACE | syslog | stop | factory DIR | step | stratum | periodic | unsync" >&2
+    exit 2
+}
+
+# key NAME FILE: NAME's value in a socket's file; "" if it has none, or one with anything
+# but letters, digits, '.', ':' and '/', or starting with anything but a letter or digit.
+key() {
+    v=$(sed -n "s/^$1=//p" "$2" 2> /dev/null | head -n 1)
+    case "$v" in *[!0-9A-Za-z.:/]* | [!0-9A-Za-z]*) v="" ;; esac
+    printf '%s' "$v"
+}
+
+# same A B: both missing, or both there with the same bytes.
+same() {
+    if [ -e "$1" ] || [ -e "$2" ]; then
+        cmp -s "$1" "$2"
+    fi
+}
+
+# running PIDFILE NAME: the pid in PIDFILE, if it is a running NAME (else nothing, false).
+running() {
+    p=$(head -c 16 "$1" 2> /dev/null)
+    case "$p" in '' | *[!0-9]*) return 1 ;; esac
+    [ "$(cat "$PROC/$p/comm" 2> /dev/null)" = "$2" ] || return 1
+    echo "$p"
+}
+
+# stop PIDFILE NAME: the NAME PIDFILE names stopped; the file gone.
+stop() {
+    p=$(running "$1" "$2") && "$KILL" "$p" 2> /dev/null
+    rm -f "$1"
+}
+
+# v6 IFACE MODE GATEWAY RA: the socket's IPv6 mode in the kernel. RA "yes": addresses and
+# routes are taken from router advertisements; anything else: none (auto is then link-local
+# only). static takes routes from them only with RA "yes" and no gateway set.
+v6() {
+    d=$V6CONF/$1
+    [ -d "$d" ] || return 0
+    case "$2" in
+    off) echo 1 > "$d/disable_ipv6" ;;
+    auto)
+        echo 0 > "$d/disable_ipv6"
+        if [ "$4" = yes ]; then
+            echo 1 > "$d/autoconf"; echo 1 > "$d/accept_ra"
+        else
+            echo 0 > "$d/autoconf"; echo 0 > "$d/accept_ra"
+        fi ;;
+    static)
+        echo 0 > "$d/disable_ipv6"; echo 0 > "$d/autoconf"
+        if [ "$4" = yes ] && [ -z "$3" ]; then echo 1 > "$d/accept_ra"; else echo 0 > "$d/accept_ra"; fi ;;
+    esac
+}
+
+# down IFACE: the socket as it runs now taken down: its DHCP client and server stopped, what
+# the client added (its address, route and name servers) let go as at the end of a lease,
+# its addresses and routes flushed. The link itself is left up (no new negotiation).
+down() {
+    stop "$RUN/udhcpc.$1.pid" udhcpc
+    stop "$RUN/udhcpd-$1.pid" udhcpd
+    if [ -f "$RUN/dhcp.$1" ] || [ -f "$RUN/dhcp-resolv.$1" ]; then
+        env interface="$1" "$SCRIPT" deconfig > /dev/null 2>&1 < /dev/null
+    fi
+    "$IP" -4 addr flush dev "$1" 2> /dev/null
+    "$IP" -6 addr flush dev "$1" scope global 2> /dev/null
+    "$IP" -4 route flush dev "$1" 2> /dev/null
+    "$IP" -6 route del default dev "$1" 2> /dev/null
+}
+
+# up IFACE: the socket brought up as its file in force says.
+up() {
+    f=$NET/$1
+    mode=$(key mode "$f")
+    v6mode=$(key v6 "$f")
+    v6gw=$(key v6_gateway "$f")
+    case "$mode" in dhcp | static | both | off) ;; *) log "$1: no mode in its settings: left down"; mode=off ;; esac
+    ra=$(key accept_ra "$f")
+    v6 "$1" "$v6mode" "$v6gw" "$ra"
+    # None taken: what advertisements gave before the sysctl was written (one may have come
+    # after down's flush) goes now, before any fixed address is added.
+    if [ "$ra" != yes ]; then
+        "$NETROUTES" flush-ra "$1"
+        "$IP" -6 addr flush dev "$1" scope global 2> /dev/null
+    fi
+    if [ "$mode" = off ] && [ "$v6mode" != auto ] && [ "$v6mode" != static ]; then
+        "$IP" link set "$1" down
+        return 0
+    fi
+    "$IP" link set "$1" up
+    if [ "$mode" = static ] || [ "$mode" = both ]; then
+        a=$(key address "$f")
+        [ -n "$a" ] && "$IP" addr add "$a" dev "$1" || log "$1: the address '$a' could not be set"
+        gw=$(key gateway "$f")
+        if [ "$mode" = static ] && [ -n "$gw" ]; then
+            "$IP" route add default via "$gw" dev "$1" || log "$1: the gateway $gw could not be set"
+        fi
+    fi
+    if [ "$v6mode" = static ]; then
+        a=$(key v6_address "$f")
+        [ -n "$a" ] && "$IP" -6 addr add "$a" dev "$1" || log "$1: the IPv6 address '$a' could not be set"
+        if [ -n "$v6gw" ]; then
+            "$IP" -6 route add default via "$v6gw" dev "$1" || log "$1: the IPv6 gateway $v6gw could not be set"
+        fi
+    fi
+    # Again once the link is up: autoconf off, so that no address from an advertisement slips in.
+    v6 "$1" "$v6mode" "$v6gw" "$ra"
+    dhcp "$1"
+}
+
+# dhcp IFACE: its DHCP client or server, as its file in force says, unless it runs already.
+dhcp() {
+    mode=$(key mode "$NET/$1")
+    if { [ "$mode" = dhcp ] || [ "$mode" = both ]; } && ! running "$RUN/udhcpc.$1.pid" udhcpc > /dev/null; then
+        "$UDHCPC" -f -i "$1" -s "$SCRIPT" > /dev/null 2>&1 < /dev/null &
+        echo $! > "$RUN/udhcpc.$1.pid"
+    fi
+    if [ "$mode" = static ] && [ -f "$NET/udhcpd-$1.conf" ] && ! running "$RUN/udhcpd-$1.pid" udhcpd > /dev/null; then
+        "$UDHCPD" -f -S "$NET/udhcpd-$1.conf" > /dev/null 2>&1 < /dev/null &
+        echo $! > "$RUN/udhcpd-$1.pid"
+    fi
+}
+
+# syslogd_pid and syslogd_end.
+SLLIB=${CON_NG_SYSLOGD_WATCH:-/usr/lib/con-ng/syslogd-watch}
+[ -r "$SLLIB" ] || SLLIB=${0%/*}/syslogd-watch # (run from the source tree)
+syslogd_pid() { :; }
+syslogd_end() { sleep 0.2 2> /dev/null; }
+# shellcheck source=/dev/null
+[ ! -r "$SLLIB" ] || . "$SLLIB"
+
+# syslog [again]: syslogd sends the log to the server set too ("host:port"; empty: none), started
+# again as S01syslogd starts it, only when that changes, or "again".
+syslog() {
+    target=$(head -c 300 "$NET/syslog" 2> /dev/null)
+    case "$target" in *[!]0-9A-Za-z.:_[-]* | -*) log "the syslog server '$target' is not used"; target="" ;; esac
+    [ -z "${1:-}" ] && [ "$target" = "$(cat "$RUN/syslog.target" 2> /dev/null)" ] && return 0 # none recorded: S01syslogd started it plainly
+    echo "$target" > "$RUN/syslog.target"
+    syslogd_pid "$SYSLOGD_PID"
+    "$SSD" --stop --pidfile "$SYSLOGD_PID" --exec /sbin/syslogd > /dev/null 2>&1
+    syslogd_end "$SYSLOGD_PID"
+    if [ -n "$target" ]; then
+        "$SSD" --start --background --make-pidfile --pidfile "$SYSLOGD_PID" --exec /sbin/syslogd -- -n -L -R "$target"
+    else
+        "$SSD" --start --background --make-pidfile --pidfile "$SYSLOGD_PID" --exec /sbin/syslogd -- -n
+    fi
+}
+
+# ntp: see the head of this file. One run at a time (the DHCP script's, console-sync's and a
+# change's may meet): a lock directory, waited for at most 5 s (one left by a run that died
+# is then taken over).
+ntp() {
+    i=0
+    while ! mkdir "$RUN/ntp.lock" 2> /dev/null && [ $i -lt 50 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    ntp_locked
+    rmdir "$RUN/ntp.lock" 2> /dev/null
+}
+
+ntp_locked() {
+    servers=$(cat "$NET/ntp" 2> /dev/null)
+    [ -n "$servers" ] || servers=$(cat "$RUN"/ntp-dhcp.* 2> /dev/null)
+    list=""
+    for s in $servers; do
+        case "$s" in *[!0-9A-Za-z.:-]* | -*) continue ;; esac
+        list="${list:+$list }$s"
+    done
+    [ -n "$list" ] || list=$NTP_DEFAULT
+    if [ "$list" = "$(cat "$RUN/ntp.servers" 2> /dev/null)" ]; then
+        running "$RUN/ntpd.pid" ntpd > /dev/null && return 0
+    fi
+    stop "$RUN/ntpd.pid" ntpd
+    echo "$list" > "$RUN/ntp.servers"
+    args=""
+    for s in $list; do args="$args -p $s"; done
+    # shellcheck disable=SC2086 # each was checked: no blanks, no glob characters
+    "$NTPD" -n -S "$0" $args > /dev/null 2>&1 < /dev/null &
+    echo $! > "$RUN/ntpd.pid"
+}
+
+# event NAME: one of ntpd's events (see the head of this file).
+event() {
+    case "$1" in step | stratum | periodic) ;; *) return 0 ;; esac
+    case "${stratum:-}" in '' | *[!0-9]*) return 0 ;; esac
+    [ "$stratum" -lt 16 ] || return 0
+    [ -e "$RTC" ] || return 0
+    if "$HWCLOCK" -w -u -f "$RTC" > /dev/null 2>&1; then
+        rm -f "$RUN/rtc-write-failed"
+    elif [ ! -e "$RUN/rtc-write-failed" ]; then
+        mkdir -p "$RUN" && : > "$RUN/rtc-write-failed"
+        "$LOGGER" -t ntp "the RTC could not be set from the clock (hwclock -w failed)"
+    fi
+}
+
+# factory DIR: see the head of this file. Byte for byte what network-files makes from no
+# settings file (console-c/src/netcfg.c netcfg_files).
+factory() {
+    printf 'mode=both\naddress=192.168.0.1/24\nv6=auto\naccept_ra=yes\n' > "$1/eth0" &&
+        printf 'mode=static\naddress=192.168.250.1/24\nv6=auto\naccept_ra=no\n' > "$1/eth1" &&
+        echo con-ng > "$1/hostname" &&
+        : > "$1/ntp" &&
+        : > "$1/syslog" &&
+        printf '%s\n' '{' '  "hostname": "con-ng",' '  "eth0": {' '    "mode": "both",' \
+            '    "address": "192.168.0.1/24"' '  },' '  "eth1": {' '    "mode": "static",' \
+            '    "address": "192.168.250.1/24"' '  }' '}' > "$1/settings.json"
+}
+
+# apply DIR: see the head of this file.
+apply() {
+    mkdir -p "$RUN"
+    changed=""
+    for i in eth0 eth1; do
+        if [ -d "$NET" ] && same "$1/$i" "$NET/$i" && same "$1/udhcpd-$i.conf" "$NET/udhcpd-$i.conf"; then
+            continue
+        fi
+        changed="$changed $i"
+        down "$i"
+    done
+    had_resolv=no
+    [ -f "$NET/resolv.conf" ] && had_resolv=yes
+    rm -rf "$NET"
+    mv "$1" "$NET" || { log "the network files could not be put in force"; return 1; }
+    # Made only when no socket takes DHCP (the DHCP client writes it then); emptied when the
+    # last static one goes, before a DHCP client adds its lines. Written through its link.
+    if [ -f "$NET/resolv.conf" ]; then
+        cat "$NET/resolv.conf" > "$RESOLV"
+    elif [ "$had_resolv" = yes ]; then
+        : > "$RESOLV"
+    fi
+    for i in $changed; do up "$i"; done
+    "$NETROUTES" "$NET/routes"
+    "$HOSTNAMECMD" -F "$NET/hostname" 2> /dev/null || log "the host name could not be set"
+    syslog
+    ntp
+}
+
+case "${1:-}" in
+ntp) ntp ;;
+dhcp)
+    case "${2:-}" in eth0 | eth1) dhcp "$2" ;; *) usage ;; esac
+    ;;
+syslog) syslog again ;;
+step | stratum | periodic | unsync) event "$1" ;;
+stop)
+    for i in eth0 eth1; do
+        down "$i"
+        "$IP" link set "$i" down 2> /dev/null
+    done
+    rm -rf "$NET"
+    stop "$RUN/ntpd.pid" ntpd
+    rm -f "$RUN/ntp.servers"
+    ;;
+factory)
+    [ $# -eq 2 ] && [ -d "$2" ] && [ "$2" != "$NET" ] || usage
+    factory "$2" || exit 1
+    ;;
+/*)
+    [ $# -eq 1 ] && [ -d "$1" ] && [ "$1" != "$NET" ] || usage
+    apply "$1"
+    ;;
+*) usage ;;
+esac
+exit 0

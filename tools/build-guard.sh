@@ -18,10 +18,14 @@
 #     than the kernel's changed (Buildroot does not redo packages it has already
 #     installed, so the root filesystem would keep its old content), if one of the other
 #     things that decide the root filesystem changed (this tree's own packages, the
-#     BusyBox fragment, the post-build script, or which files the overlay has), or if the
+#     BusyBox fragment and patches, the post-build scripts, or which files the overlay has), or if the
 #     tree has a build but no record: in each case the output tree must be removed and
 #     rebuilt.
 #   build-guard.sh --record OUT_DIR   record the current inputs as what OUT_DIR is built from.
+#
+# The board and defconfig are the SLC's unless CON_NG_BOARD (a directory name under
+# br-external/board) and CON_NG_DEFCONFIG (a file name under br-external/configs) name
+# others: the Opengear's build sets opengear-im42xx and con_ng_opengear_defconfig.
 set -eu
 
 record=no
@@ -29,8 +33,8 @@ if [ "${1:-}" = --record ]; then record=yes; shift; fi
 out=${1:?usage: build-guard.sh [--record] OUT_DIR [REPO_DIR]}
 repo=${2:-$(cd "$(dirname "$0")/.." && pwd)}
 
-board=$repo/br-external/board/con-ng
-defconfig=$repo/br-external/configs/con_ng_defconfig
+board=$repo/br-external/board/${CON_NG_BOARD:-con-ng}
+defconfig=$repo/br-external/configs/${CON_NG_DEFCONFIG:-con_ng_defconfig}
 pins_stamp=$out/.con-ng-pins
 kernel_stamp=$out/.con-ng-kernel-inputs
 config_stamp=$out/.con-ng-config
@@ -63,20 +67,54 @@ kernel_now=$(
     } | sha256sum | cut -d' ' -f1
 )
 
-# What else decides the root filesystem without Buildroot noticing a change: this tree's
-# packages (every file, by name and content), the BusyBox fragment, the post-build script,
-# and the names of the overlay's files. An overlay file's content is copied again at every
-# build, so only its name counts: a file removed from the overlay would otherwise stay in
-# an output tree that already has it.
+# The packages of this tree that the defconfig enables, as " name name ... ": a package
+# counts when the symbol its Config.in defines first is set to y in the defconfig, or when
+# it has no such symbol (to be safe). None of these packages selects another.
+pkgdir=$repo/br-external/package
+enabled=" "
+for p in "$pkgdir"/*/; do
+    [ -d "$p" ] || continue
+    p=${p%/}
+    sym=$(awk '$1 == "config" { print $2; exit }' "$p/Config.in" 2> /dev/null || true)
+    if [ -z "$sym" ] || grep -qx "$sym=y" "$defconfig"; then enabled="$enabled${p##*/} "; fi
+done
+is_enabled() { case "$enabled" in *" $1 "*) return 0 ;; esac; return 1; }
+
+# What else decides the root filesystem without Buildroot noticing a change: the packages
+# of this tree the defconfig enables (every file, by name and content), br-external's
+# Config.in (less the lines that bring in the other packages: a package another board
+# enables changes nothing here), the BusyBox fragment, the packages' patches (but
+# the kernel's), the post-build scripts, and the names of the overlay's files. An overlay file's content is copied again at every build, so only
+# its name counts: a file removed from the overlay would otherwise stay in an output tree
+# that already has it. (For a defconfig that enables all of this tree's packages, as the
+# SLC's did when this was written, this is the same text as before the packages were
+# counted one by one, so the hash recorded in an output tree stays valid.)
 rootfs_now=$(
     {
-        for d in "$repo/br-external/package" "$repo/br-external/Config.in" \
-                "$board/busybox.fragment" "$board/post-build.sh"; do
-            [ -e "$d" ] || continue
-            find "$d" -type f | LC_ALL=C sort | while IFS= read -r f; do
+        if [ -d "$pkgdir" ]; then
+            find "$pkgdir" -type f | LC_ALL=C sort | while IFS= read -r f; do
+                p=${f#"$pkgdir"/}; p=${p%%/*}
+                is_enabled "$p" || continue
                 echo "== ${f#"$repo"/}"
                 cat "$f"
             done
+        fi
+        if [ -f "$repo/br-external/Config.in" ]; then
+            echo "== br-external/Config.in"
+            while IFS= read -r line || [ -n "$line" ]; do
+                case "$line" in
+                'source "$BR2_EXTERNAL_CON_NG_PATH/package/'*'/Config.in"')
+                    p=${line#*/package/}; p=${p%%/*}
+                    is_enabled "$p" || continue ;;
+                esac
+                printf '%s\n' "$line"
+            done < "$repo/br-external/Config.in"
+        fi
+        for f in "$board/busybox.fragment" "$board/post-build.sh" "$board"/post-build.d/* "$board"/patches/*/*; do
+            [ -f "$f" ] || continue
+            case "$f" in "$board"/patches/linux/*) continue ;; esac # kernel_now has them
+            echo "== ${f#"$repo"/}"
+            cat "$f"
         done
         if [ -d "$board/rootfs-overlay" ]; then
             (cd "$board/rootfs-overlay" && find . ! -type d | LC_ALL=C sort) | sed 's/^/== overlay name /'
@@ -116,7 +154,7 @@ if [ "$(cat "$config_stamp")" != "$config_now" ]; then
 fi
 
 if [ "$(cat "$rootfs_stamp" 2>/dev/null)" != "$rootfs_now" ]; then
-    echo "build-guard: this tree's packages, the BusyBox fragment, the post-build script or the list of" >&2
+    echo "build-guard: this tree's packages, BusyBox's fragment, a patch, the post-build script or the list of" >&2
     echo "build-guard: overlay files changed since $out was built, and Buildroot does not redo what it" >&2
     echo "build-guard: has already installed: remove $out and rebuild" >&2
     exit 1

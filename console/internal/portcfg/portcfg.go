@@ -30,6 +30,10 @@ type Config struct {
 	SSHPort int  `json:"ssh_port,omitempty"`
 	// LogOff: the port is not logged (when the unit has log storage).
 	LogOff bool `json:"log_off,omitempty"`
+	// Syslog: what the device prints is sent, a line at a time, to the syslog server in the
+	// network settings (package portsyslog). Off unless set: plain syslog is not encrypted,
+	// and the output can hold passwords.
+	Syslog bool `json:"syslog,omitempty"`
 	// Alerts are texts that, in a line from the device, raise an alert (case ignored).
 	Alerts []string `json:"alerts,omitempty"`
 	// IdleMin: a session nobody types in for this many minutes ends (0: never).
@@ -75,6 +79,10 @@ func Default() Config { return Config{Line: port.Default} }
 
 // Names are host names and the like: they may become a way to reach a port.
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9._-]{0,32}$`)
+
+// ValidName says whether name follows the ports' rules for a name (empty included): at
+// most 32 letters, digits, '.', '-' and '_'.
+func ValidName(name string) bool { return nameRE.MatchString(name) }
 
 // Validate says whether the settings can be used.
 func (c Config) Validate() error {

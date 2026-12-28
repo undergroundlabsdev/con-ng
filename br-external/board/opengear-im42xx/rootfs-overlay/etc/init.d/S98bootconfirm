@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The end of a start: it is said so (S00second's deadline is over), and in the background
+# usr/lib/con-ng/boot-confirm confirms it once the unit is healthy, or restarts the unit if it never is.
+# A shutdown before that confirms it too if the unit is healthy then and its image is known to work, so
+# that quick restarts by hand are not taken for failures.
+RUN=${CON_NG_RUN:-/run/con-ng}
+CONFIRM=${CON_NG_BOOT_CONFIRM:-/usr/lib/con-ng/boot-confirm}
+case "${1:-}" in
+start)
+    mkdir -p "$RUN"
+    : > "$RUN/boot-done"
+    # (there are none after an ordinary start; beside the rest: a log that hangs must not keep boot-confirm away)
+    [ ! -e "$RUN/boot-notes" ] || while read -r line; do logger -t boot "$line"; done < "$RUN/boot-notes" > /dev/null 2>&1 &
+    "$CONFIRM" > /dev/null 2>&1 < /dev/null &
+    ;;
+stop) "$CONFIRM" now > /dev/null 2>&1 < /dev/null ;;
+restart | reload) ;;
+*) echo "Usage: $0 {start|stop}"; exit 1 ;;
+esac
+exit 0

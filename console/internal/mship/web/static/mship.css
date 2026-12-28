@@ -4,6 +4,8 @@
 body.login .hint { margin: -.4rem 0 .9rem; color: var(--dim); font-size: .8rem; }
 body.login main.wide { width: min(34rem, 94vw); }
 body.login .secret { font: 1.1rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .05em; }
+body.login textarea { display: block; width: 100%; margin-top: .25rem; padding: .5rem .6rem; font: .8rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
+body.login .keys { margin: 0 0 1rem; padding: 0; list-style: none; font: .75rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 body.login .uri { font: .75rem/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; text-align: left; }
 .tabs2 { display: flex; gap: .3rem; margin-bottom: 1rem; }
 .tabs2 a { padding: .3rem .8rem; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); text-decoration: none; }
@@ -59,7 +61,9 @@ body.admin p.note { margin: -.4rem 0 .8rem; color: var(--dim); white-space: pre-
   font-size: .72rem; line-height: 1.35; }
 /* The top bar's Branches button, and the tree it slides down over the page: it scrolls by
    itself, the page stays where it was. */
-.mnav { align-items: center; }
+.mnav { align-items: center; flex-wrap: wrap; row-gap: .3rem; }
+.mnav a, header .user { white-space: nowrap; }
+header { flex-wrap: wrap; row-gap: .4rem; }
 .mnav .treebtn { padding: .15rem .6rem; border: 1px solid var(--line); border-radius: 6px; }
 .mnav .treebtn[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .treewrap { position: relative; height: 0; z-index: 20; }
@@ -106,7 +110,15 @@ pre.join { padding: .6rem .8rem; background: var(--panel); border: 1px solid var
 .warn { padding: .5rem .8rem; background: var(--warn-bg); color: var(--warn-ink); border: 1px solid var(--warn-line); border-radius: 6px; }
 body.admin textarea, body.admin select { display: block; padding: .3rem .45rem; font: inherit; border: 1px solid var(--line); border-radius: 5px; }
 body.admin textarea { width: 100%; }
+body.admin legend { margin-bottom: .4rem; font-weight: 600; }
+body.admin h4 { margin: 1.2rem 0 .4rem; }
+button.danger { background: var(--panel); }
+body.admin details.more { margin-top: 1.5rem; }
+.wins .ptitle a.plabel { color: inherit; }
+.wins .ptitle a.gear { border: 1px solid #384055; border-radius: 6px; text-decoration: none; }
 /* A device's ports. */
+#ports td .tagchip { margin: .1rem 0; }
+#ports td.open, #ports td.line { white-space: nowrap; }
 #ports.stale { opacity: .55; }
 #ports table.ports { margin-bottom: 1rem; }
 
@@ -148,3 +160,8 @@ body.admin table.events tr.bad td { color: var(--bad); }
 body.admin form.eventsearch { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .4rem 1rem; margin-bottom: 1rem; }
 body.admin form.eventsearch label { margin: 0; }
 body.admin p.notify { margin: 0 0 1rem; }
+/* The pages Images and Updates. */
+body.admin p.warn { max-width: 60rem; padding: .5rem .7rem; background: var(--bad-bg); border: 1px solid var(--bad); border-radius: 6px; }
+body.admin code { word-break: break-all; }
+#jobunits.stale { opacity: .55; }
+#jobunits tr.bad td { background: var(--bad-bg); }

@@ -3,7 +3,7 @@
 // Package notice is the login notice: the legal text shown wherever someone logs in to the
 // unit. The web UI's login page shows it above the form; root's console-sync copies it to
 // /run/con-ng/notice, which SSH sends before the password (port 22 and the device ports)
-// and the console port's login prints after it (/etc/motd). Administrators change it in
+// and the console port's getty shows before its login prompt. Administrators change it in
 // the web UI. It is kept in the service's state directory.
 //
 // It goes to terminals as it is, so only printable ASCII, tabs and newlines are taken:
@@ -39,11 +39,13 @@ disciplinary action and to civil and criminal penalties.
 // Check returns the text as it is kept: line ends made "\n", spaces at the ends of lines
 // and blank lines at the end taken off, one newline at the end (none if the text is
 // blank). It refuses anything but printable ASCII, tabs and newlines, and a text over
-// MaxLen bytes or MaxLines lines.
+// MaxLen bytes (a newline at the end not counted) or MaxLines lines. What it returns passes
+// again.
 func Check(text string) (string, error) {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
-	if len(text) > MaxLen {
-		return "", fmt.Errorf("the notice is %d bytes, at most %d", len(text), MaxLen)
+	// Without the newline at its end, which a kept notice has beside its MaxLen bytes.
+	if n := len(strings.TrimSuffix(text, "\n")); n > MaxLen {
+		return "", fmt.Errorf("the notice is %d bytes, at most %d", n, MaxLen)
 	}
 	for _, c := range []byte(text) {
 		if c != '\n' && c != '\t' && (c < 0x20 || c > 0x7e) {

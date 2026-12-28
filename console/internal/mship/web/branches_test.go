@@ -53,9 +53,6 @@ func (f *fixture) branchByName(name string) (store.Branch, bool) {
 func editForm(b store.Branch) url.Values {
 	v := url.Values{"name": {b.Name}, "note": {b.Note}, "color": {b.Color}, "parent": {b.Parent},
 		"admins": b.Admins, "operators": b.Operators, "viewers": b.Viewers}
-	if b.Pinned {
-		v.Set("pinned", "on")
-	}
 	return v
 }
 
@@ -132,11 +129,11 @@ func TestEditBranchNeedsAdmin(t *testing.T) {
 	changed.Set("name", "Laboratory")
 	changed.Set("note", "Building 2, room 3")
 	changed.Set("color", "#AA5500")
-	changed.Set("pinned", "on")
+	changed.Set("pinned", "on") // a page of before
 	changed["viewers"] = []string{gv, gop}
 	wantRedirect(t, a.post("/b/"+lab+"/edit", changed), "/b/"+lab)
 	after, _ := f.getBranch(lab)
-	if after.Name != "Laboratory" || after.Note != "Building 2, room 3" || after.Color != "#aa5500" || !after.Pinned ||
+	if after.Name != "Laboratory" || after.Note != "Building 2, room 3" || after.Color != "#aa5500" || after.Pinned ||
 		len(after.Viewers) != 2 || after.Parent != f.root || len(after.Admins) != 1 || after.Admins[0] != ga {
 		t.Fatalf("after the edit: %+v", after)
 	}
@@ -149,12 +146,18 @@ func TestEditBranchNeedsAdmin(t *testing.T) {
 	if after, _ := f.getBranch(lab); after.Name != "Laboratory" {
 		t.Fatal("a refused edit changed the name")
 	}
-	// Unpinning: the box not sent.
-	changed = editForm(after)
-	changed.Del("pinned")
-	wantRedirect(t, a.post("/b/"+lab+"/edit", changed), "/b/"+lab)
-	if after, _ := f.getBranch(lab); after.Pinned {
-		t.Fatal("still pinned")
+	// The page has no box for "pinned": what is stored of it stays.
+	wantNotIn(t, a.get("/b/"+lab+"/edit").Body.String(), "inned")
+	if err := f.db.Update("test", func(tx *store.Tx) error {
+		b, _ := tx.Branch(lab)
+		b.Pinned = true
+		return tx.Put(b)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantRedirect(t, a.post("/b/"+lab+"/edit", editForm(after)), "/b/"+lab)
+	if after, _ := f.getBranch(lab); !after.Pinned {
+		t.Fatal("an edit dropped the stored pin")
 	}
 	r, _ := f.getBranch(rack)
 	changed = editForm(r)
@@ -464,7 +467,7 @@ func TestDevicePageDoesNotWaitForTheUnit(t *testing.T) {
 	rows := portRows(t, w.Body.String())
 	wantIn(t, rows, `data-device="`+p.id+`"`, "Asking the unit for its ports")
 	wantNotIn(t, rows, "<table", "could not be listed")
-	wantIn(t, w.Body.String(), `src="/static/device.js"`)
+	wantIn(t, w.Body.String(), `src="`+static.URL("/static/device.js")+`"`)
 	if a := p.units.requests(); len(a) != 0 {
 		t.Fatalf("the page asked the unit %+v", a)
 	}

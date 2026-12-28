@@ -1,0 +1,44 @@
+{
+  "systems": [
+    {
+      "n": 101,
+      "name": "sw1",
+      "host": "sw.example",
+      "tcp_port": 22,
+      "username": "netops",
+      "ssh_off": true,
+      "algorithms": {}
+    },
+    {
+      "n": 102,
+      "name": "win",
+      "host": "desk.example",
+      "tcp_port": 3389,
+      "username": "rdp(no-login)",
+      "ssh_off": true,
+      "idle_min": 30,
+      "algorithms": {},
+      "protocol": "rdp"
+    },
+    {
+      "n": 103,
+      "name": "kvm",
+      "host": "kvm.example",
+      "tcp_port": 5900,
+      "username": "vnc(no-login)",
+      "ssh_off": true,
+      "algorithms": {},
+      "protocol": "vnc"
+    },
+    {
+      "n": 104,
+      "name": "ilo",
+      "host": "ilo.example",
+      "tcp_port": 443,
+      "username": "ilo4(no-login)",
+      "ssh_off": true,
+      "algorithms": {},
+      "protocol": "ilo4"
+    }
+  ]
+}

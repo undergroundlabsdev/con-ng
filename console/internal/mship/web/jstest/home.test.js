@@ -584,3 +584,26 @@ test("home: the scripts are ES5 and put text in as text", () => {
   }
   assert.ok(logic.trim().endsWith('if (typeof module !== "undefined") module.exports = M;'));
 });
+
+test("home: a defined system in the tree opens as a port, with no ☆; b does nothing on it", async () => {
+  const dc = JSON.parse(JSON.stringify(DC));
+  dc.units[0].ports.push({ n: 101, name: "core-router", label: "slc16 – core-router (101)", state: "connected", alert: false,
+    access: "use", tags: [], bookmarked: false, kind: "system" });
+  let posted = 0;
+  const r = page(treeRoutes({ "/api/tree/dc": answer(200, dc), "POST /api/bookmarks": function () { posted++; return answer(204); } }),
+    { store: storage({ "ms.tree.open": JSON.stringify(["root", "dc"]) }) });
+  const got = [];
+  r.doc.addEventListener("ms:open", function (ev) { got.push(ev.detail.port); ev.preventDefault(); });
+  r.Home.openTree();
+  await r.settle();
+  const s = r.item("p:d1:101");
+  assert.ok(s, "the system is not in the tree");
+  assert.equal(s.querySelector("a.plabel").getAttribute("href"), "/d/d1/p/101");
+  assert.equal(s.querySelector("button.star"), null, "a ☆ on a system");
+  s.focus();
+  r.key(r.doc.activeElement, "b");
+  await r.settle();
+  assert.equal(posted, 0, "a bookmark was asked for a system");
+  r.key(r.doc.activeElement, "Enter");
+  assert.deepEqual(got, [101]);
+});

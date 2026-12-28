@@ -18,11 +18,15 @@ tmp=$(mktemp -d "$root/out.go-patched.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$root/out"
 cp -a "$goroot/." "$tmp/"
-if ! (cd "$tmp" && patch -p1 --batch --dry-run < "$patch" > /dev/null); then
+# Buildroot's own Go has the patch already. (--batch would guess, and take it out again or find it where it is not.)
+if (cd "$tmp" && patch -p1 --force --dry-run -R < "$patch" > /dev/null); then
+	echo "go-patched: this Go has the patch already"
+elif (cd "$tmp" && patch -p1 --batch --forward --dry-run < "$patch" > /dev/null); then
+	(cd "$tmp" && patch -p1 --batch --forward < "$patch" > /dev/null)
+else
 	echo "go-patched: the patch does not apply cleanly to $ver" >&2
 	exit 1
 fi
-(cd "$tmp" && patch -p1 --batch < "$patch" > /dev/null)
 cp "$patch" "$tmp/.con-ng-patched"
 old=$(mktemp -d "$root/out.go-patched-old.XXXXXX")
 [ ! -e "$dest" ] || mv "$dest" "$old/prev"

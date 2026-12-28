@@ -1,0 +1,33 @@
+hello-before	{"id":0,"op":"hello","hello":{"link":1,"unit":{"model":"MODEL","model_id":0,"ports":48,"hardware_revision":0,"fpga":"","version":"0.3.0","bank":0,"boot_id":"0f0e","name":"unit-1"},"can":["control","port","manage","db","events"],"policy":{"admin":"off","ports":"use","restore":"off","shell":"off","updates":"off"}}}
+hello-slc	{"id":0,"op":"hello","hello":{"link":1,"unit":{"model":"MODEL","model_id":0,"ports":48,"hardware_revision":0,"fpga":"","version":"0.3.0","bank":0,"boot_id":"0f0e","name":"unit-1"},"can":["control","port","manage","db","events","restart","usb","update"],"policy":{"admin":"off","ports":"use","restore":"off","shell":"off","updates":"off"},"systems":"use","takes":"slc"}}
+hello-im42xx	{"id":0,"op":"hello","hello":{"link":1,"unit":{"model":"MODEL","model_id":0,"ports":48,"hardware_revision":0,"fpga":"","version":"0.3.0","bank":0,"boot_id":"0f0e","name":"unit-1"},"can":["control","port","manage","db","events"],"policy":{"admin":"off","ports":"use","restore":"off","shell":"off","updates":"off"},"systems":"none","takes":"im42xx"}}
+can	{"id":0,"op":"can","can":["control","port","manage","db","events","restart"]}
+restart	{"id":9,"op":"restart","user":"bob","level":"manage"}
+restart-ok	{"id":9,"op":"restart","ok":true}
+restart-refused	{"id":9,"op":"restart","error":"the unit started less than 10 minutes ago"}
+ports	{"id":10,"op":"ports","ok":true,"ports":[{"n":1},{"n":101,"kind":"system","id":"0123456789abcdef0123456789abcdef"},{"n":201,"kind":"usb","id":"0123456789abcdef0123456789abcdef"}],"usb_known":["0123456789abcdef0123456789abcdef"]}
+ports-usb-none	{"id":10,"op":"ports","ok":true,"ports":[{"n":1},{"n":101,"kind":"system","id":"0123456789abcdef0123456789abcdef"},{"n":201,"kind":"usb","id":"0123456789abcdef0123456789abcdef"}],"usb_known":[]}
+ports-usb-unsure	{"id":10,"op":"ports","ok":true,"ports":[{"n":1},{"n":101,"kind":"system","id":"0123456789abcdef0123456789abcdef"},{"n":201,"kind":"usb","id":"0123456789abcdef0123456789abcdef"}]}
+port-settings-usb	{"id":11,"op":"port-settings","user":"bob","level":"manage","port":201,"usb":"0123456789abcdef0123456789abcdef"}
+update	{"id":14,"op":"update","user":"bob","level":"manage","update":{"job":"0123456789abcdef0123456789abcdef","label":"0.3.0","parts":[{"kind":"kernel","size":9813784,"sha256":"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"},{"kind":"rootfs","size":17162240,"sha256":"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"}]}}
+update-start-trial	{"id":15,"op":"update-start","user":"bob","level":"manage","update":{"job":"0123456789abcdef0123456789abcdef","step":"trial","idle":true}}
+update-start-final	{"id":15,"op":"update-start","user":"bob","level":"manage","update":{"job":"0123456789abcdef0123456789abcdef","step":"final"}}
+update-start-busy	{"id":15,"op":"update-start","error":"busy: 2 people"}
+update-drop	{"id":16,"op":"update-drop","user":"bob","level":"manage","update":{"job":"0123456789abcdef0123456789abcdef"}}
+update-ask	{"id":17,"op":"update-ask","update":{"job":"0123456789abcdef0123456789abcdef"}}
+update-ask-ended	{"id":17,"op":"update-ask","ok":true,"update":{"job":"0123456789abcdef0123456789abcdef","state":"fell-back","why":"the new system did not start"}}
+update-ask-none	{"id":17,"op":"update-ask","error":"no such job here"}
+update-state-taking	{"id":0,"op":"update-state","update":{"job":"0123456789abcdef0123456789abcdef","state":"taking"}}
+update-state-ready	{"id":0,"op":"update-state","update":{"job":"0123456789abcdef0123456789abcdef","state":"ready"}}
+update-state-again	{"id":0,"op":"update-state","update":{"job":"0123456789abcdef0123456789abcdef","state":"again"}}
+update-state-asked-trial	{"id":0,"op":"update-state","update":{"job":"0123456789abcdef0123456789abcdef","state":"asked-trial"}}
+update-state-trial-ok	{"id":0,"op":"update-state","update":{"job":"0123456789abcdef0123456789abcdef","state":"trial-ok"}}
+update-state-asked-final	{"id":0,"op":"update-state","update":{"job":"0123456789abcdef0123456789abcdef","state":"asked-final"}}
+update-state-done	{"id":0,"op":"update-state","update":{"job":"0123456789abcdef0123456789abcdef","state":"done"}}
+update-state-fell-back	{"id":0,"op":"update-state","update":{"job":"0123456789abcdef0123456789abcdef","state":"fell-back"}}
+update-state-failed	{"id":0,"op":"update-state","update":{"job":"0123456789abcdef0123456789abcdef","state":"failed"}}
+update-state-dropped	{"id":0,"op":"update-state","update":{"job":"0123456789abcdef0123456789abcdef","state":"dropped"}}
+users-key-on	{"id":0,"op":"users-key","on":true,"form":1,"key":"AAAA","have":{"generation":1,"epoch":0,"run":"0123456789abcdef0123456789abcdef","position":4711,"hash":"abababababababababababababababababababababababababababababababababababababababababababababababab"},"users":200,"bytes":131072}
+users-key-first	{"id":0,"op":"users-key","on":true,"form":1,"key":"AAAA","users":200,"bytes":131072}
+users-key-off	{"id":0,"op":"users-key","on":false}
+hello-users	{"id":0,"op":"hello","hello":{"link":1,"unit":{"model":"MODEL","model_id":0,"ports":48,"hardware_revision":0,"fpga":"","version":"0.3.0","bank":0,"boot_id":"0f0e","name":"unit-1"},"can":["control","port","manage","db","events","users"],"policy":{"admin":"off","ports":"use","restore":"off","shell":"off","updates":"off"},"systems":"none"}}

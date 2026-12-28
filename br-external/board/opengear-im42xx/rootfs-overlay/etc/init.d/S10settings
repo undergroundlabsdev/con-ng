@@ -1,0 +1,165 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# con-ng's settings on the NOR flash (docs/superpowers/specs/
+# 2026-12-23-opengear-flash-install-design.md §8), before the network and the services that
+# read them: all of /var/lib/con-ng (the console service's state and activity log, the
+# confirmed network settings, the SSH host key, root's hash) on the flash partition
+# con-ng-settings, a JFFS2; the port logs stay in RAM (a tmpfs on /var/lib/con-ng/logs: 2 MiB
+# of NOR is not for port logs).
+#
+# This script never erases or formats anything: con-flash install and con-flash
+# format-settings are the only ways a settings partition is made. Here:
+#   - the partition must pass con-flash's checks (con-flash check-partition: the kernel's
+#     partition at its exact offset and size, writable, U-Boot's and the boot configuration's
+#     read only); if not, it is not mounted;
+#   - it is mounted read only first (a read-only JFFS2 erases nothing). With con-ng's marker
+#     (.con-ng-settings) in it, it is mounted read-write: the settings are on the flash;
+#   - without the marker (stock's configuration, or nothing of con-ng's) it is left as it is
+#     and the settings are in RAM for this boot (said and logged, louder on a flash boot);
+#   - if it does not mount, or holds the marker but does not mount read-write, it is left as
+#     it is, the settings are in RAM for this boot, and that is an ALERT in the log, on the
+#     console and in the activity record, with the reason the mount gave.
+# With the settings on the flash, a random seed is kept there too (seedrng/), so that the
+# kernel's generator is ready at once instead of after some 100 s, which sshd waits for. BusyBox's
+# seedrng does it: the seed is deleted, and the deletion written to the flash (fsync), before
+# it is credited, so no power cut makes it serve twice; a new one is saved at once, made to be
+# credited only if the generator was ready then. Without one (the first boot) nothing is
+# credited and key making waits as before; a creditable seed is saved once the generator is
+# ready, and again at shutdown. No image holds a seed, and con-reset removes it.
+# A flash boot, or the second image, whose flash settings cannot be used (they do not mount, or
+# are not con-ng's) takes the newest whole copy from the internal drive (con-usb use-copy) into
+# RAM instead: the unit comes up with its own users, network and keys. Said, logged, an ALERT;
+# con-usb settings-to-flash writes them to the flash. What is changed meanwhile wins by itself when
+# the flash's settings can be used again (con-usb settle, below: before any service starts). What is
+# in use is in /run/con-ng/settings-source: "flash", "copy NUMBER", "stock" (RAM: the flash
+# holds none of con-ng's), "escape" (con-ng.settings=ram) or "ram".
+# "con-ng.settings=ram" on the command line leaves the flash alone (a recovery escape).
+# Without the partition (no flash driver), the settings are in RAM, as before.
+# "stop" (at shutdown) writes everything out and makes it read only.
+# The surroundings come from variables so that tests can replace them.
+CMDLINE=${CON_NG_CMDLINE:-/proc/cmdline}
+DIR=${CON_NG_SETTINGS_DIR:-/var/lib/con-ng}
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+CONFLASH=${CON_NG_CON_FLASH:-/usr/sbin/con-flash}
+CONSOLED=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+MOUNTPOINT=${CON_NG_MOUNTPOINT:-mountpoint}
+SEEDRNG=${CON_NG_SEEDRNG:-seedrng}
+RANDOM_DEV=${CON_NG_RANDOM_DEV:-/dev/random}
+CONUSB=${CON_NG_CON_USB:-/usr/sbin/con-usb}
+RUN=${CON_NG_RUN:-/run/con-ng}
+PART=con-ng-settings
+MARK=.con-ng-settings
+
+say() {
+    echo "settings: $*" >> "${CON_NG_CONSOLE:-/dev/console}"
+    logger -t settings "$*"
+}
+
+# alert WHAT: an ALERT on the console, in the log (a warning) and in the activity record
+# (the RAM state's, made as S70console makes it).
+alert() {
+    echo "settings: ALERT $*" >> "${CON_NG_CONSOLE:-/dev/console}"
+    logger -t settings -p user.warning "ALERT $*"
+    install -d -o consoled -g console -m 0700 "$STATE" 2> /dev/null || { mkdir -p "$STATE" && chmod 0700 "$STATE"; }
+    "$CONSOLED" -state "$STATE" audit system - "ALERT settings: $*" > /dev/null 2>&1
+}
+
+# The port logs, in RAM: at most 7 MiB of it (console-c/src/portlog.h, PORTLOG_RAM_MB; the
+# service keeps below that by itself, whatever a port or a system sends).
+logs_in_ram() {
+    mkdir -p "$DIR/logs" && mount -t tmpfs -o size=7m,mode=0750,nosuid,nodev,noexec tmpfs "$DIR/logs" ||
+        say "the port logs' tmpfs was not mounted: they go to the flash"
+}
+
+# seed: the saved seed used (deleted first) and a new one saved, if the settings are on the flash.
+seed() { "$MOUNTPOINT" -q "$DIR" && [ -f "$DIR/$MARK" ] && "$SEEDRNG" -d "$DIR/seedrng" > /dev/null 2>&1; }
+
+source_is() { mkdir -p "$RUN" && echo "$1" > "$RUN/settings-source"; }
+
+# fall_back: the settings are not the flash's this time: the newest whole copy from the
+# internal drive, if this is the unit's own system (from the flash, or the second image). Sets
+# $instead, the words for it.
+fall_back() {
+    instead="the settings are in RAM for this boot"
+    source_is "$1"
+    case "$boot$second" in flash*) ;; net?*) ;; *) return 1 ;; esac
+    n=$("$CONUSB" use-copy 20 2> /dev/null) || {
+        instead="there is no whole copy on the internal drive either: the settings are in RAM for this boot"
+        return 1
+    }
+    source_is "copy $n"
+    instead="copy $n of the settings, from the internal drive, is in use (in RAM; changes are copied to the drive). con-usb settings-to-flash writes the settings to the flash again"
+}
+
+start() {
+    cmdline=" $(cat "$CMDLINE" 2> /dev/null) "
+    case "$cmdline" in
+    *" con-ng.settings=ram "*)
+        source_is escape
+        say "con-ng.settings=ram: the flash settings are left alone, the settings are in RAM"
+        return 0 ;;
+    esac
+    boot=$(echo "$cmdline" | tr ' ' '\n' | sed -n 's/^con-ng\.boot=\([a-z]*\)$/\1/p' | tail -n 1)
+    second=$(echo "$cmdline" | tr ' ' '\n' | sed -n 's/^con-ng\.second=\([a-z]*\)$/\1/p' | tail -n 1)
+    dev=$("$CONFLASH" check-partition "$PART" 2>&1)
+    case $? in
+    0) mtd=${dev##*/} ;;
+    3)
+        fall_back ram
+        say "no flash partition $PART (no flash driver?): $instead"
+        return 0 ;;
+    *)
+        fall_back ram
+        alert "the flash partition $PART fails con-flash's checks ($dev): it is not mounted, $instead"
+        return 0 ;;
+    esac
+    "$MOUNTPOINT" -q "$DIR" && return 0
+    mkdir -p "$DIR"
+    if ! why=$(mount -t jffs2 -o ro "mtd:$PART" "$DIR" 2>&1); then
+        fall_back ram
+        alert "the settings partition $PART ($mtd) does not mount (${why:-no reason given}): it is left as it is, $instead; con-flash format-settings makes it new (what it holds is lost)"
+        return 0
+    fi
+    if [ ! -f "$DIR/$MARK" ]; then
+        umount "$DIR" 2> /dev/null || umount -l "$DIR" 2> /dev/null
+        if fall_back stock; then
+            alert "the flash partition $PART ($mtd) holds no con-ng settings: $instead"
+        elif [ "$boot" = flash ]; then
+            say "WARNING: the flash partition $PART ($mtd) holds no con-ng settings (stock's configuration, or nothing): it is left as it is and the settings are in RAM, lost at restart; con-flash format-settings prepares it (erasing it: the factory backup holds stock's configuration)"
+        else
+            say "the flash partition $PART ($mtd) holds no con-ng settings: the settings are in RAM (con-flash install prepares it)"
+        fi
+        return 0
+    fi
+    if ! why=$(mount -o remount,rw "$DIR" 2>&1); then
+        umount "$DIR" 2> /dev/null || umount -l "$DIR" 2> /dev/null
+        fall_back ram
+        alert "the settings partition $PART ($mtd) holds con-ng's settings but does not mount read-write (${why:-no reason given}): it is left as it is, $instead"
+        return 0
+    fi
+    source_is flash
+    # Settings changed on a copy since are the newer ones: taken now, before anything reads them.
+    "$CONUSB" settle > /dev/null 2>&1
+    logs_in_ram
+    seed || say "the random seed was not used or not saved: the generator fills by itself"
+    # No creditable one saved: again when the generator is ready (/dev/random answers only then).
+    [ -f "$DIR/seedrng/seed.credit" ] ||
+        ( dd if="$RANDOM_DEV" of=/dev/null bs=1 count=1; seed ) > /dev/null 2>&1 < /dev/null &
+    say "on the flash ($mtd, JFFS2)"
+}
+
+stop() {
+    "$MOUNTPOINT" -q "$DIR" || return 0
+    seed
+    sync
+    "$MOUNTPOINT" -q "$DIR/logs" && umount "$DIR/logs" 2> /dev/null
+    mount -o remount,ro "$DIR" 2> /dev/null
+    return 0
+}
+
+case "$1" in
+start) start ;;
+stop) stop ;;
+restart) stop; start ;;
+*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac

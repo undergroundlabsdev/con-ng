@@ -2,21 +2,37 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # The gate in front of the device ports' SSH servers: ssh-gate N, for device port N. inetd
 # runs it for each connection to a device port's SSH (the listeners are made from the port
-# settings: /run/con-ng/inetd.conf), with the connection as its input and output. It counts
-# the established connections to the device ports' SSH, this one included, and starts the
-# SSH server only while there are at most MAX (32). Each connection waiting to log in holds
-# about 0.5 MB (two processes, measured on the unit), so the ports' SSH can never take more
-# than about 16 MB, however many connections a script opens; inetd alone has no such limit.
-# Past the limit the connection is closed and the log says so (tag ssh-gate).
-# The SSH server is given "con-attach N" as the only thing a login may run.
-# The TCP ports counted are those in the gate's list (/run/con-ng/ssh-ports, made with the
-# listeners), else 3001-3016. A table it cannot read lets the connection through: the gate
-# must not stop SSH by itself.
+# settings: /run/con-ng/inetd.conf), with the connection as its input and output. inetd alone
+# has no limit. The gate starts the SSH server while
+#   - there are fewer than MAX (32) sessions: people who have logged in, and those of the same
+#     address who are about to;
+#   - fewer than PLACES (16) connections have an SSH server and have not logged in. The last
+#     SPARE (8) of these are for addresses that have none (IPv6: for a /64): one address has 8
+#     at most, and a flood from it, or from a few, shuts nobody else out;
+#   - LOW kB of memory are available, and what those of its address will take when they log in.
+# With no place, or no memory for that yet, it waits its turn, 10 minutes at most: so all the
+# terminals somebody opens at once log in, one after another. Past MAX, with MAX + PLACES
+# others on their way, or without LOW, the connection is closed and the log says so (tag
+# ssh-gate). Measured in the emulated unit: a session takes about 2.2 MB, a connection with an
+# SSH server that has not logged in 0.75 MB, one that waits its turn about 0.3 MB.
+#   Who is on the way is in DIR: a file for each connection the gate has let through or that
+# waits, by the process' number (the SSH server keeps the gate's): inode, address, "in" or
+# "waits". The next gate takes away those of processes that are gone.
+# The SSH server is given "con-attach N" as the only thing a login may run, and the host key
+# the unit's own SSH server runs with (usr/lib/con-ng/sshd-key): the image carries none.
+# What it cannot read or keep lets the connection through: the gate must not stop SSH by itself.
 # The surroundings come from variables so that tests/test_ssh_gate.sh can replace them.
 max=${CON_NG_SSH_MAX:-32}
+# places: SSH servers for connections that have not logged in; spare: how many of these only an
+# address that has none may take (so one address has PLACES - SPARE at most).
+places=16 spare=8
+dir=${CON_NG_SSH_WAIT:-/run/con-ng/ssh-wait}
+meminfo=${CON_NG_MEMINFO:-/proc/meminfo}
+low=${CON_NG_SSH_LOW:-12288}
 sshd=${CON_NG_SSHD:-/usr/sbin/sshd}
 net=${CON_NG_PROC_NET:-/proc/net}
-list=${CON_NG_SSH_PORTS:-/run/con-ng/ssh-ports}
+hostkey=${CON_NG_SSHD_KEY:-/usr/lib/con-ng/sshd-key}
+proc=${CON_NG_PROC:-/proc}
 # The switch for passwords (the web UI's Users panel), written with the accounts: "yes", or
 # keys only. The password hashes stay in the accounts either way (the serial console and
 # doas use them), so it is the SSH server that is told.
@@ -25,18 +41,112 @@ pwswitch=${CON_NG_SSH_PASSWORDS:-/run/con-ng/accounts/ssh-passwords}
 case "${1:-}" in '' | *[!0-9]*) logger -t ssh-gate "no device port given ('${1:-}')"; exit 1 ;; esac
 port=$1
 
-# The TCP ports, in hex as the tables show them: the list, else 3001 (0BB9) to 3016 (0BC8).
-ports=$(cat "$list" 2> /dev/null | tr '\n' ' ')
-# Local port in the list (or the default range), state 01 (established), IPv4 and IPv6.
-n=$(cat "$net/tcp" "$net/tcp6" 2>/dev/null |
-    awk -v list=" $ports " '$4 == "01" {
-        k = split($2, a, ":"); p = a[k]
-        if (list ~ /^ *$/) { if (p >= "0BB9" && p <= "0BC8") c++ } else if (index(list, " " p " ")) c++
-    } END { print c + 0 }')
-if [ "$n" -gt "$max" ]; then
-    logger -t ssh-gate "refused a connection to the device ports' SSH: $n open, at most $max"
+# What this one is: the connection's inode, by which the tables name it.
+me=$(readlink "$proc/self/fd/0" 2> /dev/null)
+case "$me" in "socket:["*) me=${me#*[}; me=${me%]} ;; *) me=none ;; esac
+
+# leave WORDS: ends without an SSH server, with those words in the log.
+leave() {
+    rm -f "$dir/$$"
+    [ -z "$1" ] || logger -t ssh-gate "$1"
     exit 0
+}
+# memory: whether LOW kB, and $1 more, are available; sets avail (without another process).
+memory() {
+    avail=999999
+    while read -r k v _; do [ "$k" != MemAvailable: ] || { avail=$v; break; }; done 2> /dev/null < "$meminfo"
+    [ "$avail" -ge $((low + $1)) ]
+}
+short() {
+    leave "refused a connection to the device ports' SSH: $avail kB of memory available, at least $low needed"
+}
+# The others, "INODE ADDRESS STATE;" each: from the records; those of processes that are gone
+# are taken away. That one has logged in, its process' title says ("sshd-session: NAME
+# [priv]" until then, "NAME [postauth]" or "NAME@TTY" after it).
+others() {
+    records='' old=''
+    for f in "$dir"/*; do
+        p=${f##*/} t=''
+        [ "$p" != $$ ] || continue
+        { read -r i a st < "$f"; } 2> /dev/null || continue
+        { read -r t < "$proc/$p/cmdline"; } 2> /dev/null
+        case "$t" in
+        'sshd-session: '*'[postauth]'* | 'sshd-session: '*@*) st=session ;;
+        *ssh-gate* | *sshd*) ;;
+        '') [ -d "$proc/$p" ] || { old="$old $f"; continue; } ;; # there: between two programs
+        *) old="$old $f"; continue ;;
+        esac
+        records="$records$i $a $st;"
+    done
+    # shellcheck disable=SC2086 # names of the form DIR/NUMBER
+    [ -z "$old" ] || rm -f $old
+}
+# From the records and the tables: here (1: this connection is still there), addr (its address),
+# sessions (logged in, and the connection there); and of those not logged in, mine (from its
+# address) and all, minein and allin (with an SSH server already).
+count() {
+    files=/dev/null
+    for f in "$net/tcp" "$net/tcp6"; do [ ! -r "$f" ] || files="$files $f"; done
+    # shellcheck disable=SC2046,SC2086 # words
+    set -- $(awk -v me="$me" -v addr="$addr" -v records="$records" '
+    $4 == "01" { there[$10] = 1 }
+    $4 == "01" && $10 == me {
+        here = 1; split($3, a, ":"); addr = a[1]
+        # IPv6 counts as its /64; IPv4 is the same in either table.
+        if (addr ~ /^0000000000000000FFFF0000/) addr = substr(addr, 25)
+        else if (length(addr) > 8) addr = substr(addr, 1, 16)
+    }
+    END {
+        n = split(records, r, ";")
+        for (i = 1; i < n; i++) {
+            split(r[i], f, " ")
+            if (f[3] == "session") { sessions += (f[1] in there); continue }
+            s = (f[3] == "in"); all++; allin += s
+            if (f[2] == addr) { mine++; minein += s }
+        }
+        print sessions + 0, here + 0, addr, mine + 0, minein + 0, all + 0, allin + 0
+    }' $files)
+    sessions=$1 here=$2 addr=$3 mine=$4 minein=$5 all=$6 allin=$7
+}
+
+# First of all, before this one takes more: a flood can bring them faster than they pass.
+memory 0 || short
+addr=unknown seen=0 waited=0
+if ! { [ -d "$dir" ] && [ -p "$dir.nap" ] && [ -f "$dir.lock" ] ||
+    (umask 077; mkdir -p "$dir" && : >> "$dir.lock" && { mkfifo "$dir.nap" || [ -p "$dir.nap" ]; }) 2> /dev/null; } || ! command -v flock > /dev/null 2>&1; then
+    logger -t ssh-gate "no record of who waits to log in can be kept: the connection goes on uncounted"
+    dir=
 fi
+while [ -n "$dir" ]; do
+    # One at a time from here to the record (an flock, descriptor 9).
+    exec 9>> "$dir.lock"
+    flock 9 2> /dev/null
+    others
+    count
+    [ "$here" = 1 ] || [ "$seen" = 0 ] || leave "" # hung up while it waited
+    seen=$here
+    if [ $((sessions + mine)) -ge "$max" ]; then
+        leave "refused a connection to the device ports' SSH: $((sessions + mine + 1)) open, at most $max"
+    fi
+    room=$max; [ "$mine" != 0 ] || room=$((max + places))
+    memory 0 || short
+    [ "$all" -lt "$room" ] || leave "refused a connection to the device ports' SSH: $all others wait to log in"
+    room=$((places - spare)); [ "$minein" != 0 ] || room=$places
+    if [ "$allin" -lt "$room" ] && memory $((minein * 1536)); then
+        echo "$me $addr in" > "$dir/$$"
+        exec 9>&-
+        break
+    fi
+    echo "$me $addr waits" > "$dir/$$"
+    exec 9>&-
+    [ "$waited" -lt 600 ] || leave "a connection to the device ports' SSH had no turn to log in for $waited s: closed"
+    # The more of its address wait, the more seldom each looks.
+    nap=$((1 + mine / 4)) waited=$((waited + 1 + mine / 4))
+    # Without another process ("sleep" doubles what a waiting one holds), if the shell can.
+    read -r -t "$nap" _ <> "$dir.nap" 2> /dev/null
+    [ $? != 2 ] || sleep "$nap"
+done
 pw=PasswordAuthentication=no
-[ "$(cat "$pwswitch" 2> /dev/null)" = yes ] && pw=PasswordAuthentication=yes
-exec "$sshd" -i -f /etc/ssh/sshd_config_ports -o "$pw" -o "ForceCommand /usr/bin/con-attach $port"
+{ read -r a < "$pwswitch"; } 2> /dev/null && [ "$a" = yes ] && pw=PasswordAuthentication=yes
+key=$("$hostkey") || logger -t ssh-gate "no SSH host key can be used: no SSH to the device ports"
+exec "$sshd" -i -f /etc/ssh/sshd_config_ports ${key:+-h "$key"} -o "$pw" -o "ForceCommand /usr/bin/con-attach -no-leave $port"

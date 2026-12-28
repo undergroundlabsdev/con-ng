@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The unit's choice of cryptography (the web UI's Crypto panel), as root on the unit:
+#
+#   con-crypto show      the TLS versions, groups and ciphers of the web UI; the SSH key
+#                          exchanges, ciphers and MACs; whether every key exchange is
+#                          post-quantum; and why, if the choice is not in force
+#   con-crypto default   the defaults back, for a choice that shuts every browser or SSH
+#                          client out: from the serial console (or SSH, if that still works).
+#                          In force within seconds, the console service running or not;
+#                          waited for, and said if it is not.
+#:
+case "${1:-}" in
+help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;;
+"") sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0" >&2; exit 1 ;;
+esac
+[ -d /var/lib/con-ng/console ] || { echo "con-crypto: the console service's state is not there (see the log, tag console)" >&2; exit 1; }
+/usr/sbin/con-consoled -state /var/lib/con-ng/console crypto "$@" || exit 1
+if [ "$1" = show ]; then
+    for f in tls-crypto sshd-crypto; do
+        [ ! -s "/run/con-ng/$f.failed" ] || sed 's/^/NOT IN FORCE: /' "/run/con-ng/$f.failed"
+    done
+fi
+[ "$1" != default ] || exec /usr/lib/con-ng/console-sync crypto

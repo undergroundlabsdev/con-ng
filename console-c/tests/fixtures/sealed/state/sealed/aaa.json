@@ -1,0 +1,10 @@
+{
+  "mode": "radius",
+  "servers": [
+    "192.0.2.1:1812",
+    "192.0.2.2:1812"
+  ],
+  "secret": "",
+  "secret_sealed": "con-ng:1:0001010101010101:O/bv0NdX/kUBOPmLBdW9vusJEMkiWzZ9ZX4sfZncKFShQ1TKN4dJIs/J1Kv2TNiZ",
+  "timeout_s": 3
+}

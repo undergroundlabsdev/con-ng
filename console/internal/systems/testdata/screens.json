@@ -1,0 +1,8 @@
+{
+  "systems": [
+    {"n": 101, "name": "sw", "host": "sw.example", "tcp_port": 22, "username": "netops", "ssh_off": true, "algorithms": {}},
+    {"n": 102, "name": "win", "host": "desk.example", "tcp_port": 3389, "username": "rdp(no-login)", "ssh_off": true, "idle_min": 30, "algorithms": {}, "protocol": "rdp", "cert": {"sha384": "aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00", "tls": "1.3", "at": "2026-12-25", "until": "2027-06-25"}, "screen": {"user": "operator1", "domain": "EXAMPLE", "sec": "nla", "tls": "new", "view_only": false}},
+    {"n": 103, "name": "kvm", "host": "kvm.example", "tcp_port": 5900, "username": "vnc(no-login)", "ssh_off": true, "algorithms": {}, "protocol": "vnc", "screen": {"user": "", "domain": "", "sec": "vnc", "tls": "", "view_only": true}},
+    {"n": 104, "name": "ilo", "host": "ilo.example", "tcp_port": 443, "username": "ilo4(no-login)", "ssh_off": true, "algorithms": {}, "protocol": "ilo4", "cert": {"sha384": "bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb11", "tls": "1.2", "at": "2026-12-25"}, "screen": {"user": "con-ng", "domain": "", "sec": "login", "tls": "old", "view_only": false}}
+  ]
+}

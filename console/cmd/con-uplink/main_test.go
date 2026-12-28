@@ -30,15 +30,15 @@ import (
 	"con-ng/console/internal/web"
 )
 
-// con-uplink runs as consoled and writes its status file next to a temporary file, so the
-// file must be in a directory that account owns, and the web UI (con-consoled) must read
-// the same file: S70console makes /run/con-ng/console for consoled, and both defaults are in it.
-func TestStatusPathIsConsoledsAndShared(t *testing.T) {
+// con-uplink writes its status file next to a temporary file, so the file must be in a
+// directory its account owns, and the web UI (con-consoled) must read the same file:
+// S70console makes /run/con-ng/uplink for the account uplink, and both defaults are in it.
+func TestStatusPathIsUplinksAndShared(t *testing.T) {
 	if defaultStatus != web.DefaultUplinkStatus {
 		t.Errorf("con-uplink writes %s, the web UI reads %s", defaultStatus, web.DefaultUplinkStatus)
 	}
-	if filepath.Dir(defaultStatus) != "/run/con-ng/console" {
-		t.Errorf("the status file is in %s, not the consoled-owned /run/con-ng/console", filepath.Dir(defaultStatus))
+	if filepath.Dir(defaultStatus) != "/run/con-ng/uplink" {
+		t.Errorf("the status file is in %s, not con-uplink's /run/con-ng/uplink", filepath.Dir(defaultStatus))
 	}
 }
 
@@ -51,13 +51,13 @@ func TestSocketPathIsTheServices(t *testing.T) {
 }
 
 // The console service asks the primary on con-uplink's socket: by default where the service
-// looks for it, in the directory S70console makes for consoled.
+// looks for it, in the directory S70console makes for con-uplink's account.
 func TestUplinkSocketPathIsTheServices(t *testing.T) {
 	if defaultUplinkSocket != web.DefaultUplinkSocket {
 		t.Errorf("con-uplink listens on %s, the web UI asks %s", defaultUplinkSocket, web.DefaultUplinkSocket)
 	}
-	if filepath.Dir(defaultUplinkSocket) != "/run/con-ng/console" {
-		t.Errorf("the uplink socket is in %s, not the consoled-owned /run/con-ng/console", filepath.Dir(defaultUplinkSocket))
+	if filepath.Dir(defaultUplinkSocket) != "/run/con-ng/uplink" {
+		t.Errorf("the uplink socket is in %s, not con-uplink's /run/con-ng/uplink", filepath.Dir(defaultUplinkSocket))
 	}
 }
 
@@ -277,7 +277,7 @@ func TestJoinWithInternet(t *testing.T) {
 		}
 	}
 	// the status command shows it
-	if out, err := run("status"); err != nil || !strings.Contains(out, `"internet": true`) {
+	if out, err := run("status", "--json"); err != nil || !strings.Contains(out, `"internet": true`) {
 		t.Fatalf("status: %q %v", out, err)
 	}
 }
@@ -445,6 +445,29 @@ func TestCodeFromTerminal(t *testing.T) {
 	}
 }
 
+// status is for people, and says of each link whether it is up, since when and why not.
+func TestStatusText(t *testing.T) {
+	if got := statusText(uplink.Status{}); got != "not joined to a mothership\n" {
+		t.Errorf("not joined: %q", got)
+	}
+	at := time.Date(2026, 12, 28, 1, 2, 3, 0, time.UTC)
+	st := uplink.Status{Configured: true, Name: "unit-1", MothershipID: "ms-1", CertExpires: at.AddDate(1, 0, 0)}
+	if got := statusText(st); !strings.HasPrefix(got, "joined as unit-1\nlink: not running") {
+		t.Errorf("no link yet: %q", got)
+	}
+	st.Internet = true
+	st.Links = []link.LinkState{{Mothership: "ms.example", Address: "192.0.2.1:7022", Connected: true, Since: at}, {Mothership: "192.0.2.2:7022", Address: "192.0.2.2:7022", Since: at, Error: "no\x1broute"}}
+	want := `joined as unit-1, over the Internet
+link to ms.example (192.0.2.1:7022): up since 2026-12-28 01:02:03 UTC
+link to 192.0.2.2:7022: down since 2026-12-28 01:02:03 UTC: no route
+mothership's ID: ms-1
+this unit's certificate ends: 2027-12-28 01:02:03 UTC
+`
+	if got := statusText(st); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // address HOST[:PORT]: the address as written, the ID and the rest kept; the status shows
 // both; refused for a bad address or the wrong number of words.
 func TestAddressCommand(t *testing.T) {
@@ -466,7 +489,7 @@ func TestAddressCommand(t *testing.T) {
 	if err != nil || out != "mothership's address: [fd00::1]:7022 (the link is made again within 10 s)\n" {
 		t.Fatalf("address: %q %v", out, err)
 	}
-	out, err = run("status")
+	out, err = run("status", "--json")
 	if err != nil || !strings.Contains(out, `"mothership_id": "ms-id-1"`) {
 		t.Fatalf("status: %q %v", out, err)
 	}
@@ -476,6 +499,22 @@ func TestAddressCommand(t *testing.T) {
 	for _, bad := range [][]string{{"address"}, {"address", "a", "b"}} {
 		if _, err := run(bad...); err == nil || !strings.Contains(err.Error(), "usage") {
 			t.Errorf("%q: %v, want the usage", bad, err)
+		}
+	}
+}
+
+// The helpers for the users that mothership gives need no -state, and nothing else is one.
+func TestPushedHelpers(t *testing.T) {
+	var out bytes.Buffer
+	if done, err := helper([]string{"pushed-new"}, strings.NewReader(""), &out); !done || err != nil || out.Len() != 64+1568 {
+		t.Errorf("pushed-new: %v, %v, %d bytes", done, err, out.Len())
+	}
+	if done, err := helper([]string{"pushed-open"}, strings.NewReader("\x00"), &out); !done || err == nil {
+		t.Errorf("pushed-open without a question: %v, %v", done, err)
+	}
+	for _, args := range [][]string{nil, {"status"}, {"pushed-new", "x"}} {
+		if done, _ := helper(args, nil, nil); done {
+			t.Errorf("%q is taken for a helper", args)
 		}
 	}
 }

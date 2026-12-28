@@ -1,0 +1,1 @@
+streams 1 and 3; 1 carries 307200 bytes (0123456789abcdef over and over) and 3 "second\n"; each is closed by the client, then goaway 0

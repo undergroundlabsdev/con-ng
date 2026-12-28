@@ -5,25 +5,73 @@
 # random) and never logs in at the console port. When every administrator's password is
 # lost, root's SSH key is the way back in: con-reset users brings back admin/admin.
 #
-#   con-reset [-y]          everything goes: the users (back to admin, password admin, to
-#                             be changed at the first web login), the port settings, the
-#                             network settings (back to eth0 by DHCP), the TLS key and
-#                             certificate, the activity record, the login notice (back to
-#                             the default), the SSH host key (a new one), and mothership's
-#                             files: the enrolment (its link, key, certificate, CA and
-#                             database) and the policy for it (design 4.3). Then the unit
-#                             restarts.
-#   con-reset [-y] users    only the users go (back to admin/admin); the service restarts.
+#   con-reset [-y]          everything on the settings partition goes, whatever its name
+#                             (what a later release keeps there, and what a save cut short
+#                             left, too), but for the FPGA design file (below): the users
+#                             (back to admin, password admin, to be changed at the first web
+#                             login), the port, network (back to eth0 by DHCP) and every
+#                             other setting, keys, certificates and passwords, the link to
+#                             mothership, the defined systems, the activity record. The unit
+#                             gets a new SSH host key. (A bank with a system of before
+#                             2026-12-09 has the old key in its image until that system is
+#                             started: a reset writes to no bank.) Then the unit restarts.
+#   con-reset [-y] users    only the users go (back to admin/admin); the service restarts,
+#                             and takes their rights on the USB consoles away, not the ports.
+#                             The switch for people from mothership goes to off; the link stays.
+#                             The outside password check (TACACS+, RADIUS) stays set: while
+#                             its server answers, the server says whether admin's password
+#                             is right.
 #
-# It asks for "reset" to be typed first, unless -y. The port logs on the log card are kept.
+# It asks for "reset" to be typed first, unless -y (before or after "users"). The log card is not
+# touched: con-logcard format removes what is on it.
+#:
+#   con-reset --finish      for the start (usr/lib/con-ng/console-state), not for people: does
+#                             a full reset that was cut short (a power cut) to its end.
+#
+# A power cut in a full reset: the first step makes the directory console.reset beside the
+# service's own, the next renames the service's directory into it, whole, and the last
+# removes it. While it is there a reset is not done, and the next start, before anything
+# reads a setting, does the whole of it again. So the unit never runs on part of the old
+# settings. In a reset of the users the removal of users.json is the one step that counts.
+#
+# The log card is not touched: the port logs (con-ng-logs/), the copies of the settings
+# (con-ng-settings/: up to 20 whole backups, with the users' password hashes and private
+# keys) and the recovery store (con-ng-recovery.img) stay on it. con-logcard format removes
+# them, or take the card out. And files are deleted, not overwritten: with the CF card in
+# another machine, some may be read back.
+#
+# The front panel runs it as "con-reset -y [users]" with CON_NG_RESET_FROM=panel: the log then
+# says so, and after a full reset the activity record (gone with the rest) starts again with a
+# line saying the reset came from the front panel. Any other value is not taken.
 #
 # A state that cannot be mounted (damaged past repair): on a card with the layout of
 # 2026-12-04, where partition 2 is the state's own (told by the partition table, not by the
 # partition's label, which may be what is damaged), a full reset makes it again, empty, with
-# the FPGA design file for the copy in RAM. On the old layout partition 2 is the stock
+# the FPGA design file put back on it. On the old layout partition 2 is the stock
 # firmware's /www and is never touched: it says so and changes nothing.
+#
+# The FPGA design file (the serial ports need it at every start) has its only copy on the
+# card on that state: a public system image carries none. So before the state is made
+# again, a copy to put back is looked for: the running system's own
+# (/usr/share/con-ng/fpga, a development build), else the one fpga-load kept in RAM when
+# it loaded the design at this start (/run/con-ng/fpga), else what can be salvaged from the
+# damaged state itself (debugfs -c, which only reads; settings found damaged at start gave
+# fpga-load no file to keep). A salvaged file counts only if its SHA-256 is a known design
+# file's: a damaged filesystem can return a damaged file. With none of the three, the reset
+# is refused and nothing is changed, unless
+#   --without-fpga            is given: it then goes on, and says that the unit's serial
+#                             ports will not work until the file is put back on the state
+#                             (fpga/multi1_rev1.jam).
+# The copy is compared with its source before the reset is called done; if it cannot be
+# made, that is said, the exit status is 1, and the unit is not restarted (the copy in RAM
+# would be gone).
+case "${1:-}" in help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;; esac
 STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+RUN=${CON_NG_RUN:-/run/con-ng}
+KEYCMD=${CON_NG_KEYCMD:-/usr/sbin/con-key}
+KEYLIMIT=${CON_NG_KEY_LIMIT:-120} # it waits 60 s for an update that is at work
 INIT=${CON_NG_S70:-/etc/init.d/S70console}
+HOLD=${CON_NG_HOLD:-/usr/sbin/con-hold}
 GOOD=${CON_NG_NET_GOOD:-/var/lib/con-ng/network.good.json} # root's copy of the confirmed network
 ROOTHASH=${CON_NG_ROOT_HASH:-/var/lib/con-ng/root.hash}     # root's random password (its hash)
 STATEMNT=${CON_NG_STATE_MNT:-/var/lib/con-ng}               # where the state filesystem is mounted
@@ -31,42 +79,230 @@ P2=${CON_NG_STATE_P2:-/dev/sda2}
 SYS=${CON_NG_SYSFS:-/sys}
 MOUNTS=${CON_NG_MOUNTS:-/proc/mounts}
 JAM=${CON_NG_FPGA_LOCAL:-/usr/share/con-ng/fpga/multi1_rev1.jam}
+KEEP=${CON_NG_FPGA_KEEP:-/run/con-ng/fpga} # fpga-load's copy in RAM of the design it loaded
 TMPMNT=${CON_NG_TMPMNT:-/run/con-reset-state}
-usage() { echo "usage: con-reset [-y] [users]" >&2; exit 2; }
-yes=no
-[ "${1:-}" = -y ] && { yes=yes; shift; }
-what=all
-case "${1:-}" in
-"") ;;
-users) what=users ;;
-*) usage ;;
-esac
-[ $# -le 1 ] || usage
+SALVAGE=${CON_NG_FPGA_SALVAGE:-/run/con-reset-fpga} # what debugfs reads out of a damaged state
+DEBUGFS=${CON_NG_DEBUGFS:-debugfs}
+# The SHA-256 of the stock design files, rev1 and rev0: the same two the con-ng installer
+# knows them by (installer/slc/.../usr/lib/slc-installer/install: JAM_SHA, JAM0_SHA). A file
+# salvaged from a damaged filesystem may be damaged itself: only one with its hash is used.
+JAM_SHA=${CON_NG_FPGA_SHA:-03dc85e35830ea710ad6d3bb68f50626be62dcb2338ae53cf349303a084c23fd}
+JAM0_SHA=${CON_NG_FPGA_SHA0:-597264c4bb7d68fbc23cff15fa34ea655d40400a667975554a9afc70d0b89a80}
+UPSTATE=${CON_NG_UPLINK_DIR:-/var/lib/con-ng/uplink} # con-uplink's own directory
+UPFILES=${CON_NG_UPLINK_FILES:-/usr/lib/con-ng/uplink-files}
+ASIDE=$STATE.reset # there while a full reset is not done (see above): root's, on the settings
+CARDSAYS="The log card is not wiped: the port logs and alert snapshots (con-ng-logs), the copies of the settings with their password hashes and keys (con-ng-settings) and the recovery store (con-ng-recovery.img) stay on it. To remove them: con-logcard format, or take the card out."
+LDAPKEYS=$RUN/console/ldap-keys.json      # the users' SSH keys from LDAP, as sshd's accounts get them
+RESTORELOCK=$RUN/restore.lock              # con-settings restore holds it while it writes
+RESTOREWAIT=${CON_NG_RESTORE_WAIT:-10}     # how long a reset waits for one, seconds
+usage() { echo "usage: con-reset [-y] [--without-fpga] [users]" >&2; exit 2; }
+from=
+[ "${CON_NG_RESET_FROM:-}" = panel ] && from=", from the front panel"
+yes=no nofpga=no finish=no what=all
+for a; do
+    case "$a" in
+    -y) yes=yes ;;
+    --without-fpga) nofpga=yes ;;
+    --finish) finish=yes yes=yes ;;
+    users) what=users ;;
+    *) usage ;;
+    esac
+done
+if [ "$finish" = yes ]; then
+    [ "$what" = all ] || usage
+    # Nothing was begun, or the settings are not there: nothing to do.
+    [ -d "$ASIDE" ] && [ ! -L "$ASIDE" ] && grep -q " $STATEMNT " "$MOUNTS" 2> /dev/null || exit 0
+fi
+# Nothing that is said here holds the reset up: a log or a console that takes nothing (syslogd hangs, a
+# serial line is held) is waited for two seconds once, then hardly at all.
+# briefly COMMAND...: it runs beside this program, which waits for its end only so long. (No lock of ours
+# stays with one that hangs. The same in con-power.)
+patience=20
+turn=0
+briefly() {
+    turn=$((turn + 1))
+    told=$RUN/reset.told.$$.$turn
+    ( "$@"; : > "$told" ) < /dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- &
+    n=$patience
+    while [ ! -e "$told" ]; do
+        [ $n -gt 0 ] || { patience=2; return 0; }
+        sleep 0.1
+        n=$((n - 1))
+    done
+    rm -f "$told"
+}
+to_log() { briefly logger "$@" > /dev/null 2>&1; }
+# A console held by its flow control (Ctrl-S) goes on: S70console and init write to it on the way down.
+free_console() { [ ! -x "$HOLD" ] || briefly "$HOLD" console > /dev/null 2>&1; }
+# From the front panel, this program's output is the pipe to the panel's logger: into a file instead,
+# which the log gets at the end.
+HELD=$RUN/reset.held.$$
+hand_over() {
+    [ -s "$HELD" ] || return 0
+    briefly held_to_log > /dev/null 2>&1
+    rm -f "$HELD"
+}
+held_to_log() { logger -t panel < "$HELD"; }
+mkdir -p "$RUN"
+if [ -n "$from" ]; then
+    if (umask 077 && : > "$HELD") 2> /dev/null; then exec >> "$HELD" 2>&1; else exec > /dev/null 2>&1; fi
+    trap hand_over EXIT
+fi
 if [ "$yes" = no ]; then
     if [ "$what" = users ]; then
         echo "This removes every user of the console service; admin with the password admin comes back."
+        echo "People from mothership may not log in any more either: that switch goes to off."
+        echo "The outside password check, if one is set, stays: while its server answers, that server decides."
     else
-        echo "This removes the users, the port settings, the network settings, the TLS key, the activity record and the link to mothership with its policy, then restarts the unit."
+        echo "This removes every setting of the unit: the users, the port settings, the network settings, the TLS key, the activity record, the link to mothership with its policy and the defined systems with their saved passwords and keys, then restarts the unit."
+        echo "$CARDSAYS"
     fi
     printf 'Type reset to go on: '
     read -r answer
     [ "$answer" = reset ] || { echo "Nothing was changed."; exit 1; }
 fi
-"$INIT" stop > /dev/null 2>&1
+[ "$finish" = yes ] || free_console
+[ "$finish" = yes ] || "$INIT" stop > /dev/null 2>&1
+# no_restore: a restore by command that is writing right now ends first (a second or so), and
+# none begins until this program has ended, or gives the lock back (exec 7>&-; before the
+# service is started, which waits for it). One that hangs holds no reset up: after RESTOREWAIT
+# the reset goes on. What restores in the web page has ended with the service.
+no_restore() {
+    command -v flock > /dev/null 2>&1 && mkdir -p "$RUN" && (umask 077 && : >> "$RESTORELOCK") 2> /dev/null || return 0
+    exec 7>> "$RESTORELOCK"
+    i=0
+    while ! flock -n 7; do
+        if [ $i -ge "$RESTOREWAIT" ]; then
+            to_log -t console "factory reset (con-reset): a restore of the settings does not end; going on beside it"
+            return 0
+        fi
+        i=$((i + 1))
+        sleep 1
+    done
+}
 if [ "$what" = users ]; then
+    no_restore
+    # Whoever does this wants to know who has access: nobody from mothership either (the list's key
+    # goes first; the link to mothership stays).
+    rm -f "$STATE/mothership-users.json"
+    rm -f "$STATE/pushed-users.box"
+    # With what a login server gave the old users, and what a save cut short left of them:
+    # these first, each on its own, so that a power cut leaves either the old users or none.
+    rm -f "$STATE"/.users-*
+    # (The uids begin anew: the SSH keys kept from LDAP must not come to belong to somebody new.)
+    rm -f "$STATE/user-rights.json" "$STATE/ldap-kept.json" "$LDAPKEYS"
     rm -f "$STATE/users.json"
-    logger -t console "factory reset of the users (con-reset users)"
+    to_log -t console "factory reset of the users (con-reset users$from)"
+    exec 7>&-
     "$INIT" restart > /dev/null 2>&1
     echo "Done: log in as admin, password admin."
+    [ ! -e "$STATE/aaa.json" ] || echo "If the outside password check is on, its server decides while it answers."
     exit 0
 fi
+# systems_runtime: what the service keeps of the defined systems while it runs (a private key
+# for the client's lifetime, known hosts, askpass sockets), wherever it is kept: gone with
+# the systems, now, not at the restart. (And the users' SSH keys from LDAP.)
+# new_master_key: the unit's master key too, in the board flash (con-key): nothing stored is encrypted
+# with the old one any more, and what is left of the old settings on the card or in copies stays
+# shut. A unit without one stays without. That the flash cannot be written holds no reset up.
+new_master_key() {
+    [ -x "$KEYCMD" ] || return 0
+    mkdir -p "$RUN"
+    within "$KEYLIMIT" "$KEYCMD" reset
+    rc=$? said=$(cat "$said" 2> /dev/null)
+    [ $rc != 124 ] || said="ALERT: con-key does not end. $said"
+    [ $rc = 0 ] || said="THE MASTER KEY WAS NOT RENEWED: $said"
+    [ -z "$said" ] || to_log -t console "factory reset: $said"
+    case "$rc$said" in 0*ALERT* | [1-9]*) echo "Note: $said" ;; esac
+}
+# within SECONDS COMMAND...: its exit status, or 124 once the time is over. What it says is in the file $said.
+within() {
+    tenths=$(($1 * 5))
+    shift
+    said=$RUN/reset.out.$$ ended=$RUN/reset.rc.$$
+    rm -f "$ended"
+    ( "$@"; echo $? > "$ended.new"; mv "$ended.new" "$ended" ) > "$said" 2>&1 < /dev/null 7>&- &
+    while [ ! -s "$ended" ]; do
+        [ $tenths -gt 0 ] || return 124
+        sleep 0.2
+        tenths=$((tenths - 1))
+    done
+    return "$(cat "$ended")"
+}
+# restart: unless the board flash, from which the boot loader runs, was left in a command (con-key's note).
+restart() {
+    if [ -e "$RUN/key/stuck" ]; then
+        to_log -t console "ALERT factory reset: not restarted: the flash chip does not answer as memory. Switch the unit off and on"
+        echo "ALERT: the reset is done, but the unit was NOT restarted: the flash chip with the boot loader does not answer as it should, and the unit might not start. Switch it off and on."
+        exit 1
+    fi
+    hand_over
+    reboot
+}
+systems_runtime() { rm -rf "$RUN/systems" "$RUN/console/systems" "$LDAPKEYS"; }
 # new_hostkey STATE: a new SSH host key for the unit, on the state mounted at STATE (each bank
 # takes it at its next start, S50sshd): a factory reset gives the unit a new identity.
 new_hostkey() {
     rm -rf "${1:?}/ssh"
     (umask 077 && mkdir -p "$1/ssh") && chmod 700 "$1/ssh" &&
         ssh-keygen -q -t ed25519 -N "" -f "$1/ssh/ssh_host_ed25519_key" > /dev/null 2>&1 < /dev/null ||
-        logger -t console "factory reset: no new SSH host key could be made; the old one stays"
+        to_log -t console "factory reset: no new SSH host key could be made; the old one is gone, and the next start makes one"
+}
+# mounted_under PATH: something is mounted on it or below it (the mounts file writes a space
+# in a name as \040; nothing of ours has one).
+mounted_under() { awk -v p="$1" '$2 == p || index($2, p "/") == 1 { f = 1 } END { exit !f }' "$MOUNTS"; }
+# wipe DIR [KEEP...]: everything in DIR goes, whatever its name, but for the names KEEP. What
+# is mounted in there is not the settings': it is let go, and left alone if it is in use.
+# Links are removed, never followed, DIR itself too. left: what is still there.
+# users.json first, then aaa.json: sshd still runs with the old accounts, and pam_slc takes a folder
+# with users and no aaa.json for a unit without an outside password check.
+left=
+wipe() {
+    d=${1:?}; shift
+    if [ -L "$d" ]; then rm -f -- "$d"; return; fi
+    keep=" $* "
+    for f in "$d/users.json" "$d/aaa.json" "$d"/* "$d"/.[!.]* "$d"/..?*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        case "$keep" in *" ${f##*/} "*) continue ;; esac
+        if mounted_under "$f"; then
+            awk -v p="$f" '$2 == p || index($2, p "/") == 1 { print $2 }' "$MOUNTS" | sort -r |
+                while read -r m; do umount "$m" 2> /dev/null; done
+            if mounted_under "$f"; then left="$left ${f##*/}"; continue; fi
+        fi
+        rm -rf -- "$f" 2> /dev/null
+        [ ! -e "$f" ] && [ ! -L "$f" ] || left="$left ${f##*/}"
+    done
+}
+# put_aside: the service's directory, whole, into ASIDE in one step (a rename), and a new, empty
+# one in its place. Where that cannot be (something is mounted in it and in use, or there
+# is no ASIDE) it is emptied where it is.
+put_aside() {
+    awk -v p="$STATE/" 'index($2, p) == 1 { print $2 }' "$MOUNTS" | sort -r |
+        while read -r m; do umount "$m" 2> /dev/null; done
+    if [ -d "$ASIDE" ] && [ -d "$STATE" ] && ! mounted_under "$STATE"; then
+        n=0
+        while [ -e "$ASIDE/old$n" ]; do n=$((n + 1)); done
+        mv "$STATE" "$ASIDE/old$n" 2> /dev/null
+    fi
+    [ ! -d "$STATE" ] || wipe "$STATE"
+    if [ ! -d "$STATE" ]; then
+        # S70console gives it its owner; so does this, where it may.
+        (umask 077 && mkdir -p "$STATE") && chown consoled:console "$STATE" 2> /dev/null
+    fi
+}
+# record WHO TEXT: the first line of the new activity record (the record's own form, UTC), in
+# both its files (the second is what sessions cannot push it out of).
+# Written beside and renamed into place, so that nothing planted at the name in the
+# service account's directory is written through (a link is replaced; a directory, or a
+# link to one, which mv would put the file into, makes it left out); S70console gives it to
+# the account at start.
+record() {
+    line="$(date -u '+%Y-%m-%d %H:%M:%S') - $1 $2"
+    for f in "$STATE/audit.log" "$STATE/audit.log.keep"; do
+        rec=$( (umask 077 && mktemp "$STATE/.audit-XXXXXX") 2> /dev/null) &&
+            printf '%s\n' "$line" > "$rec" && [ ! -d "$f" ] && mv -f "$rec" "$f" ||
+            { [ -z "$rec" ] || rm -f "$rec"; }
+    done
 }
 if ! grep -q " $STATEMNT " "$MOUNTS" 2> /dev/null; then
     table=$(for p in 1 2 3 5 6; do echo "$p $(cat "$SYS/class/block/sda$p/start" 2> /dev/null) $(cat "$SYS/class/block/sda$p/size" 2> /dev/null)"; done | tr '\n' ' ')
@@ -77,32 +313,158 @@ if ! grep -q " $STATEMNT " "$MOUNTS" 2> /dev/null; then
         echo "The state cannot be reached, and on this card's layout it is not on a partition of its own: nothing was changed."
         exit 1
     fi
-    mke2fs -q -F -b 1024 -L con-ng-state -m 0 "$P2" > /dev/null 2>&1 < /dev/null ||
+    # The FPGA design file to put back, found before anything is destroyed: the system's
+    # own, else the copy fpga-load kept in RAM, else salvaged from the damaged state. Its
+    # only other copy is on what is wiped next.
+    fpgasrc= fpgafrom=
+    if [ -f "${JAM%/*}/multi1_rev1.jam" ] && [ -s "${JAM%/*}/multi1_rev1.jam" ]; then
+        fpgasrc=${JAM%/*} fpgafrom="put back from the running system"
+    elif [ -f "$KEEP/multi1_rev1.jam" ] && [ -s "$KEEP/multi1_rev1.jam" ]; then
+        fpgasrc=$KEEP fpgafrom="put back from its copy in RAM"
+    else
+        # salvage NAME SHA256: the file read out of the damaged filesystem (read-only,
+        # debugfs -c), kept only with the known hash. No debugfs, or nothing read: not found.
+        salvage() {
+            "$DEBUGFS" -c -R "dump fpga/$1 $SALVAGE/$1" "$P2" > /dev/null 2>&1 < /dev/null
+            [ -f "$SALVAGE/$1" ] && [ "$(sha256sum < "$SALVAGE/$1" 2> /dev/null | cut -d' ' -f1)" = "$2" ] && return 0
+            rm -f "$SALVAGE/$1"
+            return 1
+        }
+        rm -rf "${SALVAGE:?}"
+        if (umask 077 && mkdir -p "$SALVAGE") 2> /dev/null && chmod 700 "$SALVAGE"; then
+            if salvage multi1_rev1.jam "$JAM_SHA"; then
+                salvage multi1_rev0.jam "$JAM0_SHA"
+                fpgasrc=$SALVAGE fpgafrom="recovered from the damaged settings"
+            else
+                rm -rf "${SALVAGE:?}"
+            fi
+        fi
+    fi
+    if [ -z "$fpgasrc" ] && [ "$nofpga" = no ]; then
+        "$INIT" start > /dev/null 2>&1
+        echo "The settings cannot be reached, and they cannot be made again without losing the unit's FPGA design file, so its serial ports: the only copy on the card is on the settings, none is in the running system or kept in RAM ($KEEP), and none could be recovered whole from the damaged settings. Nothing was changed."
+        echo "To make the settings again regardless: con-reset --without-fpga (the serial ports will then not work until the design file is put back on the settings, as fpga/multi1_rev1.jam)."
+        exit 1
+    fi
+    mke2fs -q -F -j -b 1024 -L con-ng-state -m 0 "$P2" > /dev/null 2>&1 < /dev/null ||
         { "$INIT" start > /dev/null 2>&1; echo "The state partition could not be made again."; exit 1; }
+    systems_runtime
     mkdir -p "$TMPMNT"
-    if mount -t ext2 "$P2" "$TMPMNT" 2> /dev/null; then
-        mkdir -p "$TMPMNT/fpga"
-        # The design files the system has: rev1, and rev0 on units whose boards take it (handoff 008).
-        for f in "${JAM%/*}"/multi1_rev*.jam; do [ -f "$f" ] && cp "$f" "$TMPMNT/fpga/${f##*/}"; done
+    put=no
+    if mount -t ext4 "$P2" "$TMPMNT" 2> /dev/null; then
+        (umask 077 && mkdir -p "$TMPMNT/${ASIDE##*/}") # cut short from here on: the next start finishes it
+        if [ -n "$fpgasrc" ] && mkdir -p "$TMPMNT/fpga"; then
+            # The design files there are: rev1, and rev0 on units whose boards take it
+            # (handoff 008). Each is compared with its source once written.
+            put=yes
+            for f in "$fpgasrc"/multi1_rev[01].jam; do
+                [ -f "$f" ] && [ -s "$f" ] || continue
+                cp "$f" "$TMPMNT/fpga/${f##*/}" 2> /dev/null && cmp -s "$f" "$TMPMNT/fpga/${f##*/}" || put=no
+            done
+        fi
         new_hostkey "$TMPMNT"
+        new_master_key
+        sync
+        rm -rf "${TMPMNT:?}/${ASIDE##*/}"
         sync
         umount "$TMPMNT" 2> /dev/null
     fi
     rmdir "$TMPMNT" 2> /dev/null
-    logger -t console "factory reset (con-reset): the state partition could not be mounted and was made again"
+    to_log -t console "factory reset (con-reset): the state partition could not be mounted and was made again"
     sync
+    if [ -n "$fpgasrc" ] && [ "$put" = no ]; then
+        to_log -t console "factory reset (con-reset): the FPGA design file could not be put on the new state"
+        echo "The state was made again, but the FPGA design file could not be put on it: without it the unit's serial ports will not work after a restart. The unit was NOT restarted: the file is still at $fpgasrc. Run con-reset again, or put it on the settings as fpga/multi1_rev1.jam, before restarting."
+        exit 1
+    fi
+    if [ -z "$fpgasrc" ]; then
+        to_log -t console "factory reset (con-reset --without-fpga): the new state has no FPGA design file"
+        echo "Warning: the new settings have no FPGA design file: the unit's serial ports will not work until the design file is put back on the settings (fpga/multi1_rev1.jam)."
+    fi
+    [ -z "$fpgasrc" ] || echo "The FPGA design file was $fpgafrom."
+    [ "$fpgasrc" != "$SALVAGE" ] || rm -rf "${SALVAGE:?}"
+    echo "$CARDSAYS"
     echo "Done: the state was made again; the unit restarts now; then log in as admin, password admin."
-    reboot
+    restart
     exit 0
 fi
-rm -f "$STATE/users.json" "$STATE/ports.json" "$STATE/network.json" "$STATE/network.good.json" \
-    "$STATE/network.confirm" "$STATE/audit.log" "$STATE/audit.log.1" "$STATE/tls-key.pem" "$STATE/tls-cert.pem" \
-    "$STATE/notice.txt" "$STATE/tls-key.pem.prev" "$STATE/tls-cert.pem.prev" "$GOOD" "$ROOTHASH" \
-    "$STATE/mothership.json" "$STATE/mothership-ca.pem" "$STATE/mothership-key.pem" \
-    "$STATE/mothership-cert.pem" "$STATE/mothership-db.json" "$STATE/mothership-tags.json" "$STATE/mothership-policy.json"
-rm -rf "$(dirname "$GOOD")/net-good" # the files the copy in RAM starts the network from
-new_hostkey "$STATEMNT"
-logger -t console "factory reset (con-reset)"
+[ "$finish" = yes ] || no_restore
+# The mark that a reset is under way, before anything goes, and where it came from.
+# On a full partition the activity record, which goes anyway, makes room for it.
+(umask 077 && mkdir -p "$ASIDE") 2> /dev/null ||
+    {
+        # Said before it goes: a power cut here leaves the settings, and no other trace of why.
+        to_log -t console "factory reset (con-reset$from) begun on a full partition: the activity record is removed first, to make room"
+        rm -f "$STATE/audit.log" "$STATE/audit.log.1" "$STATE/audit.log.keep" "$STATE/audit.log.keep.1"
+        (umask 077 && mkdir -p "$ASIDE") 2> /dev/null
+    } ||
+    {
+        half="no room to mark the reset as begun: a power cut before its end would leave it half done; then run con-reset again"
+        echo "Note: $half."
+        to_log -t console "factory reset (con-reset): $half"
+    }
+[ -z "$from" ] || [ ! -d "$ASIDE" ] || : > "$ASIDE/panel"
 sync
+put_aside
+# Root's part of the settings (the confirmed network, root's password, the SSH host key, what
+# the installer brought). Two things stay: the FPGA design file (fpga/), whose only copy on
+# the card this is and without which the serial ports do not work, and the filesystem's
+# own lost+found, emptied.
+rm -f "$GOOD" "$ROOTHASH"
+rm -rf "$(dirname "$GOOD")/net-good" # the files the copy in RAM starts the network from
+# con-uplink's directory is another account's, which may have been taken over: that account's
+# processes are ended and it empties the directory itself (uplink-files); root takes only the
+# empty directory away, and walks no path in it.
+wipe "$STATEMNT" fpga lost+found "${STATE##*/}" "${ASIDE##*/}" "${UPSTATE##*/}"
+if [ -L "$UPSTATE" ]; then
+    rm -f "${UPSTATE:?}"
+elif [ -e "$UPSTATE" ]; then
+    "$UPFILES" -limit 20 end all 2> /dev/null
+    "$UPFILES" -limit 60 empty "$UPSTATE" 2> /dev/null
+    rmdir "$UPSTATE" 2> /dev/null || left="$left ${UPSTATE##*/}"
+fi
+[ ! -d "$STATEMNT/lost+found" ] || wipe "$STATEMNT/lost+found"
+systems_runtime
+new_hostkey "$STATEMNT"
+# The new record's first line says that the reset came from the front panel (the old record
+# is gone with the rest), or that it was finished late.
+how=
+[ "$finish" = no ] || how=", cut short, was finished at this start"
+if [ -n "$from" ] || [ -e "$ASIDE/panel" ]; then
+    from=", from the front panel"
+    record panel "factory reset from the front panel (con-reset -y)$how: the record starts again"
+elif [ "$finish" = yes ]; then
+    record - "a factory reset (con-reset)$how: the record starts again"
+fi
+sync
+# Before the mark goes: a cut in it is finished at the next start (a key more is no harm).
+new_master_key
+# The old settings themselves, and last of all the mark. With something left (a mount in
+# use) the mark stays and the next start tries again; what that cannot remove either is put
+# out of the way, so that no later start takes the new settings for old ones.
+if [ -d "$ASIDE" ]; then
+    for f in "$ASIDE"/old*; do [ ! -e "$f" ] || wipe "$f"; done
+    { [ -n "$left" ] && [ "$finish" = no ]; } || mounted_under "$ASIDE" || rm -rf "${ASIDE:?}" 2> /dev/null
+    if [ -e "$ASIDE" ]; then
+        [ -n "$left" ] || left=" ${ASIDE##*/}"
+        if [ "$finish" = yes ]; then
+            n=0
+            while [ -e "$ASIDE-left$n" ]; do n=$((n + 1)); done
+            mv "$ASIDE" "$ASIDE-left$n" 2> /dev/null
+        fi
+    fi
+fi
+to_log -t console "factory reset (con-reset$from)$how; the log card's files stay"
+if [ -n "$left" ]; then
+    to_log -t console "factory reset (con-reset): could not be removed:$left"
+fi
+sync
+[ "$finish" = no ] || exit 0
+echo "$CARDSAYS"
+if [ -n "$left" ]; then
+    echo "NOT everything could be removed; still there:$left. The unit restarts now and tries again at its start; look in the log, and run con-reset again if it says so again."
+    restart
+    exit 1
+fi
 echo "Done: the unit restarts now; then log in as admin, password admin."
-reboot
+restart

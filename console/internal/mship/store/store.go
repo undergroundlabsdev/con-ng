@@ -20,6 +20,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -27,6 +28,7 @@ import (
 	"time"
 
 	"con-ng/console/internal/safefile"
+	"con-ng/console/internal/unitid"
 )
 
 const (
@@ -76,6 +78,67 @@ type Device struct {
 	// PortTags is the tag ids each port carries (port number: ids, sorted, at most 8);
 	// a port without tags has no entry. Older records have none.
 	PortTags map[int][]uint16 `json:",omitempty"`
+	// Joined is when it joined last (Unix seconds); 0: before this was kept.
+	Joined int64 `json:",omitempty"`
+	// USB is the tags of the unit's USB consoles, by their permanent ids (at most MaxUSBPorts); one
+	// without tags has no entry.
+	USB []USBPort `json:",omitempty"`
+	// Of designs to come, set by nothing yet. SystemPorts are the TCP ports of the unit's systems
+	// on mothership; UsersKey and UsersEpoch are of the users that mothership gives to units.
+	SystemPorts []SystemPort `json:",omitempty"`
+	UsersKey    string       `json:",omitempty"`
+	UsersEpoch  uint64       `json:",omitempty"`
+}
+
+// SystemPort is a system's TCP port on mothership: the one asked for (0: none) and the one given.
+type SystemPort struct {
+	System       string // its permanent id
+	Asked, Given int
+}
+
+// MaxSystemPorts is how many a unit has: one for each system.
+const MaxSystemPorts = 16
+
+func checkSystemPorts(ps []SystemPort) error {
+	if len(ps) > MaxSystemPorts {
+		return fmt.Errorf("store: %d ports of systems on one unit", len(ps))
+	}
+	for i, p := range ps {
+		if unitid.Valid(p.System) == "" || p.Asked < 0 || p.Asked > 65535 || p.Given < 0 || p.Given > 65535 ||
+			slices.ContainsFunc(ps[:i], func(o SystemPort) bool { return o.System == p.System }) {
+			return fmt.Errorf("store: not a system's port: %+v", p)
+		}
+	}
+	return nil
+}
+
+// USBPort is a USB console's tags: by its id, never its number, which another adapter may get.
+type USBPort struct {
+	ID   string
+	Tags []uint16
+}
+
+// MaxUSBPorts is how many USB consoles a unit remembers.
+const MaxUSBPorts = 16
+
+func checkUSB(ps []USBPort) error {
+	if len(ps) > MaxUSBPorts {
+		return fmt.Errorf("store: %d USB consoles on one unit", len(ps))
+	}
+	for i, p := range ps {
+		if unitid.Valid(p.ID) == "" || slices.ContainsFunc(ps[:i], func(o USBPort) bool { return o.ID == p.ID }) {
+			return fmt.Errorf("store: not a USB console: %+v", p)
+		}
+	}
+	return nil
+}
+
+// checkDevice checks what of a device's record comes from its unit.
+func checkDevice(d *Device) error {
+	if err := checkSystemPorts(d.SystemPorts); err != nil {
+		return err
+	}
+	return checkUSB(d.USB)
 }
 
 type User struct {
@@ -86,12 +149,27 @@ type User struct {
 	// Bookmarks are the ports the person marked, in the order they were made (at most
 	// 256). Older records have none.
 	Bookmarks []Bookmark `json:",omitempty"`
+	// USBBookmarks are those of USB consoles; with Bookmarks at most 256.
+	USBBookmarks []USBBookmark `json:",omitempty"`
+	// MustChange: the password is the default one (init's admin); the web UI lets the
+	// user do nothing but change it and log out. Older records have none.
+	MustChange bool `json:",omitempty"`
+	// Of the users that mothership gives to units, a design to come: nothing reads them yet.
+	// LongPassword is of the password: whoever sets Hash sets it.
+	Keys         []string `json:",omitempty"`
+	Number       uint16   `json:",omitempty"`
+	LongPassword bool     `json:",omitempty"`
 }
 
 // Bookmark is a port a person marked: a device and a port number (1-48).
 type Bookmark struct {
 	Device string
 	Port   int
+}
+
+// USBBookmark is a USB console a person marked: a device and the console's id.
+type USBBookmark struct {
+	Device, USB string
 }
 
 type Group struct{ ID, Name string }
@@ -132,7 +210,24 @@ type Meta struct {
 	// NextTagID is where the search for the next tag id starts (0 counts as 1): one past
 	// the last id issued, wrapping after 65535. Older records have none.
 	NextTagID uint16 `json:",omitempty"`
+	// Notice is the login notice, shown before anyone logs in ("" for none): as
+	// notice.Check keeps it.
+	Notice string `json:",omitempty"`
+	// Of the users that mothership gives to units (User.Number).
+	NextUserNumber uint16     `json:",omitempty"`
+	UsersRuns      []UsersRun `json:",omitempty"`
 }
+
+// UsersRun is an opening of the database in which something was changed: a random id, and the
+// number of its first entry. The run before ended with the entry in front of that, by this
+// database: one put back from a copy so tells what was made after the copy, and is lost.
+type UsersRun struct {
+	ID    string
+	Start uint64
+}
+
+// maxRuns is how many runs are kept, the last ones.
+const maxRuns = 100
 
 // NewID returns a new permanent record id: 16 random bytes, hex.
 func NewID() string {
@@ -189,6 +284,25 @@ func (s state) apply(o op) error {
 
 // DB is the master database.
 type DB struct {
+	*data
+	check func(v *View) error // looked at first by each Update (Checked); nil: nothing
+}
+
+// Checked is the same database for one who may change it only while check says so: each
+// Update runs check first, in the same step as the change and on what the change will be
+// made to, and does nothing but return its error if it gives one. check must not call View
+// or Update.
+func (d *DB) Checked(check func(v *View) error) *DB { return &DB{data: d.data, check: check} }
+
+// Check runs the check of a Checked database on v, by itself (nil without one).
+func (d *DB) Check(v *View) error {
+	if d.check == nil {
+		return nil
+	}
+	return d.check(v)
+}
+
+type data struct {
 	dir string
 
 	mu      sync.RWMutex
@@ -198,6 +312,7 @@ type DB struct {
 	log     *os.File
 	logSize int64
 	changed chan struct{}
+	run     string // this opening's run (Meta.UsersRuns), once a change has written it
 }
 
 // Open opens (creating it if needed) the database in dir: the snapshot, then the entries of
@@ -210,7 +325,7 @@ func Open(dir string) (*DB, error) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, err
 	}
-	d := &DB{dir: dir, st: newState(), changed: make(chan struct{})}
+	d := &DB{data: &data{dir: dir, st: newState(), changed: make(chan struct{})}}
 
 	data, err := readFile(filepath.Join(dir, snapshotName))
 	switch {
@@ -389,6 +504,16 @@ func (tx *Tx) Put(record any) error {
 	if id == "" {
 		return fmt.Errorf("store: %s without an id (use NewID)", kind)
 	}
+	switch r := record.(type) {
+	case Device:
+		if err := checkDevice(&r); err != nil {
+			return err
+		}
+	case *Device:
+		if err := checkDevice(r); err != nil {
+			return err
+		}
+	}
 	raw, err := json.Marshal(record)
 	if err != nil {
 		return err
@@ -434,21 +559,59 @@ func (tx *Tx) rollback() {
 
 // Update runs fn as one change. If fn returns nil and the entry is appended and synced to
 // the log, the changes are kept; otherwise nothing changes. fn must not call View or Update.
+// The first one after an opening also begins the opening's run (UsersRun).
 func (d *DB) Update(by string, fn func(tx *Tx) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	tx := &Tx{View: View{st: d.st}}
+	return d.update(by, fn)
+}
+
+// Run is the id of this opening's run. If nothing was changed yet, the run is written now, as a
+// change of its own.
+func (d *DB) Run() (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.run == "" {
+		if err := d.update("start", nil); err != nil {
+			return "", err
+		}
+	}
+	return d.run, nil
+}
+
+// update is Update with the lock held; without fn it only begins the run.
+func (d *DB) update(by string, fn func(tx *Tx) error) error {
+	tx := &Tx{View: View{st: d.st, seq: d.seq, run: d.run}}
 	committed := false
 	defer func() {
 		if !committed {
 			tx.rollback() // an error, or a panic in fn: nothing was logged
 		}
 	}()
-	if err := fn(tx); err != nil {
-		return err
+	if fn != nil {
+		if err := d.Check(&tx.View); err != nil {
+			return err
+		}
 	}
-	if len(tx.ops) == 0 {
-		return nil
+	// The first change of an opening begins its run, in the same entry and before all else.
+	run, begun := d.run, 0
+	if run == "" {
+		run = NewID()
+		m := tx.Meta()
+		m.UsersRuns = append(m.UsersRuns, UsersRun{ID: run, Start: d.seq + 1})
+		m.UsersRuns = m.UsersRuns[max(len(m.UsersRuns)-maxRuns, 0):]
+		if err := tx.Put(m); err != nil {
+			return err
+		}
+		begun = len(tx.ops)
+	}
+	if fn != nil {
+		if err := fn(tx); err != nil {
+			return err
+		}
+		if len(tx.ops) == begun {
+			return nil // nothing changed: no run either
+		}
 	}
 	e := entry{Seq: d.seq + 1, Time: time.Now().UTC(), By: by, Ops: tx.ops}
 	line, err := json.Marshal(e)
@@ -470,6 +633,7 @@ func (d *DB) Update(by string, fn func(tx *Tx) error) error {
 		return err
 	}
 	committed = true
+	d.run = run
 	d.logSize += int64(len(line))
 	d.seq = e.Seq
 	if d.seq-d.snapSeq >= snapshotEvery {
@@ -544,13 +708,23 @@ func (d *DB) writeFile(name string, data []byte) error {
 
 // View is a consistent, read-only look at the database, valid only inside the function
 // given to DB.View (or, as part of a Tx, inside Update). Everything it returns is a copy.
-type View struct{ st state }
+type View struct {
+	st  state
+	seq uint64
+	run string
+}
+
+// Run is the id of this opening's run, "" until a change has written it.
+func (v *View) Run() string { return v.run }
+
+// Seq is the number of the last entry that is in this look (in a Tx, the last one before it).
+func (v *View) Seq() uint64 { return v.seq }
 
 // View runs fn with a consistent look at the database. fn must not call Update.
 func (d *DB) View(fn func(v *View)) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	fn(&View{st: d.st})
+	fn(&View{st: d.st, seq: d.seq, run: d.run})
 }
 
 func get[T any](v *View, kind, id string) (T, bool) {

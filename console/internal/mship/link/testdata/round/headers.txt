@@ -1,0 +1,6 @@
+control	{"type":"control","can":"systems usb"}
+port-usb	{"type":"port","port":201,"user":"bob","access":"use","usb":"0123456789abcdef0123456789abcdef"}
+image-kernel	{"type":"image","kind":"kernel","job":"0123456789abcdef0123456789abcdef"}
+image-rootfs	{"type":"image","kind":"rootfs","job":"0123456789abcdef0123456789abcdef"}
+control-users	{"type":"control","can":"systems usb users"}
+db-users	{"type":"db","kind":"users"}

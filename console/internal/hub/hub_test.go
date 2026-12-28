@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -250,7 +251,9 @@ func TestSlowClientIsDropped(t *testing.T) {
 	collect(t, fast, &got, "dev> ")
 	// The device floods; "sleepy" reads nothing.
 	fast.Write([]byte("flood 20000\r"))
-	collect(t, fast, &got, "flood line 0020000 of 0020000")
+	// To the prompt: it comes a moment after the last line, and the scrollback has it by the
+	// time a client has.
+	collect(t, fast, &got, "flood line 0020000 of 0020000 ......................................\r\ndev> ")
 	if strings.Count(got.String(), "flood line") != 20000 {
 		t.Errorf("the reading client got %d of 20000 lines", strings.Count(got.String(), "flood line"))
 	}
@@ -493,6 +496,41 @@ func TestConfigureFailedApplyKeepsOld(t *testing.T) {
 	}
 }
 
+// mute is a port whose adapter does not answer to new settings: it is given up, and the answer
+// comes only once the hub has seen that.
+type mute struct {
+	*port.Sim
+	h *Hub
+}
+
+func (m mute) SetSettings(port.Settings) error {
+	m.Close()
+	for m.h.State() == "open" {
+		time.Sleep(time.Millisecond)
+	}
+	return port.ErrNoAnswer
+}
+
+// A change without an answer is refused, however soon the hub sees that the port was given up;
+// settings put back are the port's all the same.
+func TestConfigureNoAnswer(t *testing.T) {
+	var h *Hub
+	h = New("dev", func() (port.Port, error) { return mute{port.NewSim("dev"), h}, nil })
+	h.RetryDelay = 5 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { h.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, "the port to open", func() bool { return h.State() == "open" })
+	if err := h.Configure(fast, false, "x"); !errors.Is(err, port.ErrNoAnswer) || h.Settings() != port.Default {
+		t.Errorf("a change without an answer was kept: %v, %v", err, h.Settings())
+	}
+	waitFor(t, "the port to open again", func() bool { return h.State() == "open" })
+	if err := h.Restore(fast, false); err != nil || h.Settings() != fast {
+		t.Errorf("settings not put back: %v, %v", err, h.Settings())
+	}
+}
+
 // queued is a simulated port that tells an output queue.
 type queued struct{ *port.Sim }
 
@@ -598,6 +636,30 @@ func TestLoggerGetsDataAndEvents(t *testing.T) {
 	}
 }
 
+// typingLog is a fakeLog that is told of typing, too.
+type typingLog struct{ fakeLog }
+
+func (l *typingLog) Typed(b []byte) { l.Event("typed " + string(b)) }
+func (l *typingLog) Opened()        { l.Event("opened") }
+
+// The logger hears that somebody types before the device's echo of it.
+func TestLoggerToldOfTyping(t *testing.T) {
+	h, _ := start(t)
+	lg := &typingLog{}
+	h.SetLogger(lg)
+	c, err := h.Attach("alice", "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	data, _ := lg.seen()
+	c.Write([]byte("help\r"))
+	_, ev := lg.seen()
+	if data != "" || len(ev) != 2 || ev[1] != "typed help\r" {
+		t.Errorf("before %q, events %q", data, ev)
+	}
+}
+
 // closingLog is a logger that must not be used after the hub lets it go.
 type closingLog struct {
 	mu     sync.Mutex
@@ -639,5 +701,283 @@ func TestSetLoggerNilWaitsForCalls(t *testing.T) {
 		if lg.late != 0 {
 			t.Fatalf("round %d: %d calls to a logger after it was let go", round, lg.late)
 		}
+	}
+}
+
+// stuck is a port whose settings change, or write, waits until it is let.
+type stuck struct {
+	port.Port
+	set, write chan struct{}
+}
+
+func (s *stuck) SetSettings(x port.Settings) error {
+	if s.set != nil {
+		<-s.set
+	}
+	return s.Port.SetSettings(x)
+}
+
+func (s *stuck) Write(b []byte) (int, error) {
+	if s.write != nil {
+		<-s.write
+	}
+	return s.Port.Write(b)
+}
+
+// Turning a port off waits for nothing that is asked of its device, and a trial of a speed
+// that was waiting does not turn it on again.
+func TestOffWaitsForNobody(t *testing.T) {
+	wall := make(chan struct{})
+	p := &stuck{Port: port.NewSim("x"), set: wall}
+	h := New("port-01", func() (port.Port, error) { return p, nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go h.Run(ctx)
+	waitFor(t, "open", func() bool { return h.State() == "open" })
+	found := make(chan error, 1)
+	go func() {
+		_, _, err := h.FindSpeed(ctx, []int{115200, 19200}, time.Millisecond, "bob")
+		found <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	at := time.Now()
+	done := make(chan error, 1)
+	go func() { done <- h.Configure(port.Default, true, "off") }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(time.Second):
+		t.Errorf("waited %v", time.Since(at))
+	}
+	close(wall)
+	if err := <-found; err == nil {
+		t.Error("a speed was found on a port that is off")
+	}
+	if i := h.Info(); !i.Off || i.State != "off" {
+		t.Errorf("%+v", i)
+	}
+}
+
+// A break behind a write that the device does not take gives up.
+func TestBreakBehindAWrite(t *testing.T) {
+	was := breakWait
+	breakWait = 50 * time.Millisecond
+	defer func() { breakWait = was }()
+	wall := make(chan struct{})
+	sim := port.NewSim("x")
+	h := New("port-01", func() (port.Port, error) { return &stuck{Port: sim, write: wall}, nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go h.Run(ctx)
+	waitFor(t, "open", func() bool { return h.State() == "open" })
+	c, err := h.Attach("bob", "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	wrote := make(chan struct{})
+	go func() { c.Write([]byte("x")); close(wrote) }()
+	time.Sleep(20 * time.Millisecond)
+	done := make(chan error, 1)
+	go func() { done <- h.SendBreak() }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrHeld) || sim.Breaks() != 0 {
+			t.Errorf("%v, %d breaks", err, sim.Breaks())
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the break waits for the write")
+	}
+	close(wall)
+	<-wrote
+	if err := h.SendBreak(); err != nil || sim.Breaks() != 1 {
+		t.Errorf("after it: %v, %d breaks", err, sim.Breaks())
+	}
+}
+
+// Back, and not open yet: who attaches now is not told that it is away; all are told when it
+// is open, and when it is away again before that.
+func TestBackAndNotOpenYet(t *testing.T) {
+	away := &port.NoticeError{Text: "gone"}
+	var mu sync.Mutex
+	var next error
+	set := func(err error) { mu.Lock(); next = err; mu.Unlock() }
+	sim := port.NewSim("x")
+	h := New("usb-1", func() (port.Port, error) { mu.Lock(); defer mu.Unlock(); return sim, next })
+	h.RetryDelay, h.Back = time.Millisecond, "back"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	set(away)
+	go h.Run(ctx)
+	waitFor(t, "away", func() bool { return h.State() == "error: gone" })
+	seen := func(c *Client) string { c.mu.Lock(); defer c.mu.Unlock(); return string(c.buf) }
+	until := func(c *Client, want string) {
+		t.Helper()
+		for end := time.Now().Add(2 * time.Second); !strings.HasPrefix(seen(c), want); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("saw %q, want %q", seen(c), want)
+			}
+		}
+	}
+	set(port.ErrNotYet)
+	time.Sleep(50 * time.Millisecond)
+	bob, _ := h.Attach("bob", "web")
+	time.Sleep(20 * time.Millisecond)
+	if s := seen(bob); s != "" {
+		t.Errorf("told %q while it is back", s)
+	}
+	set(away) // before it was open
+	until(bob, "\r\n[gone]\r\n")
+	time.Sleep(20 * time.Millisecond)
+	set(port.ErrNotYet)
+	time.Sleep(20 * time.Millisecond)
+	set(away)
+	time.Sleep(20 * time.Millisecond)
+	set(nil)
+	until(bob, "\r\n[gone]\r\n\r\n[back]\r\n")
+}
+
+// holding is a port that still holds bytes to send.
+type holding struct {
+	*port.Sim
+	n atomic.Int32
+}
+
+func (q *holding) Queued() (int, error) { return int(q.n.Load()), nil }
+
+// SysRq: a break, then the letter, only once everything typed before has left the port.
+func TestSendSysRq(t *testing.T) {
+	was := breakWait
+	breakWait = 100 * time.Millisecond
+	defer func() { breakWait = was }()
+	q := &holding{Sim: port.NewSim("x")}
+	h := New("port-01", func() (port.Port, error) { return q, nil })
+	if err := h.SendSysRq('h', Ask{}); !errors.Is(err, ErrNotOpen) {
+		t.Errorf("not open: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go h.Run(ctx)
+	waitFor(t, "open", func() bool { return h.State() == "open" })
+	q.n.Store(5)
+	if err := h.SendSysRq('h', Ask{}); !errors.Is(err, ErrHeld) || q.Breaks() != 0 || len(q.Written()) != 0 {
+		t.Errorf("behind typing: %v, %d breaks, %q", err, q.Breaks(), q.Written())
+	}
+	go func() { time.Sleep(30 * time.Millisecond); q.n.Store(0) }()
+	if err := h.SendSysRq('h', Ask{}); err != nil || q.Breaks() != 1 || string(q.Written()) != "h" {
+		t.Errorf("%v, %d breaks, %q", err, q.Breaks(), q.Written())
+	}
+}
+
+// noDTR is a port without the line (a system's).
+type noDTR struct{ port.Port }
+
+func TestDropDTR(t *testing.T) {
+	sim := port.NewSim("x")
+	for _, c := range []struct {
+		p    port.Port
+		want error
+	}{{sim, nil}, {noDTR{port.NewSim("y")}, port.ErrNoDTR}} {
+		h := New("port-01", func() (port.Port, error) { return c.p, nil })
+		if err := h.DropDTR(Ask{}); !errors.Is(err, ErrNotOpen) {
+			t.Errorf("not open: %v", err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		go h.Run(ctx)
+		waitFor(t, "open", func() bool { return h.State() == "open" })
+		if err := h.DropDTR(Ask{}); !errors.Is(err, c.want) {
+			t.Errorf("%v, want %v", err, c.want)
+		}
+		cancel()
+	}
+	if sim.DTRDrops() != 1 {
+		t.Errorf("%d drops", sim.DTRDrops())
+	}
+}
+
+// inUART is a port whose queue is empty while its UART may still send.
+type inUART struct {
+	*holding
+	empty atomic.Bool
+}
+
+func (u *inUART) Empty() (bool, error) { return u.empty.Load(), nil }
+
+func signalHub(t *testing.T, p port.Port) *Hub {
+	was := breakWait
+	breakWait = 300 * time.Millisecond
+	h := New("port-01", func() (port.Port, error) { return p, nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	go h.Run(ctx)
+	t.Cleanup(func() { cancel(); breakWait = was })
+	waitFor(t, "open", func() bool { return h.State() == "open" })
+	return h
+}
+
+// The bytes in the UART itself count too, where the port knows of them.
+func TestSysRqWaitsForTheUART(t *testing.T) {
+	u := &inUART{holding: &holding{Sim: port.NewSim("x")}}
+	h := signalHub(t, u)
+	if err := h.SendSysRq('h', Ask{}); !errors.Is(err, ErrHeld) || u.Breaks() != 0 {
+		t.Errorf("the UART still sends: %v, %d breaks", err, u.Breaks())
+	}
+	u.empty.Store(true)
+	if err := h.SendSysRq('h', Ask{}); err != nil || string(u.Written()) != "h" {
+		t.Errorf("empty: %v, %q", err, u.Written())
+	}
+}
+
+// Given up, or not allowed any more when the wait is over: not sent, now or later.
+func TestSignalGivenUp(t *testing.T) {
+	q := &holding{Sim: port.NewSim("x")}
+	h := signalHub(t, q)
+	q.n.Store(1)
+	ctx, gone := context.WithCancel(context.Background())
+	time.AfterFunc(30*time.Millisecond, gone)
+	if err := h.SendSysRq('b', Ask{Ctx: ctx}); !errors.Is(err, context.Canceled) {
+		t.Errorf("given up: %v", err)
+	}
+	no := errors.New("no more")
+	asked := 0
+	may := func() error { asked++; return no }
+	time.AfterFunc(30*time.Millisecond, func() { q.n.Store(0) })
+	for what, err := range map[string]error{
+		"sysrq": h.SendSysRq('b', Ask{May: may}), "break": h.SignalBreak(Ask{May: may}), "dtr": h.DropDTR(Ask{May: may}),
+		"break given up": h.SignalBreak(Ask{Ctx: ctx, May: func() error { return no }}),
+	} {
+		if !errors.Is(err, no) && !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	if asked != 3 || q.Breaks() != 0 || q.DTRDrops() != 0 || len(q.Written()) != 0 {
+		t.Errorf("asked %d times; %d breaks, %d drops, %q", asked, q.Breaks(), q.DTRDrops(), q.Written())
+	}
+}
+
+// Who hangs up or sends a SysRq is told to the people attached; a break is not.
+func TestSignalsAreTold(t *testing.T) {
+	h := signalHub(t, port.NewSim("x"))
+	cl, err := h.Attach("alice", "ssh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	a := Ask{By: "bob"}
+	if err := errors.Join(h.SignalBreak(a), h.DropDTR(a), h.SendSysRq('b', a)); err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	for !strings.Contains(got.String(), "SysRq b sent") {
+		b, err := cl.Recv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got.Write(b)
+	}
+	if s := got.String(); !strings.Contains(s, "\r\n[DTR dropped by bob]\r\n") || !strings.Contains(s, "\r\n[SysRq b sent by bob]\r\n") || strings.Count(s, "bob") != 2 {
+		t.Errorf("%q", s)
 	}
 }

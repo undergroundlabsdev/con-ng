@@ -10,20 +10,20 @@
 <label>Name <input name="name" value="{{$f.Name}}" maxlength="100" required></label>
 <label>Note (address, contact, rack …) <textarea name="note" rows="3" maxlength="2000">{{$f.Note}}</textarea></label>
 <label>Colour <input type="color" name="color" value="{{$f.Color}}"></label>
-<label class="check"><input type="checkbox" name="pinned" value="on"{{if $f.Pinned}} checked{{end}}> Pinned: not shown anywhere now (kept for later)</label>
 {{if not .Root}}<label>Under <select name="parent">{{range .Parents}}<option value="{{.ID}}"{{if eq .ID $f.Parent}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>{{end}}
+<p class="dim">Who may do what here, and in the sub-branches. Never more than the unit's own policy allows.</p>
 <fieldset><legend>Admins</legend>
-<p class="dim">Manage the branch, its sub-branches and its devices.</p>
+<p class="dim">Manage the branch, its units and their ports.</p>
 {{with $above.admins}}<p class="dim">From above (kept): {{range $i, $n := .}}{{if $i}}, {{end}}{{$n}}{{end}}</p>{{end}}
 {{range $groups}}<label class="check"><input type="checkbox" name="admins" value="{{.ID}}"{{if has $f.Admins .ID}} checked{{end}}> {{.Name}}</label>{{end}}
 </fieldset>
 <fieldset><legend>Operators</legend>
-<p class="dim">Open ports and type on them (for now: see the branch).</p>
+<p class="dim">Open the ports and type on them.</p>
 {{with $above.operators}}<p class="dim">From above (kept): {{range $i, $n := .}}{{if $i}}, {{end}}{{$n}}{{end}}</p>{{end}}
 {{range $groups}}<label class="check"><input type="checkbox" name="operators" value="{{.ID}}"{{if has $f.Operators .ID}} checked{{end}}> {{.Name}}</label>{{end}}
 </fieldset>
 <fieldset><legend>Viewers</legend>
-<p class="dim">See the devices, watch ports, read logs (for now: see the branch).</p>
+<p class="dim">Watch the ports; no typing.</p>
 {{with $above.viewers}}<p class="dim">From above (kept): {{range $i, $n := .}}{{if $i}}, {{end}}{{$n}}{{end}}</p>{{end}}
 {{range $groups}}<label class="check"><input type="checkbox" name="viewers" value="{{.ID}}"{{if has $f.Viewers .ID}} checked{{end}}> {{.Name}}</label>{{end}}
 </fieldset>

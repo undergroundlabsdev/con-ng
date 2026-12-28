@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>con-ng · a&lt;b&gt;c&#34;d&#39;e&amp;f&#43;g�h</title>
+<link rel="icon" href="/static/favicon.svg?v=a%3cb%3ec%22d%27e%26f%2bg%00h" type="image/svg+xml">
+<script src="/static/term/guard.js?v=a%3cb%3ec%22d%27e%26f%2bg%00h"></script>
+<script src="/static/theme.js?v=a%3cb%3ec%22d%27e%26f%2bg%00h"></script>
+<script src="/static/first.js?v=a%3cb%3ec%22d%27e%26f%2bg%00h" async></script>
+<link rel="stylesheet" href="/static/app.css?v=a%3cb%3ec%22d%27e%26f%2bg%00h">
+<link rel="stylesheet" href="/static/term/term.css?v=a%3cb%3ec%22d%27e%26f%2bg%00h">
+<script src="/static/term/logic.js?v=a%3cb%3ec%22d%27e%26f%2bg%00h" defer></script>
+<script src="/static/ui.js?v=a%3cb%3ec%22d%27e%26f%2bg%00h" defer></script>
+<script src="/static/term/keys.js?v=a%3cb%3ec%22d%27e%26f%2bg%00h" defer></script>
+<script src="/static/console.js?v=a%3cb%3ec%22d%27e%26f%2bg%00h" defer></script>
+</head>
+<body class="console" data-user="a&lt;b&gt;c&#34;d&#39;e&amp;f&#43;g�h" data-role="user" data-offers="a&lt;b&gt;c&#34;d&#39;e&amp;f&#43;g�h" data-assets="a&lt;b&gt;c&#34;d&#39;e&amp;f&#43;g�h">
+<header>
+<span><a class="brand" href="/"><img src="/static/logo.svg?v=a%3cb%3ec%22d%27e%26f%2bg%00h" alt="" width="24" height="24">con-ng</a> <span class="crumb" id="host">a&lt;b&gt;c&#34;d&#39;e&amp;f&#43;g�h</span></span>
+<span class="status" id="status"></span> <button type="button" class="alert" id="alerts" data-needs="alerts" hidden></button>
+<form method="post" action="/logout" class="user"><button type="button" class="plain" id="theme"></button> <span class="who">a&lt;b&gt;c&#34;d&#39;e&amp;f&#43;g�h</span> <a class="plain" id="password-link" href="/password">Password</a> <button type="submit" class="plain">Log out</button></form>
+</header>
+
+<div id="start" class="trial" hidden role="alert"><span id="start-text"></span></div>
+<div id="shutdown" class="trial" data-needs="ups" hidden role="alert"><span id="shutdown-text"></span></div>
+<div id="fp-banner" class="trial" hidden role="status" data-needs="panel"><span id="fp-banner-text"></span></div>
+<section id="strip" class="strip" aria-label="Ports"></section>
+<section id="openings" class="openings" aria-label="Systems you have open" data-needs="proxy" hidden></section>
+<div class="bar">
+<div id="tabs" class="tabs" role="tablist" aria-label="Open ports"></div>
+<div class="views" role="group" aria-label="View">
+<button type="button" class="view" data-view="1" title="One port">▣</button>
+<button type="button" class="view" data-view="2" title="Two side by side">◫</button>
+<button type="button" class="view" data-view="2v" title="Two, top and bottom">⊟</button>
+<button type="button" class="view" data-view="4" title="Four">⊞</button>
+<button type="button" class="view" id="strip-mode" aria-pressed="false" aria-controls="strip" aria-label="Compact port icons" title="Compact port icons: the number alone, the rest in each one's tooltip">▤</button>
+</div>
+</div>
+<main id="panes" class="panes"><p class="hint" id="hint">Click a port above to open it.</p></main>
+
+<aside id="panel" class="panel" hidden aria-labelledby="panel-title">
+<form id="settings" autocomplete="off">
+<h2 id="panel-title">Port</h2>
+<p class="error" id="panel-error" role="alert" hidden></p>
+<p class="dim" id="panel-usb" data-needs="usb-consoles" hidden></p>
+<p class="note" id="panel-note" hidden>Only someone who manages this port can change its settings.</p>
+<div data-tabs>
+<div class="tabbar"><button data-tab="port">Port</button><button data-tab="access">Access</button><button data-tab="alerts">Log and alerts</button></div>
+<div data-pane="port">
+<label>Name <span class="dim">(the device's host name)</span><input name="name" maxlength="32" spellcheck="false" placeholder="port N"></label>
+<label class="check"><input type="checkbox" name="on"> Port on</label>
+<div class="row">
+<label>Speed<select name="baud">
+<option>300</option><option>600</option><option>1200</option><option>2400</option><option>4800</option>
+<option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option><option>230400</option>
+</select></label>
+<label>Data<select name="data_bits"><option>8</option><option>7</option></select></label>
+<label>Parity<select name="parity"><option value="N">none</option><option value="E">even</option><option value="O">odd</option></select></label>
+<label>Stop<select name="stop_bits"><option>1</option><option>2</option></select></label>
+</div>
+<label>Flow control<select name="flow"><option value="none">none</option><option value="rtscts">RTS/CTS</option></select></label>
+<label data-needs="devices">Device type <select name="device"><option value="">not said</option></select></label>
+</div>
+<div data-pane="access">
+<div class="row ssh">
+<label class="check"><input type="checkbox" name="ssh"> SSH to this port</label>
+<label>TCP port<input name="ssh_port" type="number" min="1" max="65535"></label>
+</div>
+
+<label>End sessions idle for <span class="dim">(minutes without typing; 0: never)</span><input name="idle" type="number" min="0" max="1440"></label>
+</div>
+<div data-pane="alerts">
+<p><button type="button" class="plain" id="panel-log">Read the log</button></p>
+<label class="check"><input type="checkbox" name="log"> Keep a log of this port</label>
+<div data-needs="port-syslog"><label class="check"><input type="checkbox" name="syslog"> Send this port's output to the syslog server</label>
+<p class="dim" id="syslog-warn"><b>Not encrypted:</b> anyone on the way to the server can read it, and a device's output can hold passwords (typed where it echoes them, or shown in its configuration). Use it only on a network you trust. The server is the one in Settings, Network, General; whole lines, at most 20 a second for long.</p>
+<p class="dim" id="syslog-dropped"></p></div>
+<p class="dim" data-needs="alerts">Alert when a line from the device holds one of these (case ignored; up to 16), such as %SYS-2-, Traceback:</p>
+<input type="hidden" name="alerts"><div class="listedit" data-needs="alerts" data-name="alerts" data-max="16" data-placeholder="%SYS-2-"></div>
+<div class="suggest" id="suggest" data-needs="alerts" hidden><span class="dim">For this device type (Port tab):</span> <button type="button" class="plain small" id="suggest-add">add the recommended texts</button> <span id="suggest-more"></span></div>
+<p class="dim" id="panel-snap" data-needs="snapshots">At an alert the unit keeps what the port showed around it. That can hold passwords the device echoed, and it is not removed by age, as the log's days are. Turning the log off turns this off for the port too.</p>
+</div>
+
+</div>
+<p class="dim" id="panel-state"></p>
+<div class="actions">
+<button type="submit" id="panel-save">Save</button>
+<button type="button" class="plain" id="panel-cancel">Cancel</button>
+</div>
+</form>
+</aside>
+<aside id="logs" class="panel wide" hidden aria-labelledby="logs-title">
+<div class="phead"><h2 id="logs-title">Log</h2><button type="button" class="plain" id="logs-close">Close</button></div>
+<p class="note" id="logs-note" hidden></p>
+<div class="row2"><label>Day (UTC)<select id="logs-day"></select></label><label>Find in this day<input id="logs-q" type="search" placeholder="text to find, then Enter" spellcheck="false"></label></div>
+<div id="logs-snap" data-needs="snapshots" hidden><a id="logs-download" class="plain small button" download>Download</a> <button type="button" class="plain small" id="logs-again" title="Load the snapshot again: while it is recorded, it grows">Load again</button> <button type="button" class="plain small" id="logs-delete">Delete</button></div>
+<pre id="logs-text" class="logtext"></pre>
+</aside>
+
+</body>
+</html>

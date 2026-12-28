@@ -77,49 +77,50 @@ var SLCKeys = (function () {
     return handle;
   }
 
-  // pasteDialog asks for text to paste slowly, and the pause between lines.
-  function pasteDialog(text, go) {
-    var d = document.createElement("div");
-    d.className = "pastebox";
-    d.innerHTML = '<form><h2>Paste slowly</h2><p class="dim">One line at a time, for a device that drops ' +
-      'what comes faster than it reads (a switch\'s console with no flow control).</p>' +
-      '<textarea rows="12" spellcheck="false"></textarea>' +
-      '<label>Pause after each line <input type="number" min="20" max="10000" step="10" value="300"> ms</label>' +
-      '<div class="actions"><button type="submit">Send</button> <button type="button" class="plain">Cancel</button></div></form>';
-    var ta = d.querySelector("textarea"), ms = d.querySelector("input"), f = d.querySelector("form");
-    ta.value = text || "";
-    var kept = Number(localStorage.getItem("slc.pasteDelay"));
-    if (kept >= 20 && kept <= 10000) ms.value = String(kept);
-    function done() { d.remove(); }
-    d.querySelector("button.plain").addEventListener("click", done);
-    d.addEventListener("keydown", function (ev) { if (ev.key === "Escape") done(); });
-    f.addEventListener("submit", function (ev) {
-      ev.preventDefault();
-      var delay = Math.max(20, Math.min(10000, Number(ms.value) || 300));
-      localStorage.setItem("slc.pasteDelay", String(delay));
-      var lines = SLC.pasteLines(ta.value);
-      done();
-      if (lines.length) go(lines, delay);
-    });
-    document.body.appendChild(d);
-    ta.focus();
+  // Slow paste is off until the person switches it on in the Keys menu; this browser remembers it,
+  // for all its terminals, with the pause between two lines.
+  var slowKey = "slc.pasteSlow", pauseKey = "slc.pasteDelay";
+  function slowOn() { return localStorage.getItem(slowKey) === "1"; }
+  function pause() {
+    var ms = Number(localStorage.getItem(pauseKey)) || 300;
+    return Math.max(20, Math.min(10000, ms));
+  }
+  function pasteChoice(m) {
+    var box = document.createElement("div"), l = document.createElement("label"), on = document.createElement("input");
+    box.className = "pasteslow";
+    on.type = "checkbox";
+    on.checked = slowOn();
+    on.addEventListener("change", function () { localStorage.setItem(slowKey, on.checked ? "1" : ""); });
+    l.appendChild(on);
+    l.appendChild(document.createTextNode(" Paste slowly, a line at a time"));
+    l.title = "For a device that drops what comes faster than it reads (no flow control). Off: all at once.";
+    box.appendChild(l);
+    var p = document.createElement("label"), ms = document.createElement("input");
+    ms.type = "number";
+    ms.min = "20";
+    ms.max = "10000";
+    ms.step = "10";
+    ms.value = String(pause());
+    ms.addEventListener("input", function () { localStorage.setItem(pauseKey, ms.value); });
+    p.appendChild(document.createTextNode("pause "));
+    p.appendChild(ms);
+    p.appendChild(document.createTextNode(" ms"));
+    box.appendChild(p);
+    m.appendChild(box);
   }
 
   // attach: the button opens the Keys menu. t.send(text) sends those bytes to the device;
-  // t.brk() sends a break; t.paste(lines, delay) pastes slowly; t.done() runs after a key
-  // went (the terminal takes the keyboard again).
+  // t.brk() sends a break (none: the device has no break, the menu offers none);
+  // t.dtr() drops the port's DTR for a second (none, or t.hasDTR() false: not offered);
+  // t.done() runs after a key went (the terminal takes
+  // the keyboard again).
   function attach(btn, t) {
     btn.addEventListener("click", function (ev) {
       ev.stopPropagation();
       popup(btn, function (m) {
         head(m, "Paste");
-        var p = button("Paste slowly… (a line at a time)");
-        p.addEventListener("click", function () {
-          close();
-          pasteDialog("", t.paste);
-        });
-        m.appendChild(p);
-        SLC.keyMenu().forEach(function (g) {
+        pasteChoice(m);
+        SLC.keyMenu(!t.brk, !!t.dtr && (!t.hasDTR || t.hasDTR())).forEach(function (g) {
           head(m, g.title);
           var box = document.createElement("div");
           box.className = g.items[0].grid ? "keygrid" : "keylist";
@@ -127,9 +128,11 @@ var SLCKeys = (function () {
             var b = button(it.label);
             if (it.note) b.title = it.note;
             b.addEventListener("click", function () {
-              if (it.confirm && !confirm("Send " + it.label + " to the device?")) return;
+              if (it.confirm && !confirm(it.dtr ? "Drop DTR for a second? It ends the login on the device." : "Send " + it.label + " to the device?")) return;
               if (it.brk) {
                 t.brk();
+              } else if (it.dtr) {
+                t.dtr();
               } else if (it.sysrq) {
                 t.brk();
                 setTimeout(function () { t.send(it.sysrq); }, 300); // within the 5 s Linux waits
@@ -159,20 +162,16 @@ var SLCKeys = (function () {
     });
   }
 
-  // onPaste catches a paste of three lines or more into a terminal (host holds it) and
-  // offers to send it slowly; otherwise, or if declined, it is pasted as usual.
-  function onPaste(host, term, paste) {
+  // onPaste: what is pasted into a terminal (host holds it) is xterm.js's to send, all at once and
+  // as copied. With slow paste switched on, two lines or more go to paste(lines, delay) instead.
+  function onPaste(host, paste) {
     host.addEventListener("paste", function (ev) {
-      var text = ev.clipboardData ? ev.clipboardData.getData("text/plain") : "";
-      if (SLC.pasteLines(text).length < 3) return;
+      if (!slowOn()) return;
+      var lines = SLC.pasteLines(ev.clipboardData ? ev.clipboardData.getData("text/plain") : "");
+      if (lines.length < 2) return;
       ev.preventDefault();
       ev.stopPropagation();
-      if (confirm("Paste these " + SLC.pasteLines(text).length + " lines slowly, one at a time?\n\n" +
-        "OK: slowly (you can check them first). Cancel: all at once.")) {
-        pasteDialog(text, paste);
-      } else {
-        term.paste(text);
-      }
+      paste(lines, pause());
     }, true);
   }
 

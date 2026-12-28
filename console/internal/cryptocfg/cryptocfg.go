@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 // Package cryptocfg is which cryptography the unit offers, as an administrator sets it (the
-// web UI's Crypto panel, or con-crypto): for the web UI, the TLS versions and key exchange
-// groups; for SSH (port 22 and the device ports), the key exchanges, ciphers and MACs. It
+// web UI's Crypto panel, or con-crypto): for the web UI, the TLS versions, key exchange
+// groups and ciphers; for SSH (port 22 and the device ports), the key exchanges, ciphers and MACs. It
 // is kept in crypto.json in the service's state directory; with no file, the defaults.
 //
-// Only what the unit can do is offered. The web UI's TLS is Go's in FIPS 140 mode: TLS
-// 1.3's cipher suites are not a setting there (AES-GCM), and plain X25519 is not allowed.
+// Only what the unit can do is offered. The web UI's TLS is Go's in FIPS 140 mode: AES-GCM
+// only, and plain X25519 is not allowed. Go itself has no setting for TLS 1.3's cipher suites
+// and ignores one silently: the unit's Go is patched to take it (see
+// internal/mship/tlsprofile), and TestLiveTLSCiphers fails with a Go that is not.
 // SSH is OpenSSH built without OpenSSL: no NIST-curve key exchange, no GCM, and the
 // stream cipher the owner ruled out (2026-12-02) is never offered.
 package cryptocfg
@@ -42,6 +44,10 @@ var (
 		{Name: "P-256", Note: "classic", Def: true},
 		{Name: "P-521", Note: "classic", Def: true},
 	}
+	TLSCiphers = []Choice{
+		{Name: "AES-256-GCM", Note: "AES-256", Def: true},
+		{Name: "AES-128-GCM", Note: "AES-128", Def: true},
+	}
 	SSHKex = []Choice{
 		{Name: "mlkem768x25519-sha256", PQ: true, Note: "ML-KEM-768 with X25519 (OpenSSH 9.9 and later)", Def: true},
 		{Name: "sntrup761x25519-sha512@openssh.com", PQ: true, Note: "Streamlined NTRU Prime with X25519 (OpenSSH 9.0 and later)"},
@@ -64,10 +70,19 @@ var curveIDs = map[string]tls.CurveID{
 	"X25519MLKEM768": tls.X25519MLKEM768, "P-384": tls.CurveP384, "P-256": tls.CurveP256, "P-521": tls.CurveP521,
 }
 
-// Config is the unit's choice.
+// tlsSuites are the TLS suites of each cipher: TLS 1.3's, then TLS 1.2's (with ECDHE, for
+// each kind of certificate).
+var tlsSuites = map[string][]uint16{
+	"AES-256-GCM": {tls.TLS_AES_256_GCM_SHA384, tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384},
+	"AES-128-GCM": {tls.TLS_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},
+}
+
+// Config is the unit's choice. TLSCiphers is missing in files from before that setting: Load
+// then has them all.
 type Config struct {
 	TLS12      bool     `json:"tls12"` // offer TLS 1.2 as well as 1.3
 	Groups     []string `json:"tls_groups"`
+	TLSCiphers []string `json:"tls_ciphers"`
 	SSHKex     []string `json:"ssh_kex"`
 	SSHCiphers []string `json:"ssh_ciphers"`
 	SSHMACs    []string `json:"ssh_macs"`
@@ -85,7 +100,7 @@ func defaults(cs []Choice) []string {
 
 // Default is the unit's choice until an administrator makes another.
 func Default() Config {
-	return Config{Groups: defaults(Groups), SSHKex: defaults(SSHKex), SSHCiphers: defaults(SSHCiphers), SSHMACs: defaults(SSHMACs)}
+	return Config{Groups: defaults(Groups), TLSCiphers: defaults(TLSCiphers), SSHKex: defaults(SSHKex), SSHCiphers: defaults(SSHCiphers), SSHMACs: defaults(SSHMACs)}
 }
 
 func check(what string, names []string, cs []Choice) error {
@@ -108,7 +123,8 @@ func check(what string, names []string, cs []Choice) error {
 // Validate says whether the choice can be used: each list known names, none twice, at
 // least one in each.
 func (c Config) Validate() error {
-	return errors.Join(check("TLS groups", c.Groups, Groups), check("SSH key exchange", c.SSHKex, SSHKex),
+	return errors.Join(check("TLS groups", c.Groups, Groups), check("TLS ciphers", c.TLSCiphers, TLSCiphers),
+		check("SSH key exchange", c.SSHKex, SSHKex),
 		check("SSH ciphers", c.SSHCiphers, SSHCiphers), check("SSH MACs", c.SSHMACs, SSHMACs))
 }
 
@@ -124,7 +140,7 @@ func inOrder(names []string, cs []Choice) []string {
 
 // Normal puts each list in the catalog's order, the strongest first.
 func (c Config) Normal() Config {
-	return Config{TLS12: c.TLS12, Groups: inOrder(c.Groups, Groups), SSHKex: inOrder(c.SSHKex, SSHKex),
+	return Config{TLS12: c.TLS12, Groups: inOrder(c.Groups, Groups), TLSCiphers: inOrder(c.TLSCiphers, TLSCiphers), SSHKex: inOrder(c.SSHKex, SSHKex),
 		SSHCiphers: inOrder(c.SSHCiphers, SSHCiphers), SSHMACs: inOrder(c.SSHMACs, SSHMACs)}
 }
 
@@ -165,7 +181,7 @@ func (c Config) IsPostQuantumOnly() bool {
 
 // Equal says whether two choices are the same.
 func (c Config) Equal(o Config) bool {
-	return c.TLS12 == o.TLS12 && slices.Equal(c.Groups, o.Groups) && slices.Equal(c.SSHKex, o.SSHKex) &&
+	return c.TLS12 == o.TLS12 && slices.Equal(c.Groups, o.Groups) && slices.Equal(c.TLSCiphers, o.TLSCiphers) && slices.Equal(c.SSHKex, o.SSHKex) &&
 		slices.Equal(c.SSHCiphers, o.SSHCiphers) && slices.Equal(c.SSHMACs, o.SSHMACs)
 }
 
@@ -186,10 +202,69 @@ func (c Config) MinVersion() uint16 {
 	return tls.VersionTLS13
 }
 
-// Allows says whether a connection made with this TLS version and group would still be
-// taken (an administrator must not cut off the very browser making the change).
-func (c Config) Allows(version uint16, group tls.CurveID) bool {
-	return version >= c.MinVersion() && slices.Contains(c.Curves(), group)
+// Suites are the TLS suites of the ciphers chosen, the strongest first, for
+// tls.Config.CipherSuites.
+func (c Config) Suites() []uint16 {
+	var out []uint16
+	for _, n := range c.Normal().TLSCiphers {
+		out = append(out, tlsSuites[n]...)
+	}
+	return out
+}
+
+// Client is what is known of the browser on a connection, in the catalog's names and order:
+// the TLS version, and the groups and ciphers it could connect with. The version is the newest
+// it has (the unit always offers TLS 1.3).
+type Client struct {
+	Version uint16
+	Groups  []string
+	Ciphers []string
+}
+
+// ClientOf is the client of a connection with this version, group and suite, which offered
+// these (Offer; nil if that is not known: then it is only known to have what it uses). On TLS
+// 1.2 the hybrid groups are of no use to it, nor suites for another kind of certificate than
+// the unit's.
+func ClientOf(version uint16, group tls.CurveID, suite uint16, o *Offer) Client {
+	if o == nil {
+		o = &Offer{}
+	}
+	c := Client{Version: version}
+	for _, g := range Groups {
+		id := curveIDs[g.Name]
+		if id == group || slices.Contains(o.Groups, id) && (version >= tls.VersionTLS13 || !g.PQ) {
+			c.Groups = append(c.Groups, g.Name)
+		}
+	}
+	kind := -1 // the suite's place in its cipher's list: the same for the unit's certificate
+	for _, s := range tlsSuites {
+		kind = max(kind, slices.Index(s, suite))
+	}
+	for _, n := range TLSCiphers {
+		if kind >= 0 && (tlsSuites[n.Name][kind] == suite || slices.Contains(o.Suites, tlsSuites[n.Name][kind])) {
+			c.Ciphers = append(c.Ciphers, n.Name)
+		}
+	}
+	return c
+}
+
+// Takes says whether the client could still connect with c in force (an administrator must
+// not cut off the very browser making the change).
+func (c Config) Takes(who Client) bool {
+	has := func(names, of []string) bool {
+		return slices.ContainsFunc(names, func(n string) bool { return slices.Contains(of, n) })
+	}
+	return who.Version >= c.MinVersion() && has(c.Groups, who.Groups) && has(c.TLSCiphers, who.Ciphers)
+}
+
+// CipherName is the cipher of a TLS suite in the catalog ("" if not one of them).
+func CipherName(suite uint16) string {
+	for n, s := range tlsSuites {
+		if slices.Contains(s, suite) {
+			return n
+		}
+	}
+	return ""
 }
 
 // GroupName is a group's name in the catalog ("" if not one of them).
@@ -210,6 +285,17 @@ func (c Config) SSHDLines() string {
 		"\nMACs " + strings.Join(n.SSHMACs, ",") + "\n"
 }
 
+// Damaged says of Load's error that the file was read and holds no choice; any other error
+// (a read that failed, no plain file) says nothing of the choice kept.
+func Damaged(err error) bool {
+	var d damaged
+	return errors.As(err, &d)
+}
+
+type damaged struct{ error }
+
+func (d damaged) Unwrap() error { return d.error }
+
 // Load reads the choice kept at path; the defaults if there is no file.
 func Load(path string) (Config, error) {
 	data, err := safefile.Read(path)
@@ -221,20 +307,29 @@ func Load(path string) (Config, error) {
 	}
 	var c Config
 	if err := json.Unmarshal(data, &c); err != nil {
-		return Config{}, fmt.Errorf("%s: %w", path, err)
+		return Config{}, damaged{fmt.Errorf("%s: %w", path, err)}
+	}
+	if c.TLSCiphers == nil { // from before the setting
+		c.TLSCiphers = defaults(TLSCiphers)
 	}
 	if err := c.Validate(); err != nil {
-		return Config{}, fmt.Errorf("%s: %w", path, err)
+		return Config{}, damaged{fmt.Errorf("%s: %w", path, err)}
 	}
 	return c.Normal(), nil
 }
 
-// Save keeps c at path, whole or not at all.
-func Save(path string, c Config) error {
+// Encode is c as its file holds it.
+func Encode(c Config) ([]byte, error) {
 	if err := c.Validate(); err != nil {
-		return err
+		return nil, err
 	}
 	data, err := json.MarshalIndent(c.Normal(), "", "  ")
+	return append(data, '\n'), err
+}
+
+// Save keeps c at path, whole or not at all.
+func Save(path string, c Config) error {
+	data, err := Encode(c)
 	if err != nil {
 		return err
 	}
@@ -243,7 +338,7 @@ func Save(path string, c Config) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return err
 	}

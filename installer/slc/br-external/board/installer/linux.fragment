@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# The installer's kernel: con-ng's (db1xxx + con-ng/linux.fragment) with everything the
+# installer does not use taken out. It needs: the X15 board, the CF card (pata_platform),
+# ext2, the console (UART3), the Au1500's Ethernet with IPv4 and AF_PACKET (DHCP), the
+# front panel, and its RAM system (initramfs).
+CONFIG_LOCALVERSION="-slc-installer"
+CONFIG_DEFAULT_HOSTNAME="slc-installer"
+# CONFIG_X15_FPGA is not set
+# CONFIG_I2C is not set
+# CONFIG_I2C_GPIO is not set
+# CONFIG_RTC_CLASS is not set
+# CONFIG_HWMON is not set
+# CONFIG_KEXEC is not set
+# CONFIG_MODULES is not set
+# CONFIG_IPV6 is not set
+# CONFIG_BONDING is not set
+# CONFIG_BLK_DEV_LOOP is not set
+# CONFIG_PCI is not set
+# CONFIG_PCCARD is not set
+# CONFIG_PCMCIA is not set
+# CONFIG_USB_SUPPORT is not set
+# CONFIG_SOUND is not set
+# CONFIG_MMC is not set
+# CONFIG_MTD is not set
+# CONFIG_FB is not set
+# CONFIG_VT is not set
+# CONFIG_SPI is not set
+# CONFIG_NETWORK_FILESYSTEMS is not set
+# CONFIG_SWAP is not set
+# CONFIG_NETFILTER is not set
+# CONFIG_WIRELESS is not set
+# CONFIG_WLAN is not set
+# CONFIG_EXT4_FS is not set
+# CONFIG_EXT3_FS is not set
+CONFIG_EXT2_FS=y
+CONFIG_INET=y
+CONFIG_PACKET=y
+CONFIG_UNIX=y
+CONFIG_TMPFS=y
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_RD_XZ=y
+CONFIG_INITRAMFS_COMPRESSION_XZ=y

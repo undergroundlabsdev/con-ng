@@ -3,6 +3,7 @@
 package web
 
 import (
+	"con-ng/console/internal/assets"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -54,6 +55,25 @@ func (f *fixture) bookmark(user, device string, port int) {
 	if err := bookmarks.Set(f.db, u.ID, device, port, true); err != nil {
 		f.t.Fatal(err)
 	}
+}
+
+// Each of mothership's own scripts and styles has its gzip copy (internal/assets).
+func TestStaticGzipCopies(t *testing.T) {
+	for _, p := range assets.Stale(mustSub(staticFS, "static")) {
+		t.Error(p)
+	}
+}
+
+// unversioned is a page without the static files' version, which it must give every file it
+// names (internal/assets): "/static/app.css?v=VERSION" becomes "/static/app.css".
+func unversioned(t *testing.T, page string) string {
+	t.Helper()
+	for _, m := range regexp.MustCompile(`(?:src|href)="(/static/[^"]*)"`).FindAllStringSubmatch(page, -1) {
+		if !strings.HasSuffix(m[1], "?v="+static.Version()) {
+			t.Errorf("%s is named without the files' version", m[1])
+		}
+	}
+	return strings.ReplaceAll(page, "?v="+static.Version(), "")
 }
 
 func wantIn(t *testing.T, body string, parts ...string) {
@@ -155,7 +175,7 @@ func TestHomePage(t *testing.T) {
 
 	w := b.get("/")
 	wantStatus(t, w, http.StatusOK)
-	page := w.Body.String()
+	page := unversioned(t, w.Body.String())
 	wantIn(t, page, `<a id="branchesbtn" class="treebtn" href="/?tree=">🌳 Branches ▾</a>`,
 		`<nav id="tree" class="tree" aria-label="Branches" data-root="`+f.root+`" data-root-name="Root" data-show="" data-open="">`,
 		`<input id="treeq"`, `<ul id="treelist"`,
@@ -211,8 +231,9 @@ func TestHomePage(t *testing.T) {
 	wantIn(t, stripOfPage(t, other.get("/").Body.String()), "No bookmarked ports yet")
 }
 
-// The top bar: Branches, Devices and Constellations for everyone; Tags, Users and Groups
-// for Root's admins (their pages refuse anyone else).
+// The top bar: Branches, Devices, Alerts and Constellations for everyone; Users and Settings
+// for Root's admins (their pages refuse anyone else). Groups is a tab of Users, Tags and the
+// notice are tabs of Settings.
 func TestHomeNav(t *testing.T) {
 	f := newFixture(t)
 	g := f.group("lab admins")
@@ -222,13 +243,28 @@ func TestHomeNav(t *testing.T) {
 	for _, page := range []string{"/", "/c", "/d/" + f.device("unit-1", f.root)} {
 		body := admin.get(page).Body.String()
 		wantIn(t, body, `<nav class="mnav">`, `id="branchesbtn"`, `href="/devices">Devices</a>`, `href="/c">Constellations</a>`,
-			`href="/tags">Tags</a>`, `href="/users">Users</a>`, `href="/groups">Groups</a>`,
+			`href="/users">Users</a>`, `href="/tags">⚙ Settings</a>`,
 			`<a id="branchesbtn" class="treebtn" href="/?tree=">`) // a plain link: home.js makes it a button
-		wantNotIn(t, body, `role="button"`, `aria-expanded`)
+		wantNotIn(t, body, `role="button"`, `aria-expanded`, `href="/groups"`, `href="/notice"`)
+		if strings.Index(body, `href="/alerts"`) > strings.Index(body, `href="/c"`) {
+			t.Error("Alerts comes after Constellations")
+		}
+	}
+	for page, tabs := range map[string][]string{
+		"/users":  {`href="/users" class="on"`, `href="/groups">Groups</a>`},
+		"/groups": {`href="/users">Users</a>`, `href="/groups" class="on"`},
+		"/tags":   {`href="/tags" class="on"`, `href="/notice">Login notice</a>`},
+		"/notice": {`href="/tags">Tags</a>`, `href="/notice" class="on"`},
+	} {
+		w := admin.get(page)
+		wantStatus(t, w, http.StatusOK)
+		wantIn(t, w.Body.String(), `class="tabs2"`)
+		wantIn(t, w.Body.String(), tabs...)
 	}
 	body := lab.get("/").Body.String()
 	wantIn(t, body, `id="branchesbtn"`, `href="/devices">Devices</a>`, `href="/c">Constellations</a>`)
 	wantNotIn(t, body, `href="/tags"`, `href="/users"`, `href="/groups"`)
+	wantStatus(t, lab.get("/tags"), http.StatusForbidden)
 	wantStatus(t, lab.get("/users"), http.StatusForbidden)
 }
 
@@ -344,8 +380,8 @@ func TestTreeShowsOnlyVisible(t *testing.T) {
 	dB := f.device("in-bravo", bb)
 	dC := f.device("in-charlie", c)
 	dC1 := f.device("in-charlie-1", c1)
-	f.online(dC, f.reg.NextConn(), link.Unit{Model: "SLC16", Ports: 8})  // not hers: not counted
-	f.online(dC1, f.reg.NextConn(), link.Unit{Model: "SLC16", Ports: 4}) // hers
+	f.online(dC, f.reg.NextConn(), link.Unit{Model: "SLC16", Ports: 8})  // not of the own branch: not counted
+	f.online(dC1, f.reg.NextConn(), link.Unit{Model: "SLC16", Ports: 4}) // of the own branch
 	note := func(id, text string) {
 		err := f.db.Update("test", func(tx *store.Tx) error {
 			b, _ := tx.Branch(id)
@@ -576,7 +612,7 @@ func TestDeviceTile(t *testing.T) {
 		x.Bank != 2 || x.State != "online" || x.Health != "health 40 s ago" {
 		t.Fatalf("online: %+v", x)
 	}
-	if x := apiDevice(t, b, fresh); x.Online || x.State != "not enrolled yet" {
+	if x := apiDevice(t, b, fresh); x.Online || x.State != "not joined yet" {
 		t.Fatalf("not enrolled: %+v", x)
 	}
 
@@ -590,7 +626,7 @@ func TestDeviceTile(t *testing.T) {
 	}
 	// The Devices page lists the same.
 	wantIn(t, b.get("/devices").Body.String(), "<td>offline since 2026-12-06 10:01 UTC</td><td>health 4 min ago</td>",
-		"<td>not enrolled yet</td>")
+		"<td>not joined yet</td>")
 
 	// The device's page: the hello and the health in full, the link's state.
 	w := b.get("/d/" + d)

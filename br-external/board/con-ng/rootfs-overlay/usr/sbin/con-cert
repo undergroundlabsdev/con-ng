@@ -10,5 +10,10 @@
 #
 # acme.sh on another machine installs it and every renewal over SSH: its deploy hook is
 # /usr/share/con-ng/acme/conng.sh, which says how to set it up.
+#:
+case "${1:-}" in
+help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;;
+"") sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0" >&2; exit 1 ;;
+esac
 [ -d /var/lib/con-ng/console ] || { echo "con-cert: the console service's state is not mounted (see the log, tag console)" >&2; exit 1; }
 exec /usr/sbin/con-consoled -state /var/lib/con-ng/console cert "$@"

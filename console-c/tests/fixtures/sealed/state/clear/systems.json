@@ -1,0 +1,16 @@
+{
+  "systems": [
+    {
+      "n": 101,
+      "name": "core-switch",
+      "host": "192.0.2.7",
+      "tcp_port": 2222,
+      "username": "netadmin",
+      "ssh_off": false,
+      "algorithms": {},
+      "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh",
+      "key": "LAB",
+      "id": "2475d1cb014e243d212e23812d651964"
+    }
+  ]
+}

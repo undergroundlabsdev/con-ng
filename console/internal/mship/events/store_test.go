@@ -3,6 +3,7 @@
 package events
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -249,10 +250,13 @@ func TestOpenCap(t *testing.T) {
 	}
 }
 
+// criticalText is the temperature's alert as every unit since the event ring sends it.
+const criticalText = "the board's temperature is 86 C, over its critical limit 85 C"
+
 func TestTempClosesItself(t *testing.T) {
 	s, _, _ := newStore(t)
 	begin(t, s, "d1", "a", 1, 1)
-	put(t, s, "d1", "a", ev(1, unit.Alert, 0, "temperature critical"))
+	put(t, s, "d1", "a", ev(1, unit.Alert, 0, criticalText))
 	put(t, s, "d1", "a", ev(2, unit.Alert, 5, "port alert"))
 	if _, err := s.Own("d1", 0, unit.Alert, "offline", "unit offline", true); err != nil {
 		t.Fatal(err)
@@ -271,9 +275,69 @@ func TestTempClosesItself(t *testing.T) {
 		t.Fatalf("%+v", o)
 	}
 	for _, a := range o {
-		if a.Text == "temperature critical" {
+		if a.Text == criticalText {
 			t.Fatal("still open")
 		}
+	}
+}
+
+// A temperature event closes the temperature's alerts and nothing else about the unit: not a
+// supply's, not a system's, whatever its level; also those kept from before a restart of
+// mothership (open.json holds texts, no kinds).
+func TestTempLeavesOtherAlerts(t *testing.T) {
+	for _, level := range []string{"high", "ok"} {
+		s, ck, dir := newStore(t)
+		begin(t, s, "d1", "a", 1, 1)
+		put(t, s, "d1", "a", ev(1, unit.Alert, 0, "power supply A has failed or has no input power"))
+		put(t, s, "d1", "a", ev(2, unit.Alert, 0, criticalText))
+		put(t, s, "d1", "a", ev(3, unit.Alert, 0, "the defined systems could not be loaded: see the unit's log"))
+		s = reopen(t, dir, ck)
+		e := ev(4, unit.Temp, 0, "back")
+		e.Level = level
+		put(t, s, "d1", "a", e)
+		o := s.OpenAlerts()
+		if len(o) != 2 || o[0].ID != 3 || o[1].ID != 1 {
+			t.Errorf("after %s: %+v", level, o)
+		}
+	}
+}
+
+// The unit's own alerts (port 0) are acknowledged on mothership only: an ack event for port 0,
+// which no unit sends, closes none of them.
+func TestUnitAckOfPort0(t *testing.T) {
+	s, _, _ := newStore(t)
+	begin(t, s, "d1", "a", 1, 1)
+	put(t, s, "d1", "a", ev(1, unit.Alert, 0, "power supply A has failed or has no input power"))
+	e := ev(2, unit.Ack, 0, "acknowledged 1 alerts")
+	e.Count = 1
+	put(t, s, "d1", "a", e)
+	if len(s.OpenAlerts()) != 1 {
+		t.Error("closed")
+	}
+}
+
+// Past 50 on port 0 the oldest repeat goes first: one fault told again and again never pushes
+// off an alert of another kind. The temperature's alerts differ in their numbers and are one kind.
+func TestOpenCapDropsRepeatsFirst(t *testing.T) {
+	s, _, _ := newStore(t)
+	begin(t, s, "d1", "a", 1, 1)
+	put(t, s, "d1", "a", ev(1, unit.Alert, 0, "the defined systems could not be loaded: see the unit's log"))
+	if _, err := s.Own("d1", 0, unit.Alert, "offline", "offline for more than 5 minutes (since 10:00 UTC)", true); err != nil {
+		t.Fatal(err)
+	}
+	n := uint64(2)
+	for i := 0; i < 60; i++ {
+		put(t, s, "d1", "a", ev(n, unit.Alert, 0, "power supply A has failed or has no input power"))
+		put(t, s, "d1", "a", ev(n+1, unit.Alert, 0, "power supply A is good again"))
+		put(t, s, "d1", "a", ev(n+2, unit.Alert, 0, fmt.Sprintf("the board's temperature is %d C, over its critical limit 85 C", 86+i)))
+		n += 3
+	}
+	o := s.OpenAlerts()
+	if len(o) != 50 || s.Dropped("d1", 0) != 182-50 {
+		t.Fatalf("%d open, dropped %d", len(o), s.Dropped("d1", 0))
+	}
+	if !strings.HasPrefix(o[49].Text, "the defined systems") || !strings.HasPrefix(o[48].Text, "offline") {
+		t.Errorf("the oldest left: %q, %q", o[49].Text, o[48].Text)
 	}
 }
 

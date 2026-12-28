@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ks8695net: ndo_tx_timeout takes the queue (SUSE backported
+ 0290bd291cc0 'netdev: pass the stuck queue to the timeout handler', which
+ missed this removed driver)
+
+---
+ drivers/net/ethernet/micrel/ks8695net.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/net/ethernet/micrel/ks8695net.c b/drivers/net/ethernet/micrel/ks8695net.c
+index 1390ef532..e726eafff 100644
+--- a/drivers/net/ethernet/micrel/ks8695net.c
++++ b/drivers/net/ethernet/micrel/ks8695net.c
+@@ -1119,11 +1119,12 @@ ks8695_set_multicast(struct net_device *ndev)
+ /**
+  *	ks8695_timeout - Handle a network tx/rx timeout.
+  *	@ndev: The net_device which timed out.
++ *	@txqueue: The transmit queue that timed out (there is only one).
+  *
+  *	A network transaction timed out, reset the device.
+  */
+ static void
+-ks8695_timeout(struct net_device *ndev)
++ks8695_timeout(struct net_device *ndev, unsigned int txqueue)
+ {
+ 	struct ks8695_priv *ksp = netdev_priv(ndev);
+ 

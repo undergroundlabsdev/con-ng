@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The watchdog (the X15 has no watchdog timer: the kernel's software one, softdog,
+# linux.fragment). The kernel starts it at boot with 300 s (board-x15.c): a start that hangs
+# before this script restarts the unit. Here, late in the start, BusyBox watchdog takes it
+# over: 120 s, fed every 10 s. Once open it cannot be disarmed (the kernel's NOWAYOUT).
+#
+# What it catches: the feeder not running for 120 s (memory exhausted, the system starved,
+# the feeder killed), a start that hangs before this script (300 s), and, because stop
+# kills the feeder, a shutdown or restart whose scripts or unmounting hang: the stop
+# scripts and `umount -a -r` must finish within 120 s of this script's stop (they take
+# about 90 s at the very worst, 25 s of them S70console's wait for the service). What it
+# does not catch: a service that hangs while the feeder runs on (the feeder is a process of
+# its own), a driver that hangs once the kernel
+# itself restarts, halts or powers off (the kernel stops the watchdog before the drivers'
+# shutdown), and a CPU stuck with interrupts off. Kernel code looping for 20 s is caught by
+# the soft-lockup panic instead, an oops by PANIC_ON_OOPS.
+#
+# Where the kernel has no watchdog (the emulation's kernel), it says so and the start goes on.
+# The surroundings come from variables so that tests/test_s98watchdog.sh can replace them.
+DEV=${CON_NG_WATCHDOG_DEV:-/dev/watchdog}
+WATCHDOG=${CON_NG_WATCHDOG:-watchdog}
+KILLALL=${CON_NG_KILLALL:-killall}
+case "$1" in
+start)
+    if [ -c "$DEV" ]; then
+        if $WATCHDOG -T 120 -t 10 "$DEV"; then
+            line="watchdog: armed (restart 120 s after the feeding stops)"
+        else
+            line="watchdog: FAILED to start the feeder"
+        fi
+    else
+        line="watchdog: none ($DEV missing)"
+    fi
+    echo "$line" > "${CON_NG_CONSOLE:-/dev/console}"
+    logger -t watchdog "$line"
+    ;;
+stop)
+    # Run first in a shutdown (rcK, after S99's): the feeder stops, and the rest of the
+    # shutdown runs under the 120 s. The restart itself stops the watchdog.
+    $KILLALL watchdog 2> /dev/null
+    ;;
+*) echo "Usage: $0 {start|stop}"; exit 1 ;;
+esac
+exit 0

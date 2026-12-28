@@ -1,0 +1,8 @@
+# SSH (port 22 and the device ports): pam_slc asks the console service (TACACS+, RADIUS or
+# the unit's own passwords); account, session and credentials are the SSH server's own
+# checks, but for the recovery store's device account: it comes in by the chosen network
+# sockets only, a few logins at once (recovery-store writes the file; without it none). Changing a password over SSH is refused: the web UI does that.
+auth     required pam_slc.so
+account  required pam_slc.so recovery=/run/con-ng/recovery/ssh-gate
+session  required pam_slc.so
+password required pam_slc.so

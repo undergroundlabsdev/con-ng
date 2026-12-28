@@ -14,7 +14,7 @@ fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
 head=$(git rev-parse HEAD 2>/dev/null || cat .deployed-commit)
 
 printf 'KERNEL-IMAGE-BYTES' > "$T/uImage-uncompressed"
-printf 'ROOTFS-IMAGE-BYTES' > "$T/rootfs.ext2"
+printf 'ROOTFS-IMAGE-BYTES' > "$T/rootfs.squashfs"
 printf 'VMLINUX-BYTES' > "$T/vmlinux"
 cat > "$T/vm" <<'EOS'
 #!/bin/sh
@@ -58,7 +58,7 @@ grep -qx "unit: u=con-update; command -v \\\$u > /dev/null || u=con-ng-update; \
 [ "$(cat "$T/received" 2>/dev/null)" = KERNEL-IMAGE-BYTES ] || fail "kernel: the unit did not receive the image"
 
 run sh "$tool" rootfs 192.0.2.1 || fail "rootfs: refused: $(cat "$T/out")"
-grep -qx "unit: u=con-update; command -v \\\$u > /dev/null || u=con-ng-update; \\\$u rootfs $(sha "$T/rootfs.ext2")" "$T/log" || fail "rootfs: wrong command to the unit"
+grep -qx "unit: u=con-update; command -v \\\$u > /dev/null || u=con-ng-update; \\\$u rootfs $(sha "$T/rootfs.squashfs")" "$T/log" || fail "rootfs: wrong command to the unit"
 [ "$(cat "$T/received" 2>/dev/null)" = ROOTFS-IMAGE-BYTES ] || fail "rootfs: the unit did not receive the image"
 
 if run VM_COMMIT=0000000000000000000000000000000000000000 sh "$tool" kernel 192.0.2.1; then fail "commit mismatch: accepted"; fi

@@ -1,0 +1,39 @@
+{{template "head" .Title}}
+<body class="admin">
+{{template "top" .}}
+<main>
+{{if .Me.Admin}}<nav class="tabs2"><a href="/updates">Updates</a> <a href="/images" class="on">Images</a></nav>
+{{end}}<h2>Images</h2>
+<p class="dim">The con-ng versions that <a href="/updates">updates</a> can bring to units. Administrators of a branch can choose any that is here for their units, the oldest too: remove those that are not to be used any more. At most {{.MaxImages}}. Nothing here says who built an image: compare the SHA-256 with the release's SHA256SUMS.</p>
+<p class="error" id="imageerror" role="alert"{{if not .Error}} hidden{{end}}>{{.Error}}</p>
+{{if .Images}}<table class="ports">
+<thead><tr><th>Version</th><th>For</th><th>SHA-256</th><th>Put there</th><th></th></tr></thead>
+<tbody>
+{{range .Images}}<tr><td>{{.Label}}{{if not .Knows}}<br><span class="dim">does not report back after an update</span>{{end}}</td><td>{{family .Family}}</td><td>{{range .Parts}}<div>{{.Kind}}, {{.Size}} bytes<br><code>{{.SHA256}}</code></div>{{end}}</td><td>{{.By}}<br>{{stamp .At}}</td><td>{{if .Used}}<span class="dim">in use by an update</span>{{else}}<details><summary>Remove</summary>
+<form method="post" action="/images/{{.ID}}/remove">
+<label>Your password <input type="password" name="password" autocomplete="current-password" required></label>
+{{if $.Code}}<label>TOTP code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+{{end}}<button class="danger" type="submit">Remove</button>
+</form></details>{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+{{else}}<p class="dim">There is none yet.</p>{{end}}
+<h3>Put an image here</h3>
+<form class="newform" id="imageform" method="post" action="/images">
+<label>For <select name="family"><option value="slc">SLC family</option><option value="im42xx">IM4248</option></select></label>
+<label>Version, as it is to be shown <input name="label" maxlength="{{.MaxLabel}}" autocomplete="off" required></label>
+<label data-family="slc">Kernel <input type="file" name="kernel"></label>
+<label data-family="slc">System (rootfs) <input type="file" name="rootfs"></label>
+<label data-family="im42xx" hidden>Image (image.bin) <input type="file" name="image"></label>
+<label class="check"><input type="checkbox" name="knows" value="yes"> This version knows updates from mothership</label>
+<p class="dim">A version of before cannot report that it runs: an update to it always ends as "has not reported back".</p>
+<label>Your password <input type="password" name="password" autocomplete="current-password" required></label>
+{{if .Code}}<label>TOTP code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+{{end}}<button type="submit">Send</button>
+<p id="imagestate" class="dim" role="status"></p>
+</form>
+<noscript><p class="error">Putting an image here needs JavaScript.</p></noscript>
+</main>
+<script src="{{static "/static/images.js"}}" defer></script>
+</body>
+</html>

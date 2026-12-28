@@ -1,0 +1,57 @@
+From: con-ng project
+Subject: session: hand the client's break request to con-attach
+
+A client's break request (RFC 4335; ~B in OpenSSH's client) becomes a
+tcsendbreak() on the session's pseudo-terminal, where Linux does nothing
+and says it was done.  On a console port's SSH port, whose ForceCommand is
+/usr/bin/con-attach, send the session's processes SIGUSR1 instead, for which
+con-attach asks the console service for a break on the serial line; with or
+without a pseudo-terminal.  The signal is sent by the session's own process,
+which runs as the user who logged in, as do its receivers.  Signals of one
+kind do not pile up, so many requests cost no more than one at a time.
+
+--- a/session.c
++++ b/session.c
+@@ -629,6 +629,20 @@
+ }
+ 
+ /*
++ * con-ng: whether the server runs con-attach, the terminal of a console
++ * port, whatever the client asks for.  It takes SIGUSR1 for the client's
++ * break request; to any other program that signal could mean its end.
++ */
++static int
++runs_con_attach(void)
++{
++	static const char run[] = "/usr/bin/con-attach ";
++
++	return options.adm_forced_command != NULL &&
++	    strncmp(options.adm_forced_command, run, sizeof(run) - 1) == 0;
++}
++
++/*
+  * This is called to fork and execute a command.  If another command is
+  * to be forced, execute that instead.
+  */
+@@ -694,6 +708,10 @@
+ 		mm_audit_run_command(shell);
+ 	}
+ #endif
++	/* a break request that comes before con-attach is ready for it does no harm */
++	if (runs_con_attach())
++		ssh_signal(SIGUSR1, SIG_IGN);
++
+ 	if (s->ttyfd != -1)
+ 		ret = do_exec_pty(ssh, s, command);
+ 	else
+@@ -2032,6 +2050,10 @@
+ 	    (r = sshpkt_get_end(ssh)) != 0)
+ 		sshpkt_fatal(ssh, r, "%s: parse packet", __func__);
+ 
++	/* s->pid leads the session's process group, and is this user's as we are */
++	if (runs_con_attach() && s->pid > 0)
++		return killpg(s->pid, SIGUSR1) == 0;
++
+ 	if (s->ptymaster == -1 || tcsendbreak(s->ptymaster, 0) == -1)
+ 		return 0;
+ 	return 1;

@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] USB: serial, cdc-acm: closing a tty waits a second at most
+
+closing_wait is 30 s unless a program sets it, and the drivers for USB serial
+adapters let only few set it. A close with output the device does not take
+(flow control, or a device made for it) waits that long with the tty locked.
+Unplugging the device then waits as well, and so does every other plug on
+the same hub.
+
+Wait one second: at 9600 baud that is some 960 characters; the rest is lost.
+---
+--- a/drivers/usb/class/cdc-acm.c
++++ b/drivers/usb/class/cdc-acm.c
+@@ -1347,6 +1347,11 @@
+ 		return -ENOMEM;
+ 
+ 	tty_port_init(&acm->port);
++	/*
++	 * Not 30 s: a device that takes no output would hold up its close, and
++	 * with it every other plug on the same hub.
++	 */
++	acm->port.closing_wait = HZ;
+ 	acm->port.ops = &acm_port_ops;
+ 
+ 	ctrlsize = usb_endpoint_maxp(epctrl);
+--- a/drivers/usb/serial/usb-serial.c
++++ b/drivers/usb/serial/usb-serial.c
+@@ -969,6 +969,11 @@
+ 			goto err_free_epds;
+ 		}
+ 		tty_port_init(&port->port);
++		/*
++		 * Not 30 s: a device that takes no output would hold up its close, and
++		 * with it every other plug on the same hub.
++		 */
++		port->port.closing_wait = HZ;
+ 		port->port.ops = &serial_port_ops;
+ 		port->serial = serial;
+ 		spin_lock_init(&port->lock);

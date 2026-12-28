@@ -371,6 +371,24 @@ func TestSetPortTagsThroughTheUplink(t *testing.T) {
 
 // Without con-uplink (not running, or its socket gone) the change is refused at once as
 // unreachable, nothing kept.
+// A tag named again and again: once to mothership, once in the record.
+func TestSetPortTagsRepeatsLeftOut(t *testing.T) {
+	f := setup(t)
+	f.enrol(t)
+	f.storeBoth(t)
+	up := f.fakeSocket(t, `{"ok":true}`)
+	f.login(t)
+	if resp, body := f.send(t, "POST", "/api/ports/5/tags", `{"tags":[9`+strings.Repeat(",7,9", 240)+`]}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST: %d %s", resp.StatusCode, body)
+	}
+	if got := up.got(); len(got) != 1 || got[0] != `{"op":"set-port-tags","port":5,"tags":[9,7],"user":"admin"}` {
+		t.Fatalf("the uplink was asked %q", got)
+	}
+	if a := f.audit(t); !strings.Contains(a, "port 5 tags set through mothership: dmz, firewall\n") {
+		t.Fatalf("the activity record: %s", a)
+	}
+}
+
 func TestSetPortTagsNoUplink(t *testing.T) {
 	f := setup(t)
 	f.enrol(t)

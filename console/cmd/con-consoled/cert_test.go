@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -51,7 +52,7 @@ func pairPEM(t *testing.T, key crypto.Signer, name string, notBefore, notAfter t
 // hook sends them), checked whole, then the service's; anything wrong changes nothing.
 func TestCertInstall(t *testing.T) {
 	dir := stateDir(t, false)
-	if _, err := loadOrMakeCert(dir); err != nil { // the unit's own, made at the first start
+	if _, _, err := loadOrMakeCert(dir); err != nil { // the unit's own, made at the first start
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(filepath.Join(dir, "tls-cert.pem"))
@@ -122,7 +123,7 @@ func TestCertInstall(t *testing.T) {
 // cannot be read leaves the one in use.
 func TestCertReload(t *testing.T) {
 	dir := stateDir(t, false)
-	first, err := loadOrMakeCert(dir)
+	first, _, err := loadOrMakeCert(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestCertReload(t *testing.T) {
 // install is kept, and a start that finds the two files not matching uses it.
 func TestCertInstallCutOff(t *testing.T) {
 	dir := stateDir(t, false)
-	first, err := loadOrMakeCert(dir)
+	first, _, err := loadOrMakeCert(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,17 +171,83 @@ func TestCertInstallCutOff(t *testing.T) {
 	// The next install cut off after the key: a new key, the old certificate.
 	k2, _ := testPair(t, elliptic.P256(), "con-ng.example.lan", now.Add(-time.Hour), now.AddDate(0, 0, 90))
 	os.WriteFile(filepath.Join(dir, "tls-key.pem"), k2, 0o600)
-	got, err := loadOrMakeCert(dir)
+	got, note, err := loadOrMakeCert(dir)
 	if err != nil {
 		t.Fatalf("a start after a cut-off install: %v", err)
 	}
 	if !bytes.Equal(got.Certificate[0], first.Certificate[0]) {
 		t.Error("the start did not use the pair kept from before the install")
 	}
-	// Nothing to fall back to: still an error, the files left alone.
+	if !strings.Contains(note, "before the last install") {
+		t.Errorf("the start says %q", note)
+	}
+	// Nothing to fall back to: a new pair, and what was there kept beside it.
 	os.Remove(filepath.Join(dir, "tls-key.pem.prev"))
-	if _, err := loadOrMakeCert(dir); err == nil {
-		t.Error("a mismatched pair with nothing kept: no error")
+	if _, note, err := loadOrMakeCert(dir); err != nil || !strings.Contains(note, "self-signed") {
+		t.Errorf("a mismatched pair with nothing kept: %v, %q", err, note)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "tls-key.pem.damaged")); !bytes.Equal(b, k2) {
+		t.Error("the key that was there is not kept")
+	}
+}
+
+// One half of the pair, or a damaged one: the service starts with a new self-signed pair,
+// which stays, says so, and keeps what was there.
+func TestHalfOrDamagedPairIsReplaced(t *testing.T) {
+	for name, spoil := range map[string]func(dir string){
+		"no certificate":  func(dir string) { os.Remove(filepath.Join(dir, "tls-cert.pem")) },
+		"no key":          func(dir string) { os.Remove(filepath.Join(dir, "tls-key.pem")) },
+		"empty key":       func(dir string) { os.Truncate(filepath.Join(dir, "tls-key.pem"), 0) },
+		"cut certificate": func(dir string) { os.Truncate(filepath.Join(dir, "tls-cert.pem"), 100) },
+		"both not a pair": func(dir string) { os.WriteFile(filepath.Join(dir, "tls-key.pem"), []byte("not a key"), 0o600) },
+		"only a .prev half": func(dir string) {
+			os.Rename(filepath.Join(dir, "tls-cert.pem"), filepath.Join(dir, "tls-cert.pem.prev"))
+		},
+	} {
+		dir := stateDir(t, false)
+		old, note, err := loadOrMakeCert(dir)
+		if err != nil || note != "" {
+			t.Fatalf("the first start: %v, note %q", err, note)
+		}
+		spoil(dir)
+		key, _ := os.ReadFile(filepath.Join(dir, "tls-key.pem"))
+		got, note, err := loadOrMakeCert(dir)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if !strings.Contains(note, "self-signed") || bytes.Equal(got.Certificate[0], old.Certificate[0]) {
+			t.Errorf("%s: note %q", name, note)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "tls-key.pem.damaged")); !bytes.Equal(b, key) {
+			t.Errorf("%s: the key that was there is not kept", name)
+		}
+		again, note, err := loadOrMakeCert(dir)
+		if err != nil || note != "" || !bytes.Equal(again.Certificate[0], got.Certificate[0]) {
+			t.Errorf("%s: the next start: %v, note %q, the same certificate %v", name, err, note, err == nil && bytes.Equal(again.Certificate[0], got.Certificate[0]))
+		}
+	}
+}
+
+// Files that are there but cannot be read (a bad sector, no descriptors left) say nothing of
+// what is in them: they are left alone, and the service runs with a certificate of this run.
+func TestUnreadablePairIsLeftAlone(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	dir := stateDir(t, false)
+	if _, _, err := loadOrMakeCert(dir); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(dir, "tls-key.pem")
+	before, _ := os.ReadFile(key)
+	os.Chmod(key, 0)
+	if _, note, err := loadOrMakeCert(dir); err != nil || !strings.Contains(note, "until the next start") {
+		t.Errorf("%v, note %q", err, note)
+	}
+	os.Chmod(key, 0o600)
+	if after, _ := os.ReadFile(key); !bytes.Equal(before, after) {
+		t.Error("a key that could not be read was replaced")
 	}
 }
 
@@ -207,5 +274,109 @@ func TestCertShowNoEscapes(t *testing.T) {
 	}
 	if !strings.Contains(msg.String(), "evil") {
 		t.Errorf("the name is not shown at all: %q", msg.String())
+	}
+}
+
+// A read that fails in passing never retires a good pair, whenever the file can be read again.
+func TestPassingReadErrorKeepsThePair(t *testing.T) {
+	dir := stateDir(t, false)
+	if _, _, err := loadOrMakeCert(dir); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(dir, "tls-key.pem")
+	want, _ := os.ReadFile(key)
+	n := 0
+	real := readPart
+	defer func() { readPart = real }()
+	for fails := 1; fails <= 4; fails++ {
+		n = 0
+		readPart = func(p string) ([]byte, error) {
+			if n++; n == fails {
+				return nil, syscall.EIO
+			}
+			return real(p)
+		}
+		if _, _, err := loadOrMakeCert(dir); err != nil {
+			t.Fatalf("read %d fails: %v", fails, err)
+		}
+		if got, _ := os.ReadFile(key); !bytes.Equal(got, want) {
+			t.Fatalf("read %d fails: a good key was replaced", fails)
+		}
+		if _, err := os.Lstat(key + ".damaged"); err == nil {
+			t.Fatalf("read %d fails: a good key was set aside", fails)
+		}
+	}
+}
+
+// With no room for a new pair what is there stays where it is, at every start.
+func TestFullFlashKeepsTheKey(t *testing.T) {
+	dir := stateDir(t, false)
+	key, cert := filepath.Join(dir, "tls-key.pem"), filepath.Join(dir, "tls-cert.pem")
+	os.WriteFile(key, []byte("the owner's key"), 0o600)
+	real := writePart
+	defer func() { writePart = real }()
+	for part := 1; part <= 2; part++ {
+		n := 0
+		writePart = func(p string, data []byte, mode os.FileMode) error {
+			if n++; n < part {
+				return real(p, data, mode)
+			}
+			real(p, nil, mode)
+			return syscall.ENOSPC
+		}
+		for range 3 {
+			n = 0
+			if _, note, err := loadOrMakeCert(dir); err != nil || !strings.Contains(note, "until the next start") {
+				t.Fatalf("full: %v, note %q", err, note)
+			}
+			if b, _ := os.ReadFile(key); string(b) != "the owner's key" {
+				t.Fatalf("full: the key is %q", b)
+			}
+			if left, _ := os.ReadDir(dir); len(left) != 1 {
+				t.Fatalf("full: left %v", left)
+			}
+		}
+	}
+	writePart = real
+	if _, note, err := loadOrMakeCert(dir); err != nil || !strings.Contains(note, "a new self-signed one was made") {
+		t.Fatalf("room again: %v, note %q", err, note)
+	}
+	// Damaged again, and again: the first copy is never overwritten; an empty file is not kept.
+	os.WriteFile(key, nil, 0o600)
+	loadOrMakeCert(dir)
+	os.WriteFile(key, []byte("another"), 0o600)
+	loadOrMakeCert(dir)
+	if b, _ := os.ReadFile(key + ".damaged"); string(b) != "the owner's key" {
+		t.Errorf("the first copy is now %q", b)
+	}
+	if b, _ := os.ReadFile(key + ".damaged2"); string(b) != "another" {
+		t.Errorf("the second copy is %q", b)
+	}
+	if _, err := loadPair(cert, key); err != nil {
+		t.Error(err)
+	}
+}
+
+// A certificate made while the clock is not set (a dead battery: 1970) is valid once it is.
+func TestSelfSignedBeforeTheClockIsSet(t *testing.T) {
+	defer func() { certNow = time.Now }()
+	set := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct{ now, from, to time.Time }{
+		{time.Unix(100, 0), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2040, 12, 31, 23, 59, 59, 0, time.UTC)},
+		{set, set.Add(-24 * time.Hour), set.AddDate(10, 0, 0)},
+	} {
+		certNow = func() time.Time { return c.now }
+		certPEM, _, err := selfSigned()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := pem.Decode(certPEM)
+		cert, err := x509.ParseCertificate(b.Bytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cert.NotBefore.Equal(c.from) || !cert.NotAfter.Equal(c.to) {
+			t.Errorf("made at %v: valid from %v to %v, want %v to %v", c.now, cert.NotBefore, cert.NotAfter, c.from, c.to)
+		}
 	}
 }

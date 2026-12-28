@@ -2,8 +2,8 @@
 
 // Package msock is the console service's mothership socket: the local door through which
 // con-uplink, the unit's link to mothership, reaches the ports for the people mothership
-// sends (design 4.2). It answers only the service's own account, the one con-uplink runs as;
-// any other connection is closed with nothing said.
+// sends (design 4.2). It answers only con-uplink's account (Self), and that one only while the
+// unit is enrolled (Enrolled); any other connection is closed with nothing said.
 //
 // One request a connection, one JSON line: {"op":..., "user":NAME, "level":LEVEL, ...},
 // where user is the mothership person's name and level what mothership grants them
@@ -20,7 +20,7 @@
 //	findspeed port            tries the speeds, saves nothing                (manage)
 //	ack port [seen]           acknowledges the port's alerts                 (manage)
 //
-// Two ops carry no person and no level (they are the unit's own business, not a port's):
+// Some ops carry no person and no level (they are the unit's own business, not a port's):
 //
 //	events [run] [from]       {"ok":true}, then the first line (events.First), then the
 //	                          unit's events from that number, one JSON line each, for as
@@ -31,6 +31,9 @@
 //	event kind=link text      adds a link event to the ring; no other kind is taken, and the
 //	                          same text only once a minute
 //
+//	users-state               what mothership is told of the users it gives the unit (users.go)
+//	users                     then a second line, {"users":"BASE64"}: a list of them, encrypted
+//
 // After a granted attach the connection carries the frames of a port stream (package link)
 // both ways: data, break (towards the device) and end. A watching session drops what is
 // typed. Every 2 s the policy is read again: lowered to watch, the session goes on watching
@@ -39,6 +42,22 @@
 // the one place that sees the port take bytes, so con-uplink and mothership wait on it.
 // The unit's audit log has each session, refusal and manage action as "NAME via
 // mothership: ...".
+//
+// Defined systems (ports 101-116) are offered only on requests that say "systems":true,
+// which con-uplink sends only for a mothership that knows systems, and only as the unit's
+// setting systems allows (mpolicy.SystemsFile: none, the default, watch, use or manage),
+// whatever the policy's ports value: ports lists them after the serial ports, at most at
+// use (the host only where both mothership's level and the setting are manage), attach
+// opens them; nothing else is done on a system from mothership. A break on a system is answered with the system's reason, in the data, and
+// the session goes on. The events stream follows the same rule (forMothership): an event
+// about a system goes only on a request with "systems", from the setting's watch on, and
+// without hosts, user names or key names below manage; the key store's never.
+//
+// USB consoles (ports 201-216) are offered only on requests that say "usb_ok":true, which
+// con-uplink sends only for a mothership that knows them, while the unit's switch for them is on
+// (mpolicy.USB): then as a serial port, as far as the policy's ports goes, but each only while it
+// is plugged in and open, and every request about one names it by its id ("usb"), never by the
+// number alone. usb.go has them.
 package msock
 
 import (
@@ -51,6 +70,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -62,15 +82,20 @@ import (
 	"con-ng/console/internal/hub"
 	"con-ng/console/internal/mpolicy"
 	"con-ng/console/internal/mship/link"
+	"con-ng/console/internal/mupdate"
+	"con-ng/console/internal/port"
 	"con-ng/console/internal/portcfg"
 	"con-ng/console/internal/portops"
+	"con-ng/console/internal/portset"
 	"con-ng/console/internal/refusal"
+	"con-ng/console/internal/systems"
 	"con-ng/console/internal/unixsock"
+	"con-ng/console/internal/usbport"
 )
 
-// DefaultSocket is where the service listens on the unit: in the directory made for the
-// service's account.
-const DefaultSocket = "/run/con-ng/console/mothership.sock"
+// DefaultSocket is where the service listens on the unit: in a directory of the service's
+// that con-uplink's account alone may enter besides.
+const DefaultSocket = "/run/con-ng/mothership/mothership.sock"
 
 const (
 	// MaxRequest is the longest request line.
@@ -90,6 +115,10 @@ type Request struct {
 	From     uint64          `json:"from,omitempty"`     // events: the number it wants next
 	Kind     string          `json:"kind,omitempty"`     // event: the kind (only "link")
 	Text     string          `json:"text,omitempty"`     // event: its text
+	Systems  bool            `json:"systems,omitempty"`  // ports, attach: the mothership knows systems
+	USBOK    bool            `json:"usb_ok,omitempty"`   // the mothership knows USB consoles
+	USB      string          `json:"usb,omitempty"`      // the id of the USB console that port is to be
+	Update   *link.Update    `json:"update,omitempty"`   // the ops of an update (update.go)
 }
 
 // Reply is the answer line.
@@ -102,15 +131,70 @@ type Reply struct {
 	Port     *portops.Port   `json:"port,omitempty"`     // settings, set, disconnect, ack
 	Settings *portcfg.Config `json:"settings,omitempty"` // settings
 	Found    *portops.Found  `json:"found,omitempty"`    // findspeed
+	Systems  bool            `json:"systems,omitempty"`  // offers: the unit offers its defined systems to a mothership
+	// policy: the unit's policy for mothership as it is set (the closed one, with Error, for a
+	// file that cannot be read), and the setting systems (none with SystemsError)
+	Policy       *mpolicy.Policy `json:"policy,omitempty"`
+	SystemsSet   string          `json:"systems_set,omitempty"`
+	SystemsError string          `json:"systems_error,omitempty"`
+	// policy: whether the service keeps a copy of the enrolment, and the certificate in it (DER)
+	HasCopy bool `json:"has_copy,omitempty"`
+	// policy: mothership may restart the unit (the switch is on: the policy's admin is another)
+	Restart bool `json:"restart,omitempty"`
+	USB     bool `json:"usb,omitempty"` // policy: mothership is shown the unit's USB consoles (the switch is on)
+	// policy: the family of images the unit starts, whether it takes them from mothership now, and
+	// where it is with the update it holds (also update-ask's and update-drop's answer)
+	Takes       string       `json:"takes,omitempty"`
+	TakeUpdates bool         `json:"take_updates,omitempty"`
+	Update      *link.Update `json:"update,omitempty"`
+	Kept        []byte       `json:"kept,omitempty"`
+	// policy: changes when the answer to users-state does; users-state: what mothership is told
+	UsersMark string    `json:"users_mark,omitempty"`
+	UsersKey  *link.Msg `json:"users_key,omitempty"`
 }
+
+// NotEnrolled is the refusal of everything while the unit is not enrolled (Server.Enrolled).
+const NotEnrolled = "the unit has not joined a mothership"
 
 // Server answers on the socket.
 type Server struct {
-	Hubs  []*hub.Hub
+	// Hubs are the ports by number: the serial ports, and the defined systems, offered only
+	// as the setting systems allows to a mothership that knows them.
+	Hubs  *portset.Set
 	Ports *portcfg.Manager
 	// Policy is the policy file (mpolicy.File in the service's state); "" refuses every
 	// port, as the closed policy does.
 	Policy string
+	// Systems gives the defined systems' definitions (their names and hosts); nil: no
+	// system is offered.
+	Systems SystemDefs
+	// SystemsPolicy is the setting systems' file (mpolicy.SystemsFile in the service's
+	// state); "" offers no system, as the setting's default does.
+	SystemsPolicy string
+	// Switches is the directory of the unit's switches for its mothership (mpolicy.Switch: the
+	// service's state); "": all are off.
+	Switches string
+	// PushedUsers keeps the users that mothership gives (package pushkeep); nil: it is told nothing
+	// of them, and none are taken. users.go has the two ops.
+	PushedUsers PushedUsers
+	// Restart asks for the unit's restart and waits for its answer (power.Unit.FromMothership);
+	// about is to run just before it does. nil: the unit does not offer it.
+	Restart func(user string, about func()) error
+	// Updates is the unit's updates from its mothership; nil: the unit has none.
+	Updates *mupdate.Unit
+	// SSHClash says whether serial port n with SSH on TCP port sshAt would share it with a
+	// defined system's listener (systems.SSHClash; nil: none is checked): a set is refused
+	// then, as on the unit's own page. It does not offer any system to mothership, whose
+	// answer says only that the TCP port is in use.
+	SSHClash func(n, sshAt int) error
+	// USB is the USB consoles; nil on a unit without USB.
+	USB *usbport.Manager
+	// USBClash is SSHClash for the unit's USB consoles.
+	USBClash func(n, sshAt int) error
+	// Frozen says that the settings were restored and the service is about to start again
+	// (auth.Store.Frozen; nil: never): every request is refused, as the files read here are
+	// the restored ones already, for systems this run does not have.
+	Frozen func() bool
 	// Audit records the sessions, refusals and manage actions (nil: not recorded).
 	Audit *audit.Audit
 	// Events is the unit's event ring, read by the events stream (nil: no events).
@@ -118,9 +202,16 @@ type Server struct {
 	// PeerUID gives the user id at the other end of a connection; nil: the kernel's
 	// (SO_PEERCRED).
 	PeerUID func(net.Conn) (uint32, error)
-	// Self is the service's own account, the only one let in; nil: this process's
-	// effective user id (the account it runs as once it has given up root).
+	// Self is con-uplink's account, the only one let in; nil: this process's effective user
+	// id (both have one account: tests and a service run by hand).
 	Self func() uint32
+	// Enrolled says whether the unit has joined a mothership and is not leaving it, by the
+	// service's own record: con-uplink's account is given nothing otherwise. nil: it has.
+	Enrolled func() bool
+	// Kept is the certificate in the service's copy of the enrolment (DER; nil for none):
+	// con-uplink presents a renewed one once it is there, and this one until then. A nil
+	// function: no copy is kept.
+	Kept func() []byte
 	// HelloTimeout is how long a client has to send its request; 0 means 5 seconds.
 	HelloTimeout time.Duration
 	// Recheck is how often a session reads the policy again; 0 means 2 seconds.
@@ -138,12 +229,30 @@ type Server struct {
 	// Now is the clock of the once-a-minute check of link events (nil: time.Now).
 	Now func() time.Time
 
+	sets atomic.Int32 // mothership's sets in hand (maxSets)
+
 	refusalsOnce sync.Once
 	refusals     *refusal.Limiter
+
+	handling sync.WaitGroup // the connections being answered (tests wait for them)
 
 	linkMu   sync.Mutex
 	linkSeen map[string]time.Time // link event texts, when each was last taken
 }
+
+// SystemDefs gives a defined system's definition (systems.Store).
+type SystemDefs interface {
+	Def(n int) (systems.Def, bool)
+}
+
+// maxSets is the most of mothership's sets in hand at once: the ports' settings are changed
+// one at a time (portcfg.Manager.Set), each with a write to the disk, so that every set taken
+// is one more that a save of the unit's own users waits behind. One more is told busyText,
+// nothing of it done, and may be sent again (as the C service's MSOCK_SETS).
+const (
+	maxSets  = 2
+	busyText = "The unit is busy. Try again in a moment."
+)
 
 // linkEventEvery is how often at most the same link event text is taken; maxLinkTexts
 // bounds what is remembered meanwhile.
@@ -170,11 +279,15 @@ func (s *Server) Serve(l net.Listener) {
 		if err != nil {
 			return
 		}
-		go s.handle(c)
+		s.handling.Go(func() { s.handle(c) })
 	}
 }
 
-// allowed says whether the peer is the service's own account.
+// ListenFor is Listen for con-uplink in an account of its own: who gets at the socket is for
+// the directory it is in to say (mode 0750, con-uplink's group), and then for Self.
+func ListenFor(path string) (net.Listener, error) { return unixsock.Listen(path, 0o666) }
+
+// allowed says whether the peer is con-uplink's account.
 func (s *Server) allowed(c net.Conn) bool {
 	peer := s.PeerUID
 	if peer == nil {
@@ -203,6 +316,16 @@ func (s *Server) policyLevel() mpolicy.Level {
 // granted is the lower of what mothership grants and what the policy allows.
 func (s *Server) granted(asked mpolicy.Level) mpolicy.Level {
 	return min(asked, s.policyLevel())
+}
+
+// systemsLevel is the most the setting systems lets mothership do on the defined systems,
+// now: none without the file, a damaged one, or no definitions.
+func (s *Server) systemsLevel() mpolicy.Level {
+	if s.SystemsPolicy == "" || s.Systems == nil {
+		return mpolicy.None
+	}
+	v, _ := mpolicy.LoadSystems(s.SystemsPolicy) // a damaged file gives none
+	return mpolicy.SystemsLevel(v)
 }
 
 func parseLevel(v string) (mpolicy.Level, bool) {
@@ -263,20 +386,50 @@ func readRequest(br *bufio.Reader) (Request, error) {
 
 // record writes what was done for a mothership person to the audit log: as "NAME via
 // mothership", never as the unit's own user of that name (design 5.2), whom the unit's
-// filter by user would otherwise mix them up with.
-func (s *Server) record(user, what string) {
-	s.Audit.Record(user+" via mothership", "", user+" via mothership: "+what)
+// filter by user would otherwise mix them up with. n is the port the line is about: one of
+// a defined system is marked as such (audit.About), for the events stream. These are
+// sessions, refusals and the like, which later lines may push out; a change of a port's
+// settings is recorded as one (audit.Change). what is the unit's own words: for a system,
+// a mothership's people may read them all (recordSafe).
+func (s *Server) record(user, what string, n int) {
+	s.recordSafe(user, what, what, n)
 }
 
-// recordRefusal records a refusal of what for reason, sparingly: a mothership looping on
-// a refused request must not rotate the unit's own users' record out of the audit log
-// (design 5.4). The reason, which may carry what mothership sent, is clipped; at most one
-// refusal is recorded per RefusalEvery, the next one counting those held back.
-func (s *Server) recordRefusal(user, what, reason string) {
+// recordSafe is record for a line whose text may hold what only an administrator sees (a
+// reason in the SSH client's words), safe being it without that.
+func (s *Server) recordSafe(user, what, safe string, n int) {
+	s.Audit.Event(user+" via mothership", "", user+" via mothership: "+what,
+		audit.AboutWith(n, user+" via mothership: "+safe))
+}
+
+// recordRefusal records a refusal of what (about port n) for reason, sparingly: a
+// mothership looping on a refused request must not rotate the unit's own users' record out
+// of the audit log (design 5.4). The reason, which may carry what mothership sent, is
+// clipped; at most one refusal is recorded per RefusalEvery, the next one counting those
+// held back.
+func (s *Server) recordRefusal(user, what, reason string, n int) {
+	s.recordRefusalPlain(user, what, reason, "", n)
+}
+
+// recordRefusalPlain is recordRefusal for a reason that names a defined system; plain is it
+// without that ("": the reason names none), which a mothership not let see the systems gets
+// (audit.Mark's Plain). n is a serial port then.
+func (s *Server) recordRefusalPlain(user, what, reason, plain string, n int) {
 	s.refusalsOnce.Do(func() { s.refusals = &refusal.Limiter{Every: s.RefusalEvery} })
-	if more, ok := s.refusals.Let(); ok {
-		s.record(user, "refused: "+what+": "+refusal.Clip(reason)+more)
+	more, ok := s.refusals.Let()
+	if !ok {
+		return
 	}
+	refused := user + " via mothership: refused: " + what
+	line := func(reason string) string { return refused + ": " + refusal.Clip(reason) + more }
+	m := audit.AboutWith(n, refused+more) // the reason may be the SSH client's words
+	if m.USB != 0 {
+		m.Safe = "" // no session: for the unit alone
+	}
+	if plain != "" {
+		m.Plain = line(plain)
+	}
+	s.Audit.Event(user+" via mothership", "", line(reason), m)
 }
 
 func (s *Server) handle(c net.Conn) {
@@ -296,12 +449,37 @@ func (s *Server) handle(c net.Conn) {
 		s.refuse(c, err.Error())
 		return
 	}
+	if s.Enrolled != nil && !s.Enrolled() {
+		s.refuse(c, NotEnrolled)
+		return
+	}
+	if s.Frozen != nil && s.Frozen() {
+		s.refuse(c, auth.ErrRestored.Error())
+		return
+	}
 	switch req.Op {
 	case "events":
 		s.eventsStream(c, br, req)
 		return
 	case "event":
 		s.answer(c, s.addLinkEvent(req))
+		return
+	case "policy":
+		s.answer(c, s.policy())
+		return
+	case "users-state":
+		s.answer(c, s.usersState())
+		return
+	case "users":
+		s.takeUsers(c, br)
+		return
+	case "offers":
+		// Whether the unit offers its defined systems to a mothership at all: only when this
+		// socket has them (Systems). con-uplink tells a mothership the setting only then.
+		s.answer(c, Reply{OK: true, Systems: s.Systems != nil})
+		return
+	}
+	if s.updateJob(c, br, req) {
 		return
 	}
 	asked, ok := parseLevel(req.Level)
@@ -320,46 +498,206 @@ func (s *Server) handle(c net.Conn) {
 	level := min(asked, policy)
 	switch req.Op {
 	case "ports":
-		s.answer(c, s.ports(level))
+		s.answer(c, s.portsFor(req, level, asked))
 	case "attach":
+		if req.Systems && s.Hubs.IsSystem(req.Port) {
+			s.attachSystem(c, br, req, asked)
+			return
+		}
+		if s.offersUSB(req) {
+			s.attachUSB(c, br, req, asked, level)
+			return
+		}
 		s.attach(c, br, req, asked, level)
 	case "settings", "set", "disconnect", "findspeed", "ack":
 		s.answer(c, s.manage(c, req, asked, policy))
+	case "restart":
+		if !reflect.DeepEqual(req, Request{Op: req.Op, User: req.User, Level: req.Level}) {
+			s.refuse(c, "a restart has no other fields")
+			return
+		}
+		s.answer(c, s.restart(req, asked))
+	case "update", "update-start", "update-drop":
+		s.answer(c, s.update(req, asked))
 	default:
 		s.refuse(c, fmt.Sprintf("unknown op %q", req.Op))
 	}
+}
+
+// policy is the unit's policy for mothership as it is set: con-uplink, which tells mothership,
+// cannot read the service's files.
+func (s *Server) policy() Reply {
+	p := mpolicy.Closed()
+	var err error
+	if s.Policy != "" {
+		p, err = mpolicy.Load(s.Policy)
+	}
+	r := Reply{OK: true, Policy: &p}
+	if err != nil {
+		r.Error = err.Error()
+	}
+	if s.SystemsPolicy != "" {
+		if r.SystemsSet, err = mpolicy.LoadSystems(s.SystemsPolicy); err != nil {
+			r.SystemsSet, r.SystemsError = "none", err.Error()
+		}
+	}
+	r.Restart = s.Restart != nil && s.switched(mpolicy.Restart)
+	r.USB = s.showsUSB()
+	if s.PushedUsers != nil {
+		r.UsersMark = usersMark(s.PushedUsers.Key())
+	}
+	if s.Updates != nil {
+		r.Takes, r.TakeUpdates, r.Update = mupdate.Family, s.Updates.Allowed(), s.Updates.State()
+	}
+	if s.Kept != nil {
+		r.HasCopy, r.Kept = true, s.Kept()
+	}
+	return r
+}
+
+// switched says whether the unit's switch w is on; one that cannot be read is off.
+func (s *Server) switched(w mpolicy.Switch) bool {
+	if s.Switches == "" {
+		return false
+	}
+	on, _ := w.Load(s.Switches)
+	return on
+}
+
+const (
+	noRestart     = "this unit's setting does not let mothership restart it"
+	noAdmin       = "the unit's policy does not let mothership administer it"
+	restartByOnly = "only an administrator may restart the unit"
+)
+
+// restart is a mothership's restart of the unit: the switch and the policy's admin are read
+// anew, and both must be on. There is no other action: a request says no more than that.
+func (s *Server) restart(req Request, asked mpolicy.Level) Reply {
+	const what = "restart of the unit"
+	fail := func(reason string) Reply {
+		s.recordRefusal(req.User, what, reason, 0)
+		return Reply{Error: reason}
+	}
+	switch {
+	case s.Restart == nil || !s.switched(mpolicy.Restart):
+		return fail(noRestart)
+	case !s.admin():
+		return fail(noAdmin)
+	case asked < mpolicy.Manage:
+		return fail(restartByOnly)
+	}
+	if err := s.Restart(req.User, func() { s.record(req.User, what+" asked", 0) }); err != nil {
+		return fail(err.Error())
+	}
+	return Reply{OK: true}
+}
+
+// admin says whether the policy lets a mothership administer the unit.
+func (s *Server) admin() bool {
+	if s.Policy == "" {
+		return false
+	}
+	p, err := mpolicy.Load(s.Policy)
+	return err == nil && p.Effective(true).Admin == "on"
+}
+
+// serialHub is serial port n's hub; false if the unit has no serial port n.
+func (s *Server) serialHub(n int) (*hub.Hub, bool) {
+	if s.Hubs.IsSystem(n) || s.Hubs.IsUSB(n) {
+		return nil, false
+	}
+	return s.Hubs.Get(n)
 }
 
 // portsReply is the answer to ports: Reply's fields for it, with the list always there.
 type portsReply struct {
 	OK    bool           `json:"ok"`
 	Ports []portops.Port `json:"ports"`
+	// USBKnown is the ids of all the USB consoles the unit remembers, plugged in or not, for a
+	// mothership that is shown them; left out while that is not sure (usbport.Manager.Known).
+	USBKnown *[]string `json:"usb_known,omitempty"`
 }
 
-// ports is the list of ports, each with the access granted; empty under policy none.
-func (s *Server) ports(level mpolicy.Level) portsReply {
+// ports is the list of ports, each with the access granted: the serial ports at level
+// (none under policy none), then, for a mothership that knows systems (withSystems), the
+// defined systems at the lower of asked and the setting systems.
+func (s *Server) ports(level, asked mpolicy.Level, withSystems bool) portsReply {
 	r := portsReply{OK: true, Ports: []portops.Port{}}
-	if level == mpolicy.None {
+	if level != mpolicy.None {
+		for n := 1; n <= s.Hubs.Serial(); n++ {
+			p, _ := portops.Of(s.Hubs, s.Ports, n) // serial ports are never removed
+			p.Access = level.String()
+			r.Ports = append(r.Ports, p)
+		}
+	}
+	if !withSystems {
 		return r
 	}
-	for i := range s.Hubs {
-		p := portops.Of(s.Hubs, s.Ports, i+1)
-		p.Access = level.String()
+	sys := min(asked, s.systemsLevel())
+	if sys == mpolicy.None {
+		return r
+	}
+	for _, n := range s.Hubs.Numbers() {
+		if !s.Hubs.IsSystem(n) {
+			continue
+		}
+		p, ok := s.systemPort(n, sys)
+		if !ok {
+			continue
+		}
+		p.Access = min(sys, mpolicy.Use).String() // a system is at most opened from mothership
 		r.Ports = append(r.Ports, p)
 	}
 	return r
 }
 
-const noPorts = "the unit's policy offers mothership none of its ports"
+// systemPort is defined system n as a port of the list: its name from its definition, its
+// id, its protocol, its host only at manage (granted: the lower of what mothership asks for the person and the
+// unit's setting systems), never its user name nor anything of its credentials or key;
+// false when n is not defined.
+func (s *Server) systemPort(n int, granted mpolicy.Level) (portops.Port, bool) {
+	d, ok := s.Systems.Def(n)
+	if !ok {
+		return portops.Port{}, false
+	}
+	p, ok := portops.Of(s.Hubs, s.Ports, n)
+	if !ok {
+		return portops.Port{}, false
+	}
+	p.Name, p.Label = d.Name, d.Name
+	if granted >= mpolicy.Manage {
+		p.Host = d.Host
+	}
+	p.SSHOff, p.SSHPort, p.LogOff, p.IdleMin = d.SSHOff, d.SSHPort, d.LogOff, d.IdleMin
+	p.ID = d.ID
+	if d.Proto() != systems.SSH {
+		p.Protocol = d.Proto()
+	}
+	p.Line, p.Settings, p.CTS, p.DSR = "", port.Settings{}, false, false // it has no line
+	if p.SSHPort == 0 {
+		p.SSHPort = portcfg.FirstSSHPort + n
+	}
+	return p, true
+}
+
+const (
+	noPorts   = "the unit's policy offers mothership none of its ports"
+	noSystems = "the unit's policy offers mothership none of its systems"
+	noBreak   = "a system has no break" // as sysport says it, for a system not open
+)
 
 // manage does one of the actions of those who manage a port, if both mothership (asked)
 // and the unit's policy allow it; c is the request's connection.
 func (s *Server) manage(c net.Conn, req Request, asked, policy mpolicy.Level) Reply {
 	what := map[string]string{"settings": "settings", "set": "settings", "disconnect": "disconnect",
 		"findspeed": "find speed", "ack": "alerts"}[req.Op]
-	what = fmt.Sprintf("%s of port %d", what, req.Port)
+	if s.offersUSB(req) {
+		what += " of " + portset.Called(req.Port)
+	} else {
+		what = fmt.Sprintf("%s of port %d", what, req.Port)
+	}
 	fail := func(reason string) Reply {
-		s.recordRefusal(req.User, what, reason)
+		s.recordRefusal(req.User, what, reason, req.Port)
 		return Reply{Error: reason}
 	}
 	switch {
@@ -369,49 +707,63 @@ func (s *Server) manage(c net.Conn, req Request, asked, policy mpolicy.Level) Re
 		return fail("the unit's policy does not let mothership manage its ports")
 	case asked < mpolicy.Manage:
 		return fail("only someone who manages the port may do that")
-	case req.Port < 1 || req.Port > len(s.Hubs):
+	}
+	if s.offersUSB(req) {
+		return s.manageUSB(c, req, fail)
+	}
+	h, ok := s.serialHub(req.Port)
+	if !ok {
 		return fail("no such port")
 	}
-	n, h, by := req.Port, s.Hubs[req.Port-1], req.User+" via mothership"
+	n, by := req.Port, req.User+" via mothership"
 	switch req.Op {
 	case "settings":
 		cfg, _ := s.Ports.Get(n)
-		p := portops.Of(s.Hubs, s.Ports, n)
+		p, _ := portops.Of(s.Hubs, s.Ports, n) // a serial port (serialHub)
 		p.Access = mpolicy.Manage.String()
 		return Reply{OK: true, Settings: &cfg, Port: &p}
 	case "set":
 		if len(req.Settings) > portops.MaxSettings {
 			return fail("the settings are too large")
 		}
-		cfg, err := portops.DecodeSettings(bytes.NewReader(req.Settings))
+		defer s.sets.Add(-1) // after the change and its record
+		if s.sets.Add(1) > maxSets {
+			return fail(busyText)
+		}
+		now, _ := s.Ports.Get(n)
+		cfg, err := portops.DecodeSettings(bytes.NewReader(req.Settings), now)
 		if err != nil {
 			return fail("not port settings: " + err.Error())
+		}
+		if s.SSHClash != nil {
+			if err := s.SSHClash(n, cfg.SSHAt(n)); err != nil {
+				// It names the system: for the unit's own record alone.
+				plain := fmt.Sprintf("TCP port %d is in use on the unit", cfg.SSHAt(n))
+				s.recordRefusalPlain(req.User, what, err.Error(), plain, n)
+				return Reply{Error: plain}
+			}
+		}
+		if s.USBClash != nil && s.USBClash(n, cfg.SSHAt(n)) != nil {
+			return fail(fmt.Sprintf("TCP port %d is in use on the unit", cfg.SSHAt(n)))
 		}
 		if err := s.Ports.Set(n, cfg, by); err != nil {
 			return fail(err.Error())
 		}
-		s.record(req.User, portops.SettingsRecord(n, cfg))
+		s.Audit.Change(false, n, req.User+" via mothership", "", req.User+" via mothership: "+portops.SettingsRecord(n, cfg), audit.About(n))
 	case "disconnect":
 		done, err := portops.Disconnect(h, n, req.ID, by)
 		if err != nil {
 			return fail(err.Error())
 		}
-		s.record(req.User, done)
+		s.record(req.User, done, n)
 	case "findspeed":
-		// Given up when con-uplink goes (nothing more is read from c before the answer, so
-		// a read ends only with the connection): the port does not stay at trial speeds
-		// for nobody, as the web's Find speed ends with its request.
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := whileThere(c)
 		defer cancel()
-		go func() {
-			io.Copy(io.Discard, c)
-			cancel()
-		}()
 		found, done, err := portops.FindSpeed(ctx, h, n, s.SpeedWait, by)
 		if err != nil {
 			return fail(err.Error())
 		}
-		s.record(req.User, done)
+		s.record(req.User, done, n)
 		return Reply{OK: true, Found: &found}
 	case "ack":
 		// The ring has its own ack event (portcfg.Manager.OnAck): no activity copy.
@@ -419,9 +771,21 @@ func (s *Server) manage(c net.Conn, req Request, asked, policy mpolicy.Level) Re
 			s.Audit.RecordOnly(req.User+" via mothership", "", req.User+" via mothership: "+done)
 		}
 	}
-	p := portops.Of(s.Hubs, s.Ports, n)
+	p, _ := portops.Of(s.Hubs, s.Ports, n) // a serial port (serialHub)
 	p.Access = mpolicy.Manage.String()
 	return Reply{OK: true, Port: &p}
+}
+
+// whileThere is a context that ends when con-uplink goes (nothing more is read from c before
+// the answer, so a read ends only with the connection): a port does not stay at trial speeds
+// for nobody, as the web's Find speed ends with its request.
+func whileThere(c net.Conn) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		io.Copy(io.Discard, c)
+		cancel()
+	}()
+	return ctx, cancel
 }
 
 // session is one attached person's connection: frames written one at a time, and why it
@@ -561,49 +925,104 @@ func (ss *session) release(cl *hub.Client) {
 	}()
 }
 
-// attach joins port req.Port's session for the person and carries it, framed.
+// attach joins serial port req.Port's session for the person and carries it, framed.
 func (s *Server) attach(c net.Conn, br *bufio.Reader, req Request, asked, level mpolicy.Level) {
 	n := req.Port
 	what := fmt.Sprintf("terminal on port %d", n)
 	if level == mpolicy.None {
-		s.recordRefusal(req.User, what, noPorts)
+		s.recordRefusal(req.User, what, noPorts, n)
 		s.refuse(c, noPorts)
 		return
 	}
-	if n < 1 || n > len(s.Hubs) {
-		s.recordRefusal(req.User, what, "no such port")
+	h, ok := s.serialHub(n)
+	if !ok {
+		s.recordRefusal(req.User, what, "no such port", n)
 		s.refuse(c, "no such port")
 		return
 	}
-	h := s.Hubs[n-1]
-	watching := level < mpolicy.Use
-	via := "mothership"
-	if watching {
-		via = "mothership, watching"
+	cfg, _ := s.Ports.Get(n)
+	s.carry(c, br, req, h, level, sessionKind{what: what, name: portcfg.Label(n, cfg), none: noPorts,
+		granted: func() mpolicy.Level { return s.granted(asked) },
+		lowered: "\r\n[the unit's policy now lets mothership only watch this port: what you type is not sent]\r\n"})
+}
+
+// attachSystem joins defined system req.Port's session for the person of a mothership that
+// knows systems, at the lower of asked and the setting systems, and carries it, framed.
+func (s *Server) attachSystem(c net.Conn, br *bufio.Reader, req Request, asked mpolicy.Level) {
+	n := req.Port
+	what := "terminal on " + portset.Called(n)
+	level := min(asked, s.systemsLevel(), mpolicy.Use) // a system is at most opened from mothership
+	if level == mpolicy.None {
+		s.recordRefusal(req.User, what, noSystems, n)
+		s.refuse(c, noSystems)
+		return
 	}
+	h, ok := s.Hubs.Get(n)
+	var def systems.Def
+	if ok {
+		def, ok = s.Systems.Def(n) // a level above none: Systems is set
+	}
+	if !ok {
+		s.recordRefusal(req.User, what, "no such port", n)
+		s.refuse(c, "no such port")
+		return
+	}
+	s.carry(c, br, req, h, level, sessionKind{what: what, name: def.Name, none: noSystems, system: true, breaks: def.Protocol == systems.Telnet,
+		granted: func() mpolicy.Level { return min(asked, s.systemsLevel()) },
+		lowered: "\r\n[the unit's policy now lets mothership only watch this system: what you type is not sent]\r\n"})
+}
+
+// sessionKind is what tells a session on a serial port from one on a system: its words in
+// the audit log, the name answered, the reason a policy of none ends it with, the level
+// allowed now (read again every Recheck) and what a person lowered to watch is told.
+type sessionKind struct {
+	what, name, none string
+	system           bool
+	breaks           bool // a system that has a break (reached by Telnet)
+	granted          func() mpolicy.Level
+	lowered          string
+	// A USB console's: left is closed when its adapter goes, and ends is asked with granted
+	// for why the session is over ("": it is not). nil for the others.
+	left <-chan struct{}
+	ends func() string
+}
+
+// carry carries the person's session on h, granted at level, framed.
+func (s *Server) carry(c net.Conn, br *bufio.Reader, req Request, h *hub.Hub, level mpolicy.Level, k sessionKind) {
+	what := k.what
+	watching := level < mpolicy.Use
+	via := hub.ViaMothership
+	if watching {
+		via += ", watching"
+	}
+	n := req.Port
 	cl, err := h.Attach(req.User, via)
+	if err == nil && k.ends != nil && k.ends() != "" { // gone since it was looked at
+		cl.Close()
+		err = errNotThere
+	}
 	if err != nil {
-		s.recordRefusal(req.User, what, err.Error())
+		s.recordRefusal(req.User, what, err.Error(), n)
 		s.refuse(c, err.Error())
 		return
 	}
-	cfg, _ := s.Ports.Get(n)
 	access := "use"
 	if watching {
 		access = "watch"
 	}
-	if err := s.answer(c, Reply{OK: true, Name: portcfg.Label(n, cfg), Access: access}); err != nil {
+	if err := s.answer(c, Reply{OK: true, Name: k.name, Access: access}); err != nil {
 		cl.Close()
-		s.record(req.User, fmt.Sprintf("%s (%s) ended at once: the answer could not be sent: %v", what, access, err))
+		s.record(req.User, fmt.Sprintf("%s (%s) ended at once: the answer could not be sent: %v", what, access, err), n)
 		return
 	}
-	s.record(req.User, fmt.Sprintf("%s (%s)", what, access))
+	s.record(req.User, fmt.Sprintf("%s (%s)", what, access), n)
 	ss := &session{c: c, timeout: s.writeTimeout(), ended: make(chan struct{})}
 	defer ss.release(cl) // after the reader is done: it alone sets ss.writing
 	ss.watching.Store(watching)
 	defer func() {
 		ss.end("closed by mothership", false)
-		s.record(req.User, what+" ended: "+ss.why)
+		// why may be a system's notice, in the SSH client's words
+		s.recordSafe(req.User, what+" ended: "+ss.why, what+" ended", n)
 	}()
 	if watching {
 		ss.sendData([]byte("\r\n[watching only: what you type is not sent]\r\n"))
@@ -626,16 +1045,25 @@ func (s *Server) attach(c net.Conn, br *bufio.Reader, req Request, asked, level 
 			select {
 			case <-done:
 				return
+			case <-k.left:
+				ss.end(unplugged, true)
+				return
 			case <-t.C:
-				now := s.granted(asked)
+				if k.ends != nil {
+					if why := k.ends(); why != "" {
+						ss.end(why, true)
+						return
+					}
+				}
+				now := k.granted()
 				switch {
 				case now == mpolicy.None:
-					ss.end(noPorts, true)
+					ss.end(k.none, true)
 					return
 				case now < mpolicy.Use && !ss.watching.Load():
 					ss.watching.Store(true)
-					s.record(req.User, what+": watching only from now on (the unit's policy)")
-					ss.sendData([]byte("\r\n[the unit's policy now lets mothership only watch this port: what you type is not sent]\r\n"))
+					s.record(req.User, what+": watching only from now on (the unit's policy)", n)
+					ss.sendData([]byte(k.lowered))
 				}
 			}
 		}
@@ -688,8 +1116,17 @@ func (s *Server) attach(c net.Conn, br *bufio.Reader, req Request, asked, level 
 				return
 			}
 		case link.FrameBreak:
-			if !ss.watching.Load() {
-				h.SendBreak()
+			if ss.watching.Load() {
+				continue
+			}
+			// A system reached by SSH has no break: its reason is told (the device's, sysport's, when it is
+			// open), and the session goes on.
+			if err := h.SendBreak(); err != nil && k.system {
+				why := err.Error()
+				if errors.Is(err, hub.ErrNotOpen) && !k.breaks {
+					why = noBreak
+				}
+				ss.sendData([]byte("\r\n[" + why + "]\r\n"))
 			}
 		case link.FrameEnd:
 			reason := string(f.Data)
@@ -719,6 +1156,7 @@ func (s *Server) eventsStream(c net.Conn, br *bufio.Reader, req Request) {
 	}
 	rd, first := s.Events.Follow(req.Run, req.From)
 	defer rd.Close()
+	seen, usb := s.systemsSeen(req.Systems), s.usbSeen(req.USBOK)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { // the peer going away ends the stream
@@ -733,10 +1171,71 @@ func (s *Server) eventsStream(c net.Conn, br *bufio.Reader, req Request) {
 		if err != nil {
 			return
 		}
+		e, ok := forMothership(e, seen(), usb())
+		if !ok {
+			continue
+		}
 		if s.answer(c, e) != nil {
 			return
 		}
 	}
+}
+
+// systemsSeen gives how far an events stream's mothership may see the unit's systems now:
+// none for one that does not know systems (withSystems false), else the setting systems,
+// read again at most every Recheck.
+func (s *Server) systemsSeen(withSystems bool) func() mpolicy.Level {
+	if !withSystems {
+		return func() mpolicy.Level { return mpolicy.None }
+	}
+	return seldom(s, s.systemsLevel)
+}
+
+// seldom is what read gives, asked again at most every Recheck.
+func seldom[T any](s *Server, read func() T) func() T {
+	every := s.Recheck
+	if every == 0 {
+		every = 2 * time.Second
+	}
+	var at time.Time
+	var last T
+	return func() T {
+		if now := time.Now(); at.IsZero() || now.Sub(at) >= every {
+			last, at = read(), now
+		}
+		return last
+	}
+}
+
+// forMothership is event e as a mothership that may see the unit's systems as far as seen
+// is given it, and false when it is not given at all: a line of the key store never; one
+// about a system only from watch on, and below manage only with the text its writer marked as
+// one that says nothing only an administrator sees (Safe), else not at all; one that names systems without being about one, without them (its Plain
+// text) when the systems are not seen. The marks are the writers' (audit.Mark), never the
+// text's; and an event whose Port is a system's is about that system whatever its mark (a
+// writer that forgot it leaks nothing).
+// One about a USB console goes only to a mothership that is shown them (usb), with its id, and
+// only with the text that its writer marked so.
+func forMothership(e events.Event, seen mpolicy.Level, usb bool) (events.Event, bool) {
+	if portset.IsSystem(e.Port) && e.System == 0 {
+		e.System = e.Port
+	}
+	switch {
+	case portset.IsUSB(e.Port) && usb && e.USB != "" && e.Safe != "":
+		e.Text = e.Safe
+		return e, true
+	case e.UnitOnly || portset.IsUSB(e.Port):
+		return e, false
+	case e.System != 0 && seen == mpolicy.None:
+		return e, false
+	case e.System != 0 && seen < mpolicy.Manage && e.Safe == "":
+		return e, false // the device's or the client's words, an address, a key: nobody has looked
+	case e.System != 0 && seen < mpolicy.Manage:
+		e.Text = e.Safe
+	case e.System == 0 && seen == mpolicy.None && e.Plain != "":
+		e.Text = e.Plain
+	}
+	return e, true
 }
 
 // addLinkEvent adds a link event from con-uplink to the ring.

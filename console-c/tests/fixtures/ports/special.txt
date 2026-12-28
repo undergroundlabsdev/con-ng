@@ -1,0 +1,7 @@
+# console-c port settings: Load's error for a ports.json that is not a private plain file. Generated.
+mode 0644	PATH can be read by others (mode 0644); want 0600
+mode 0640	PATH can be read by others (mode 0640); want 0600
+mode 0601	PATH can be read by others (mode 0601); want 0600
+symlink	PATH can be read by others (mode 0777); want 0600
+directory 0700	PATH is not a plain file
+fifo 0600	PATH is not a plain file

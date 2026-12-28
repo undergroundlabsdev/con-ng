@@ -175,7 +175,7 @@ func stateText(d store.Device, l registry.Live) string {
 	case l.Online:
 		return "online"
 	case !d.Enrolled:
-		return "not enrolled yet"
+		return "not joined yet"
 	case !l.Since.IsZero():
 		return "offline since " + stamp(l.Since)
 	}
@@ -235,7 +235,8 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, me string) {
 		}
 	})
 	data.Marks = s.bookmarkList(me, false)
-	render(w, http.StatusOK, "home.html", map[string]any{"Me": s.viewerOf(me), "Title": "Home", "H": data})
+	render(w, http.StatusOK, "home.html", map[string]any{"Me": s.viewerOf(me), "Title": "Home", "H": data,
+		"Notice": s.takeNote(me, homeNote).notice})
 }
 
 // branchPage is a branch's old page: the front page with the tree open at the branch.

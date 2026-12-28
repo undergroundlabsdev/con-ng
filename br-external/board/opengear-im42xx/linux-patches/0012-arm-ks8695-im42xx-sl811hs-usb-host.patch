@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ARM: ks8695: IM42xx: the external USB port (SL811HS)
+
+The IM42xx's external USB port is a Cypress SL811HS host controller on
+the KS8695's external I/O bank 2, not one of the PCI controllers: its
+address register at 0x03fe0100, its data register at 0x03fe0104, its
+interrupt on GPIO1 (EXTERN1, IRQ 3), active high. The stock 3.10 kernel
+registers it as "sl811-hcd" (USB bus 4 there) with exactly these
+resources (IRQ flags IORESOURCE_IRQ | IORESOURCE_IRQ_HIGHLEVEL) and the
+platform data potpg 10, power 250; its og_init sets GPIO1 as a
+level-high external interrupt. The boot loader (U-Boot 1.1.1) reads
+image.bin from a stick on this port.
+
+The boot loader sets the bank up only when it starts USB itself (its
+SL811 init writes EXTACON2 = 0xffbfeb6d and ORs ERGCON's DSX2 bits in);
+it does that in a normal boot, but not in network recovery (Erase held
+at power-on), so the kernel cannot count on it. Set EXTACON2 to the
+boot loader's value (bank 2 at 0x03fe0000-0x03feffff, its timings) and
+ERGCON's DSX2, leaving ERGCON's other fields as they are; the stock
+kernel writes the same window with zero timings and another time
+multiplier, which is not taken here. Make GPIO1 the EXTERN1 interrupt
+(input, interrupt mode, level high) and register the device, when the
+SL811 driver is configured.
+
+GPIO2 (EXTERN2, IRQ 4), which the stock kernel also makes a level-high
+interrupt, serves a lone 16550 UART the stock kernel registers at
+virtual 0xf4000000 (the CM4002 code's, probably an internal modem on
+other models); nothing here uses it, so it is left alone.
+
+---
+--- a/arch/arm/mach-ks8695/board-og.c
++++ b/arch/arm/mach-ks8695/board-og.c
+@@ -16,6 +16,7 @@
+ #include <linux/mm.h>
+ #include <linux/sizes.h>
+ #include <linux/etherdevice.h>
++#include <linux/usb/sl811.h>
+ #include <asm/mach-types.h>
+ #include <asm/mach/arch.h>
+ #include <asm/mach/map.h>
+@@ -237,6 +238,67 @@
+ 	og_im42xx_mac(KS8695_LAN_VA, "eth0 (LAN)", mac);
+ 	og_im42xx_mac(KS8695_WAN_VA, "eth1 (WAN)", mac + 6);
+ }
++
++/*
++ * IM42xx external USB port: a Cypress SL811HS host controller on the
++ * KS8695's external I/O bank 2, its address register at 0x03fe0100 and its
++ * data register at 0x03fe0104, its interrupt on GPIO1 (EXTERN1), active
++ * high, as the stock kernel registers it ("sl811-hcd", bus 4 there).
++ *
++ * The boot loader sets the bank up only when it starts USB itself (its
++ * SL811 init writes EXTACON2 = 0xffbfeb6d and sets ERGCON's bank 2 data
++ * width): a normal boot does, network recovery (Erase held) does not.  So
++ * set it here, with the boot loader's own values: bank 2 at
++ * 0x03fe0000-0x03feffff (EBNPTR = EBBPTR = 0x3fe, 64 KiB units) with its
++ * access timings 0xb6d, and DSX2 = 3.  ERGCON's other fields (the time
++ * multiplier, the flash banks' widths) are left as they are.  The stock
++ * kernel does the same with zero timings and another time multiplier;
++ * the boot loader's pair is the one this code can rely on, as the boot
++ * loader reads USB sticks with it.
++ */
++#define OG_IM42XX_EXTACON2	0xffbfeb6d
++
++static struct resource og_im42xx_sl811_resources[] = {
++	DEFINE_RES_MEM(0x03fe0100, 1),		/* address register */
++	DEFINE_RES_MEM(0x03fe0104, 1),		/* data register */
++	{
++		.start	= KS8695_IRQ_EXTERN1,
++		.end	= KS8695_IRQ_EXTERN1,
++		.flags	= IORESOURCE_IRQ | IORESOURCE_IRQ_HIGHLEVEL,
++	},
++};
++
++/* As the stock kernel: power good 20 ms after power on, 500 mA. */
++static struct sl811_platform_data og_im42xx_sl811_data = {
++	.potpg	= 10,
++	.power	= 250,
++};
++
++static struct platform_device og_im42xx_sl811 = {
++	.name		= "sl811-hcd",
++	.id		= 0,
++	.dev		= {
++		.platform_data	= &og_im42xx_sl811_data,
++	},
++	.num_resources	= ARRAY_SIZE(og_im42xx_sl811_resources),
++	.resource	= og_im42xx_sl811_resources,
++};
++
++static void __init og_im42xx_sl811_init(void)
++{
++	u32 extacon2 = readl_relaxed(KS8695_MEM_VA + KS8695_EXTACON2);
++	u32 ergcon = readl_relaxed(KS8695_MEM_VA + KS8695_ERGCON);
++
++	writel_relaxed(OG_IM42XX_EXTACON2, KS8695_MEM_VA + KS8695_EXTACON2);
++	writel_relaxed(ergcon | ERGCON_DSX2, KS8695_MEM_VA + KS8695_ERGCON);
++	pr_info("og: USB host SL811HS at 03fe0100, IRQ %d (GPIO1, level high); EXTACON2 %08x -> %08x, ERGCON %08x -> %08x\n",
++		KS8695_IRQ_EXTERN1, extacon2, OG_IM42XX_EXTACON2, ergcon,
++		ergcon | ERGCON_DSX2);
++
++	/* GPIO1 as EXTERN1: an input, interrupt mode, level high (IOPM, IOPC) */
++	ks8695_gpio_interrupt(KS8695_GPIO_1, IRQ_TYPE_LEVEL_HIGH);
++	platform_device_register(&og_im42xx_sl811);
++}
+ #endif
+ 
+ static void __init og_init(void)
+@@ -256,8 +318,11 @@
+ 	ks8695_add_device_wan();
+ 
+ #ifdef CONFIG_MACH_IM42xx
+-	if (machine_is_im42xx())
++	if (machine_is_im42xx()) {
+ 		og_im42xx_macs_init();
++		if (IS_ENABLED(CONFIG_USB_SL811_HCD))
++			og_im42xx_sl811_init();
++	}
+ #endif
+ }
+ 
+-- 
+2.47.3
+

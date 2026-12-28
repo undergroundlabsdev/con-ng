@@ -14,8 +14,9 @@ import (
 
 // The header's status line (any logged-in user): the bank the unit started (x15.bank),
 // its uptime, the board's temperature (the AD7414 on the I2C bus, through hwmon), how much
-// memory is in use, and the log card's free space when there is one. All read from the
-// system's own files (under SysRoot, "" for /), nothing private.
+// memory is in use, the log card's free space when there is one, and the power supplies'
+// state when the unit can tell it (Supplies), and the UPS's. All read from the system's own files (under
+// SysRoot, "" for /), nothing private.
 func (s *Server) status(w http.ResponseWriter, r *http.Request, user string) {
 	root := s.SysRoot
 	if root == "" {
@@ -65,14 +66,34 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, user string) {
 	if total > 0 {
 		st["mem_used_pct"] = (total - avail) * 100 / total
 	}
-	if s.LogDir != "" {
+	logDir := s.LogDir
+	if logDir == "" && s.Ports != nil {
+		logDir = s.Ports.LogDir() // it may come after the start (the card is checked first)
+	}
+	if s.Ports != nil && logDir == "" {
+		st["logs"] = s.Ports.LogState() // "off", or "checking": never left unsaid
+	}
+	if logDir != "" {
 		var fs syscall.Statfs_t
-		if err := syscall.Statfs(s.LogDir, &fs); err == nil && fs.Blocks > 0 {
+		if err := syscall.Statfs(logDir, &fs); err == nil && fs.Blocks > 0 {
 			st["logcard"] = map[string]any{
 				"free_pct": int(fs.Bavail * 100 / fs.Blocks),
 				"free_mb":  int64(fs.Bavail) * int64(fs.Bsize) >> 20,
 			}
 		}
+	}
+	if s.Supplies != nil {
+		if sup := s.Supplies(); sup != nil {
+			st["supplies"] = sup
+		}
+	}
+	if s.UPS != nil {
+		if u := s.UPS.Status(); u != nil {
+			st["ups"] = u
+		}
+	}
+	if v := s.startState(); v != nil {
+		st["start"] = v
 	}
 	writeJSON(w, http.StatusOK, st)
 }

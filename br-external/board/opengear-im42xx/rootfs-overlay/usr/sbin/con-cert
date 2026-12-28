@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The web UI's TLS certificate, as root on the unit:
+#
+#   con-cert show       its names, issuer, and when it ends
+#   con-cert install    a new one: the private key and the full chain (PEM) on standard
+#                         input. Checked whole first (the key the certificate's, valid now,
+#                         ECDSA P-384 or RSA 3072+); the web UI uses it within about a minute,
+#                         without a restart: no session is dropped. Anything wrong changes
+#                         nothing. The pair before is kept, for a start that cannot use the
+#                         new one.
+#
+# acme.sh on another machine installs it and every renewal over SSH: its deploy hook is
+# /usr/share/con-ng/acme/conng.sh, which says how to set it up.
+#:
+case "${1:-}" in
+help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;;
+"") sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0" >&2; exit 1 ;;
+esac
+[ -d /var/lib/con-ng/console ] || { echo "con-cert: the console service's state is not there (see the log, tag console)" >&2; exit 1; }
+exec /usr/sbin/con-consoled -state /var/lib/con-ng/console cert "$@"

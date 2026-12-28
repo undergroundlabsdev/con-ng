@@ -1,15 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# Last start script: once the SSH server is up, tell the boot loader this start was good
-# (/usr/lib/con-ng/boot-confirm). Runs in the background so the login prompt does not wait.
+# Last start script: /usr/lib/con-ng/boot-confirm, which tells the boot loader that this start was good
+# once it is, or restarts the unit if it never becomes so. In the background: the login prompt does not wait. A
+# shutdown before that confirms a start that is good then, of an image that is known to work.
+CONFIRM=${CON_NG_BOOT_CONFIRM:-/usr/lib/con-ng/boot-confirm}
 case "$1" in
-start)
-    (
-        line=$(/usr/lib/con-ng/boot-confirm 2>&1)
-        echo "$line" > /dev/console
-        logger -t boot-confirm "$line"
-    ) &
-    ;;
-stop) ;;
+start) "$CONFIRM" > /dev/null 2>&1 < /dev/null & ;;
+stop) "$CONFIRM" now > /dev/null 2>&1 < /dev/null ;;
 *) echo "Usage: $0 {start|stop}"; exit 1 ;;
 esac
+exit 0

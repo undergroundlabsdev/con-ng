@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The UPS as the console service last read it (both makes; an SLC's administrator: doas con-ups):
+#
+#   con-ups      each UPS: on mains or on battery, its charge and the time left, and a safe
+#                shutdown that waits
+#
+# It is set on the web page (Settings, UPS). Exit code: 0, 1 a wrong call or not readable, 3 no UPS
+# is set.
+#:
+case "${1:-}" in help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;; esac
+F=${CON_NG_RUN:-/run/con-ng}/console/ups.txt
+[ $# = 0 ] || { echo "usage: con-ups" >&2; exit 1; }
+cat "$F" 2> /dev/null && exit 0
+[ -x "${F%/*}" ] || { echo "con-ups: this is not for everybody to read: doas con-ups" >&2; exit 1; }
+echo "no UPS is set, or the console service does not run"
+exit 3

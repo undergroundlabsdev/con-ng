@@ -11,7 +11,7 @@ import (
 )
 
 // noticeCopy is root's copy of the login notice (console-sync), for SSH's Banner and the
-// console port's /etc/motd: read as a plain file with one name only (no link, no hard link
+// console port's getty (console-sync escapes it for that): read as a plain file with one name only (no link, no hard link
 // to one of root's files, no pipe that would block), checked as the service checks it, and
 // written whole, readable by all. Anything wrong gives an empty notice.
 func noticeCopy(dir, out string) error {

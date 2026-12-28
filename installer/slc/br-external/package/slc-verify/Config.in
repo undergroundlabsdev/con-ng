@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config BR2_PACKAGE_SLC_VERIFY
+	bool "slc-verify"
+	help
+	  Checks the Ed25519 signature of an con-ng release's manifest
+	  (src/slc-verify.c, Monocypher).

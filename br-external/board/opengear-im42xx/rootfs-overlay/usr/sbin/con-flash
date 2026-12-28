@@ -1,0 +1,1646 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# con-ng in the Opengear IM4248's NOR flash (docs/superpowers/specs/
+# 2026-12-23-opengear-flash-install-design.md), as root:
+#
+#   con-flash status
+#       the flash's partitions, what the image partition holds (con-ng and its version, stock's
+#       system, nothing), how this system booted, where the settings are, and whether the image
+#       this system booted from is held in RAM.
+#   con-flash install [-y] [--sha256 HEX] [FILE|URL]
+#       from a RAM boot (network recovery or USB): con-ng to the flash. With no FILE or URL, the
+#       image this system booted from, read where the kernel holds it (/sys/firmware/con-ng/image,
+#       never copied); a URL (http://, https://, ftp://, tftp://HOST[:PORT]/PATH) is fetched
+#       into /tmp first, and needs --sha256.
+#       The image is checked, written to the image partition, read back and compared; then the
+#       settings partition, if it holds no con-ng settings, is erased and made a JFFS2 with
+#       this system's settings in it (not the port logs). Restart afterwards to run from the
+#       flash.
+#   con-flash update [-y] [-n] [--trial] [--sha256 HEX] FILE|URL
+#   con-flash update [-y] [-n] --staged
+#       from the flash's system or the second image: the image is checked and written to the
+#       internal USB drive first (con-usb; read back, compared), then from there to the flash,
+#       read back and compared, then a restart (-n: none). The settings stay. A URL needs
+#       --sha256. With --trial the flash is not written: the next start is the new image, from
+#       the drive, once; the start after it is the flash's system again, and update --staged
+#       then writes the tried image to the flash. Without the drive the flash is written
+#       straight away, if that is allowed (no-way-back). --trial --staged tries the image that is there already;
+#       --staged with --sha256 HEX takes it only if it is that one.
+#   con-flash stage [--sha256 HEX] FILE
+#       update's first half, with everything running: FILE checked and written to the internal
+#       USB drive for "update --staged". The image in the flash, if this start of it is confirmed
+#       and the flash has not been written since, is copied there first as the second image, unless
+#       it is that already: the way back.
+#   con-flash check [--sha256 HEX] FILE
+#       whether FILE is an image an update would take. Nothing is written.
+#   con-flash second [FILE]
+#       the second image, on the internal drive: FILE, or a copy of the flash's (only while this
+#       start of it is confirmed and the flash has not been written since; when not,
+#       FILE is refused too if it would replace a whole image there, maybe the only good one). It starts
+#       when the flash's system has not come up healthy three times in a row (S00second). An
+#       update makes the new image the second one too, once it has come up healthy; the one
+#       before stays on the drive as "previous".
+#   con-flash try-second [-y] [-n]
+#       the second image started once, at the next start: the failover tried.
+#   con-flash use-flash
+#       after a failover: the flash's system again from the next start on.
+#   con-flash restore-stock [-y] [-n] FILE
+#       the factory system back: FILE is a whole-chip copy (16 711 680 bytes, chip
+#       0x000000-0xfeffff) whose U-Boot block and MAC/boot-arguments block are this unit's and
+#       whose image is stock's. The settings are unmounted, then its settings and image regions
+#       are written back (never U-Boot's block, never the block with the MAC addresses and boot
+#       arguments), then a restart (-n: none). The unit's master key (con-key) stays: run
+#       con-reset first, which erases it, if the unit leaves your hands.
+#   con-flash no-way-back [off]
+#       update writes the flash only while there is a way back: this start is confirmed, and the
+#       present image is the second one, read whole from the internal USB drive (it is copied
+#       there first). This command allows it all the same, once, within one hour, on this start, from
+#       the web page too: for a unit that is being repaired. It explains itself and asks for the
+#       unit's name; there is no -y. off (or --off) takes it back.
+#   con-flash test-write [-y]
+#       one 128 KiB block of the image partition written with random bytes, read back, compared
+#       and timed: the write path tried before an install. Only a block that is erased and past
+#       any image: the last such one. Nothing is erased; the next install or update clears it.
+#   con-flash format-settings [-y]
+#       the settings partition, when it is not in use, erased and made an empty con-ng JFFS2
+#       (the factory settings at the next boot). The only way besides install that formats it:
+#       S10settings never erases the partition by itself.
+#
+# Each change asks for "yes" to be typed first, unless -y (no-way-back: always, for the name). Every erase and write goes through
+# guard(), which reads the kernel's own description of the target (/sys/class/mtd/mtdN: name,
+# offset, size, erase size, flags) and refuses anything but the two con-ng partitions at their
+# exact chip offsets and sizes (inside 0x040000-0xf80000), 128 KiB blocks, writable; and
+# refuses everything while the kernel's u-boot or boot-config partition is writable (a kernel
+# without con-ng's read-only partitions). Behind the image are the master key's partition, which no
+# command here writes or erases (con-key does), and the boot record's, which con-second alone
+# writes: it is emptied (con-second clear) once an image's erase is through. Writes need 8 MB of memory available: what runs
+# from the erase on (this shell, flash_eraseall, dd with 4 KiB pieces, sha256sum) takes 1-2 MB,
+# and the source is never copied to RAM for it (the held image is in memory of its own, not
+# counted as available; the check's XZ is over by then).
+# An image is written block by block, each read back and compared. A block whose write fails is
+# written again up to twice (the same bytes over what already landed: on NOR that needs no
+# erase), three times in all; then con-flash stops. Every such failure is said with the
+# kernel's own flash error lines, and the count is in the last line and the activity record.
+# Before the confirmation, install, update and restore-stock stop what a write does not need
+# (the console service with inetd, lighttpd, crond, ntpd; never sshd, the watchdog's feeder or
+# the session running con-flash) and drop the caches, then say how much memory that gave; the
+# services are started again if the user declines or interrupts, the check or the write fails,
+# or no restart follows (but never the console service on a restore-stock that failed with the
+# settings unmounted: without its settings it would offer the factory login).
+# One con-flash at a time changes the flash: the changing commands hold a lock
+# (/run/con-ng/con-flash.lock) from before their checks to their end, whatever ends them.
+# Every question is asked before the first erase. From there to the end con-flash depends on no
+# session: it ignores HUP, INT, QUIT, TERM, TSTP and PIPE, output that cannot be written changes
+# nothing, and what it says also goes to /run/con-ng/con-flash.log and syslog.
+# A power loss while the image partition is written leaves nothing bootable: see recovery().
+# The second image does not help then: it is the flash's system that starts it.
+# From an image's erase until one is written whole, RUN/flash-unsure is there: the flash may hold
+# nothing that starts. (In RAM: a unit that has restarted shows by itself what it holds.)
+# From that erase until the next start RUN/flash-not-run is there: what the flash holds has never run, and
+# is never copied to the drive: it would take the place of an image that is known to work.
+# "drive-needed" is for con-usb prepare: why the drive must not be erased now, or exit 1.
+# "state [FILE]" is for the web page's update (con-consoled update-helper): NAME=VALUE lines.
+#
+# The surroundings come from variables so that tests can replace them.
+PROC_MOUNTS=${CON_NG_PROC_MOUNTS:-/proc/mounts}
+CMDLINE=${CON_NG_CMDLINE:-/proc/cmdline}
+SYS_MTD=${CON_NG_SYS_MTD:-/sys/class/mtd}
+UPFILES=${CON_NG_UPLINK_FILES:-/usr/lib/con-ng/uplink-files}
+OWNERS=${CON_NG_OWNERS:-0}
+FOLDER_LIB=${CON_NG_FOLDER_LIB:-/usr/lib/con-ng/consoled-folder}
+[ -r "$FOLDER_LIB" ] || FOLDER_LIB=${0%/usr/sbin/*}/usr/lib/con-ng/consoled-folder # (run from the source tree)
+# shellcheck source=/dev/null
+. "$FOLDER_LIB" || exit 1 # as_consoled, folder_out, folder_in, folder_empty
+MEMINFO=${CON_NG_MEMINFO:-/proc/meminfo}
+DEV=${CON_NG_DEV:-/dev}
+HELD=${CON_NG_IMAGE_SYSFS:-/sys/firmware/con-ng}
+ERASEALL=${CON_NG_ERASEALL:-flash_eraseall}
+SETTINGS=${CON_NG_SETTINGS_DIR:-/var/lib/con-ng}
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+CONSOLED=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+S70=${CON_NG_S70:-/etc/init.d/S70console}
+TMP=${CON_NG_TMP:-/tmp}
+RUN=${CON_NG_RUN:-/run/con-ng}
+REBOOT=${CON_NG_REBOOT:-reboot}
+POWER=${CON_NG_POWER:-/usr/sbin/con-power}
+POWER_WAIT=${CON_NG_POWER_WAIT:-5} # between two tries of the restart, 12 at most
+S60=${CON_NG_S60:-/etc/init.d/S60lighttpd}
+S50CROND=${CON_NG_S50CROND:-/etc/init.d/S50crond}
+NETAPPLY=${CON_NG_NET_APPLY:-/usr/lib/con-ng/net-apply}
+PIDOF=${CON_NG_PIDOF:-pidof}
+PROC=${CON_NG_PROC:-/proc}
+KILLALL=${CON_NG_KILLALL:-killall}
+DROP_CACHES=${CON_NG_DROP_CACHES:-/proc/sys/vm/drop_caches}
+OOM=${CON_NG_OOM:-/proc/self/oom_score_adj}
+LOG=${CON_NG_FLASH_LOG:-$RUN/con-flash.log}
+UPTIME=${CON_NG_UPTIME:-/proc/uptime}
+DMESG=${CON_NG_DMESG:-dmesg}
+LOCK=${CON_NG_FLASH_LOCK:-$RUN/con-flash.lock}
+UNSURE=$RUN/flash-unsure
+NOTRUN=$RUN/flash-not-run # the flash has been written since this start
+GRANT=$RUN/no-way-back # until when (uptime), root's
+SEEDRNG=${CON_NG_SEEDRNG:-seedrng}
+ROOT_ONLY=${CON_NG_ROOT_ONLY:-yes}
+CONUSB=${CON_NG_CON_USB:-/usr/sbin/con-usb}
+SECOND=${CON_NG_SECOND:-/usr/sbin/con-second}
+S15=${CON_NG_S15:-/etc/init.d/S15usb}
+KEYFORM=${CON_NG_KEYFORM:-/usr/lib/con-ng/key-form}
+
+# The flash's layout (the kernel's partitions, patch 0014): NAME -> chip offset and size.
+WRITE_MIN=$((0x040000)) # below: U-Boot (sector 0) and the MACs and boot arguments (sector 1)
+WRITE_END=$((0xf80000)) # at and past: the master key (con-key) and the boot record (con-second)
+WINDOW_END=$((0xfe0000)) # at and past: block 127, outside the flash window
+IMAGE_PART=con-ng-image
+SETTINGS_PART=con-ng-settings
+BLOCK=131072
+MARK=.con-ng-settings
+STOCK_SIZE=16711680 # a whole-chip copy, 0x000000-0xfeffff
+WINDOW=$((0x800000)) # the stub's initramfs window
+KPART_MAX=$((0x200000)) # gofsk's copy
+CRAMFS="45 3d cd 28"
+STUB_MAGIC=1112755779  # "CNSB"
+ZIMAGE_MAGIC=24061976  # 0x016f2818
+ERASESIZE=131072
+MTD_WRITEABLE=1024     # 0x400 in the sysfs flags
+MEM_MIN_KB=8192        # MemAvailable needed before an erase
+IMAGE_MAX=$((0xd40000)) # the image partition (tests/opengear/test_image_max.sh: the same limit elsewhere)
+PAGES=32               # 4 KiB pieces in a block (the held image's file gives 4 KiB a read)
+RETRY_BLOCK=2          # further tries of one block
+RETRY_ALL=3            # and of all blocks of one write
+
+layout() {
+    case "$1" in
+    u-boot) echo $((0x000000)) $((0x020000)) ;;
+    boot-config) echo $((0x020000)) $((0x020000)) ;;
+    con-ng-settings) echo $((0x040000)) $((0x200000)) ;;
+    con-ng-image) echo $((0x240000)) $((0xd40000)) ;;
+    *) return 1 ;;
+    esac
+}
+
+# say, err: a line to the user (err: on stderr, with the name). Once a write has started
+# (writing), it goes to LOG and syslog first, and a session that no longer takes it does not
+# matter: always 0. The echo has a process of its own, so nothing of a failed one is left behind.
+writing=""
+keep() {
+    [ -n "$writing" ] || return 0
+    ( echo "$(date -u '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG" ) 2> /dev/null
+    logger -t con-flash "$*" > /dev/null 2>&1
+    return 0
+}
+say() { keep "$*"; ( echo "$*" ) 2> /dev/null; return 0; }
+err() { keep "$*"; ( echo "con-flash: $*" >&2 ); return 0; }
+die() { echo "con-flash: $*" >&2; exit 1; }
+
+# ---- reading ----
+
+# u32 FILE OFFSET: the little-endian word there ("" past the end).
+u32() { od -An -tu4 -j "$2" -N4 "$1" 2> /dev/null | tr -d ' \n'; }
+# bytes FILE OFFSET N: hex bytes there, space separated.
+bytes() { od -An -tx1 -j "$2" -N "$3" "$1" 2> /dev/null | tr -s ' \n' ' ' | sed 's/^ //; s/ $//'; }
+# cstring FILE OFFSET MAX: the NUL-terminated text there.
+cstring() { dd if="$1" bs=1 skip="$2" count="$3" 2> /dev/null | tr -d '\000' | tr -cd ' -~'; }
+size_of() { wc -c < "$1" | tr -d ' '; }
+hex() { printf '0x%x' "$1"; }
+
+# mtd NAME: "mtdN", the kernel's partition NAME (/sys/class/mtd), "" if none.
+mtd() {
+    for d in "$SYS_MTD"/mtd*; do
+        case "${d##*/}" in mtd*ro | "mtd*") continue ;; esac
+        [ "$(cat "$d/name" 2> /dev/null)" = "$1" ] && { echo "${d##*/}"; return 0; }
+    done
+    return 0
+}
+
+# attr MTD NAME: a sysfs attribute of mtdN as a number (the flags are hex there), -1 if none.
+attr() {
+    v=$(cat "$SYS_MTD/$1/$2" 2> /dev/null)
+    case "$v" in
+    "" | *[!0-9a-fx]* | 0x | x*) echo -1 ;;
+    0x*) echo $((v)) ;;
+    *[!0-9]*) echo -1 ;;
+    *) echo "$v" ;;
+    esac
+}
+
+# bootsrc: how this system booted (the stub's con-ng.boot=): net, usb, flash or ""; second for
+# the internal drive's image, which the flash's system starts as a network recovery would.
+bootsrc() {
+    if tr ' ' '\n' < "$CMDLINE" 2> /dev/null | grep -q '^con-ng\.second=.'; then echo second; else boot_word; fi
+}
+boot_word() { tr ' ' '\n' < "$CMDLINE" 2> /dev/null | sed -n 's/^con-ng\.boot=\([a-z]*\)$/\1/p' | tail -n 1; }
+
+# ---- the guard and the one write path ----
+
+# guard NAME LEN: the device of the con-ng partition NAME if LEN bytes may be written to it;
+# else the reason, and 1 (3 if the kernel has no partition NAME). The partition must be one of
+# con-ng's two; the layout's place for it inside [WRITE_MIN, WRITE_END); the kernel's partition
+# of that name exactly there (sysfs offset and size), of 128 KiB blocks, writable; and the
+# kernel's u-boot and boot-config partitions must not be writable.
+guard() {
+    case "$1" in
+    "$IMAGE_PART" | "$SETTINGS_PART") ;;
+    *) echo "$1 is not a partition con-flash writes"; return 1 ;;
+    esac
+    set -- "$1" "$2" $(layout "$1")
+    off=$3 psize=$4
+    if [ "$off" -lt "$WRITE_MIN" ] || [ $((off + psize)) -gt "$WRITE_END" ]; then
+        echo "$1 is at $(hex "$off")-$(hex $((off + psize))), outside $(hex $WRITE_MIN)-$(hex $WRITE_END)"
+        return 1
+    fi
+    for p in u-boot boot-config; do
+        pm=$(mtd "$p")
+        [ -n "$pm" ] || { echo "the kernel has no $p partition: it cannot be shown read only"; return 1; }
+        fl=$(attr "$pm" flags)
+        { [ "$fl" -ge 0 ] && [ $((fl & MTD_WRITEABLE)) = 0 ]; } ||
+            { echo "the kernel's $p partition ($pm, flags $(cat "$SYS_MTD/$pm/flags" 2> /dev/null)) is writable or unreadable: not con-ng's kernel"; return 1; }
+    done
+    m=$(mtd "$1")
+    [ -n "$m" ] || { echo "the kernel has no flash partition $1"; return 3; }
+    [ "$(attr "$m" offset)" = "$off" ] || { echo "the kernel's partition $1 ($m) is at offset $(attr "$m" offset), not $(hex "$off")"; return 1; }
+    [ "$(attr "$m" size)" = "$psize" ] || { echo "the kernel's partition $1 ($m) is $(attr "$m" size) bytes, not $(hex "$psize")"; return 1; }
+    [ "$(attr "$m" erasesize)" = "$ERASESIZE" ] || { echo "the kernel's partition $1 ($m) has erase blocks of $(attr "$m" erasesize) bytes, not 128 KiB"; return 1; }
+    fl=$(attr "$m" flags)
+    { [ "$fl" -ge 0 ] && [ $((fl & MTD_WRITEABLE)) != 0 ]; } || { echo "the kernel's partition $1 ($m) is not writable"; return 1; }
+    { [ "$2" -gt 0 ] && [ "$2" -le "$psize" ]; } || { echo "$2 bytes do not fit $1 ($(hex "$psize") bytes)"; return 1; }
+    [ -e "$DEV/$m" ] || { echo "no $DEV/$m"; return 1; }
+    echo "$DEV/$m"
+}
+
+# mem_kb: MemAvailable, in kB (0 if unknown).
+mem_kb() {
+    a=$(awk '/^MemAvailable:/ { print $2 }' "$MEMINFO" 2> /dev/null)
+    case "$a" in "" | *[!0-9]*) a=0 ;; esac
+    echo "$a"
+}
+
+# memok: MemAvailable at least MEM_MIN_KB, else the reason and 1.
+memok() {
+    a=$(mem_kb)
+    [ "$a" -ge "$MEM_MIN_KB" ] && return 0
+    err "only $a kB of memory available${stopped:+ (after stopping$stopped)}, $MEM_MIN_KB kB needed to erase and write the flash safely: nothing written"
+    return 1
+}
+
+# lock: this con-flash alone, or the end. The lock is on fd 9, which the programs it runs
+# inherit (one that outlives a killed con-flash still holds it) but no service does (daemon).
+# A factory reset from the Erase button (con-consoled panel) holds the lock itself, from before
+# con-reset starts to its end, and hands its descriptor on (CON_NG_FLASH_LOCK_FD): a con-flash
+# that con-reset runs goes on under that same lock. Only a descriptor of the lock file itself
+# counts, and flock says whether it holds the lock, or can: a number alone opens nothing.
+lock() {
+    mkdir -p "${LOCK%/*}" 2> /dev/null
+    # (root's alone, also one an older version made: whoever can open it can hold it)
+    ( umask 077; : >> "$LOCK" && chmod 0600 "$LOCK" ) 2> /dev/null || die "$LOCK cannot be made: nothing written"
+    case "${CON_NG_FLASH_LOCK_FD:-}" in
+    [3-8]) [ "/proc/self/fd/$CON_NG_FLASH_LOCK_FD" -ef "$LOCK" ] && eval "exec 9>&$CON_NG_FLASH_LOCK_FD" || exec 9>> "$LOCK" ;;
+    *) exec 9>> "$LOCK" ;;
+    esac
+    flock -n 9 || taken "another con-flash is running ($(cat "$LOCK" 2> /dev/null)): nothing done; its progress is in $LOG"
+    echo "pid $$, con-flash $cmd" > "$LOCK"
+}
+
+# taken WHY: a lock is taken: the end; 75 for confirm-image, which boot-confirm then tries again.
+taken() {
+    [ "$cmd" != confirm-image ] || { echo "con-flash: $*" >&2; exit 75; }
+    die "$@"
+}
+
+# key_lock: for whatever makes an image startable: con-key's lock too (fd 6), until the end, so that
+# meanwhile nobody encrypts the stored logins, or looks at an image half written.
+key_lock() {
+    ( umask 077; : >> "$RUN/con-key.lock" ) 2> /dev/null && exec 6>> "$RUN/con-key.lock" && flock -n 6 ||
+        taken "con-key is at work: nothing done; try again in a moment"
+}
+
+# logins_for FILE: the stored logins in the form that the image FILE reads (key-form), before it can be
+# started; or the reason, and the end. (What is said: after the image is whole, no one could.)
+logins_for() {
+    [ -x "$KEYFORM" ] || return 0
+    said=$(CON_NG_KEY_LOCKED=yes "$KEYFORM" incoming "$1" 2>&1 6>&- 9>&-) || die "$said: nothing written"
+    [ -z "$said" ] || say "$said"
+}
+
+# quiet_services: the services a write does not need stopped (those running: the console
+# service with inetd, lighttpd, crond, ntpd), the caches dropped, and what that gave said.
+# They are started again by services_back, which the end of con-flash runs (exit trap) unless a
+# restart follows. Until the write starts, an interrupt (HUP, INT, QUIT, TERM) ends con-flash
+# through that trap; the stop scripts run to their end first (a terminal's Ctrl-C reaches them
+# too), so nothing is left half stopped.
+stopped=""
+settings_gone=""
+# console_runs: the console service itself, by its command line as S70console knows it (its
+# program is the front panel's and con-users' too).
+console_runs() {
+    [ -f "$RUN/console.pid" ] && return 0
+    for p in "$PROC"/[0-9]*; do
+        case "$({ tr '\0' ' ' < "$p/cmdline"; } 2> /dev/null)" in *con-consoled\ -state\ *\ -attach-socket\ *) return 0 ;; esac
+    done
+    return 1
+}
+quiet_services() {
+    [ -n "$stopped" ] && return 0
+    rm -f "$RUN/boot-guard" # (someone is at work here: no restart by itself any more)
+    trap services_back EXIT
+    trap interrupted HUP INT QUIT TERM
+    trap '' PIPE
+    before=$(mem_kb)
+    if console_runs; then
+        stopped="$stopped console"
+        shielded "$S70" stop
+    fi
+    # (its loop alone, when it has ended and is about to be started again)
+    if "$PIDOF" lighttpd > /dev/null 2>&1 || [ -s "$RUN/lighttpd-loop.pid" ]; then stopped="$stopped lighttpd"; shielded "$S60" stop; fi
+    if "$PIDOF" crond > /dev/null 2>&1; then stopped="$stopped crond"; shielded "$S50CROND" stop; fi
+    if "$PIDOF" ntpd > /dev/null 2>&1; then stopped="$stopped ntpd"; shielded "$KILLALL" ntpd; fi
+    sync
+    echo 3 > "$DROP_CACHES" 2> /dev/null
+    say "memory: $before kB available; $(mem_kb) kB after stopping${stopped:- nothing} and dropping the caches"
+}
+
+# shielded COMMAND...: run to its end whatever signal comes, quietly.
+shielded() { ( trap '' HUP INT QUIT TERM; exec "$@" ) > /dev/null 2>&1 < /dev/null 6>&- 8>&- 9>&-; }
+
+# daemon COMMAND...: a start script, run as at boot: in a session of its own, with ordinary
+# signals and OOM score (a daemon keeps the ones it is started with: a service that ignores
+# TERM could not be stopped).
+daemon() { ( trap - HUP INT QUIT TERM TSTP PIPE; oom_score "$oom_was"; exec setsid "$@" ) > /dev/null 2>&1 < /dev/null 6>&- 8>&- 9>&-; }
+
+interrupted() {
+    trap '' HUP INT QUIT TERM
+    err "Interrupted: nothing was written"
+    exit 130
+}
+
+oom_was=""
+# oom_score SCORE: of the shell that calls it (/proc/self: no subshell here, or only that gets it).
+oom_score() { [ -z "$1" ] || { echo "$1" > "$OOM"; } 2> /dev/null; }
+
+# start_write: after the last question, before the first erase: from here on nothing the
+# session does ends con-flash or a program it runs, and the OOM killer leaves them alone.
+# From here to the end of the writes no restart by force (S00second's limit, boot-confirm):
+# force-restart takes the same lock, and looks at the guard under it. If it was first, the unit
+# is going down.
+start_write() {
+    exec 8>> "$RUN/restart.lock"
+    flock -n 8 || die "the unit is being restarted: nothing written"
+    rm -f "$RUN/boot-guard"
+    trap '' HUP INT QUIT TERM TSTP PIPE
+    oom_was=$(cat "$OOM" 2> /dev/null)
+    [ -z "$oom_was" ] || echo -1000 2> /dev/null > "$OOM"
+    mkdir -p "${LOG%/*}" 2> /dev/null
+    writing=yes
+    say "writing starts: it goes on to the end even if this session is lost (log: $LOG)"
+}
+
+# services_back: the services quiet_services stopped, started again (lighttpd before the
+# console service, as at boot). With the settings unmounted (settings_gone) the console
+# service would find no users and make root with the factory password: it and the web UI stay
+# stopped.
+# write_over: the writes are done: a restart that hangs may be ended by force again. What is
+# still to be written elsewhere is waited for 10 s, not for ever (the internal drive).
+write_over() {
+    exec 8>&-
+    rm -f "$RUN/synced"
+    ( sync; : > "$RUN/synced" ) > /dev/null 2>&1 < /dev/null 6>&- 9>&- &
+    i=0
+    while [ ! -e "$RUN/synced" ] && [ $i -lt 50 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+}
+services_back() {
+    trap '' HUP INT QUIT TERM
+    [ -n "$stopped" ] || return 0
+    back=""
+    for s in lighttpd console crond ntpd; do
+        case " $stopped " in *" $s "*) ;; *) continue ;; esac
+        case "$s$settings_gone" in lighttpdyes | consoleyes) continue ;; esac
+        back="$back $s"
+        case "$s" in
+        lighttpd) daemon "$S60" start ;;
+        console) daemon "$S70" start ;;
+        crond) daemon "$S50CROND" start ;;
+        ntpd) daemon "$NETAPPLY" ntp ;;
+        esac
+    done
+    [ -z "$back" ] || say "started again:$back"
+    [ -z "$settings_gone" ] || err "the console service and the web UI stay stopped: the settings are unmounted, and without them they would offer the factory login"
+    stopped=""
+}
+
+# no_services_back: a restart follows; nothing is started again.
+no_services_back() { stopped=""; trap - EXIT; }
+
+# now_cs: the time since boot, in 1/100 s.
+now_cs() { sed -n '1s/^\([0-9]*\)\.\([0-9][0-9]\).*/\1\2/p' "$UPTIME" 2> /dev/null | sed 's/^0*\([0-9]\)/\1/'; }
+secs() { printf '%d.%02d s' $(($1 / 100)) $(($1 % 100)); }
+
+# The kernel's flash error lines: kerr_mark counts those there are, kernel_errors says the new
+# ones (the last three).
+KERR='og-im42xx-flash: .*\(error\|not ready\)\|SR\.4 or SR\.5'
+kerr_seen=0
+kerr_count() { "$DMESG" 2> /dev/null | grep -c "$KERR"; }
+kerr_mark() { kerr_seen=$(kerr_count); }
+kernel_errors() {
+    kn=$(kerr_count)
+    new=$((kn - kerr_seen))
+    [ "$new" -ge 0 ] || new=$kn # the log has wrapped
+    if [ "$new" = 0 ]; then
+        err "the kernel logged no flash error"
+    else
+        [ "$new" -le 3 ] || new=3
+        "$DMESG" 2> /dev/null | grep "$KERR" | tail -n "$new" > "$TMP/con-flash.kerr"
+        while read -r line; do err "the kernel: $line"; done < "$TMP/con-flash.kerr"
+        rm -f "$TMP/con-flash.kerr"
+    fi
+    kerr_seen=$kn
+}
+
+# block FILE N LEN: the sha256 of LEN bytes of FILE's block N.
+block() { dd if="$1" bs=4096 skip=$(($2 * PAGES)) count=$PAGES 2> /dev/null | head -c "$3" | sha256sum | cut -d' ' -f1; }
+
+# write_block FILE N DEV M LEN: LEN bytes of FILE's block N to block M of DEV (erased, or holding
+# part of the same bytes), read back and compared; a write the kernel reports as failed is tried
+# again (RETRY_BLOCK, RETRY_ALL). A write that succeeds and reads back wrong is not: that is not a
+# late chip.
+retried=0
+write_block() {
+    want=$(block "$1" "$2" "$5")
+    t=0
+    while :; do
+        why=$(dd if="$1" of="$3" bs=4096 skip=$(($2 * PAGES)) seek=$(($4 * PAGES)) count=$PAGES conv=notrunc 2>&1) && break
+        why=$(echo "$why" | grep -v ' records \|bytes' | tail -n 1)
+        err "writing block $4 of ${3##*/} failed${why:+: $why}"
+        kernel_errors
+        if [ $t -ge $RETRY_BLOCK ] || [ "$retried" -ge $RETRY_ALL ]; then
+            err "given up after $retried further tries: this is not a chance failure"
+            return 1
+        fi
+        t=$((t + 1))
+        retried=$((retried + 1))
+        say "writing block $4 again ($t of $RETRY_BLOCK)"
+    done
+    got=$(block "$3" "$4" "$5")
+    [ -n "$want" ] && [ "$want" = "$got" ] && return 0
+    err "block $4 of ${3##*/} does not read back as checked (sha256 $got, not $want)"
+    kernel_errors
+    return 1
+}
+
+# once PART: before an erase. No partition is erased twice by one run: whatever fault leads here a
+# second time, the flash is not worn out by it, and the run ends.
+erased=""
+once() {
+    case " $erased " in *" $1 "*)
+        err "$1 was erased by this run already: not again. This is a fault in con-flash: it stops here (con-flash status shows what is on the flash)"
+        exit 1 ;;
+    esac
+    erased="$erased $1"
+}
+
+# put NAME FILE SKIP LEN SHA256: the whole partition NAME erased, then LEN bytes of FILE from
+# SKIP (a multiple of BLOCK) written at its start block by block, and the whole read back and
+# compared with SHA256, the checksum taken when the source was checked. 0 done, 1 nothing
+# written, 2 failed after the erase began.
+put() {
+    dev=$(guard "$1" "$4") || { err "nothing written: $dev"; return 1; }
+    memok || return 1
+    { [ -r "$2" ] && [ "$(size_of "$2")" -ge $(($3 + $4)) ]; } ||
+        { err "nothing written: $2 is gone, or shorter than when it was checked"; return 1; }
+    n=$((($4 + BLOCK - 1) / BLOCK))
+    once "$1"
+    kerr_mark
+    retried=0
+    t0=$(now_cs)
+    say "erasing $1 ($dev)..."
+    why=$("$ERASEALL" -q "$dev" 2>&1) || { err "erasing $1 failed${why:+: $why}"; kernel_errors; return 2; }
+    # A new image starts with an empty boot record. Not before the erase: until then the old image
+    # may still start, and needs what the record says of settings changed on a copy.
+    [ "$1" != "$IMAGE_PART" ] || why=$("$SECOND" clear 2>&1) || err "the boot record was not emptied${why:+: $why}"
+    t1=$(now_cs)
+    say "erased in $(secs $((t1 - t0))); writing $4 bytes to $1 ($n blocks)..."
+    i=0
+    while [ $i -lt $n ]; do
+        len=$(($4 - i * BLOCK))
+        [ $len -le $BLOCK ] || len=$BLOCK
+        write_block "$2" $(($3 / BLOCK + i)) "$dev" $i $len || { err "writing $1 failed"; return 2; }
+        i=$((i + 1))
+        if [ $i -lt $n ] && { [ $i = 1 ] || [ $((i % 8)) = 0 ]; }; then
+            t2=$(now_cs)
+            say "$i of $n blocks, about $(((t2 - t1) * (n - i) / i / 100)) s left"
+        fi
+    done
+    say "comparing the whole..."
+    got=$(dd if="$dev" bs=$BLOCK count=$n 2> /dev/null | head -c "$4" | sha256sum | cut -d' ' -f1)
+    [ -n "$5" ] && [ "$5" = "$got" ] || { err "$1 does not read back as checked (sha256 $got, not $5)"; return 2; }
+    again=""
+    [ "$retried" = 0 ] || again=", $retried writes needed another try"
+    say "$1: $4 bytes written and read back the same in $(secs $(($(now_cs) - t1)))$again"
+    return 0
+}
+
+# put_image FILE LEN SHA256: put, of an image to the image partition; UNSURE says meanwhile, and
+# after a failure, that what is there may not start. 1 (nothing written) leaves it as it was.
+put_image() {
+    was="" ran=""
+    [ ! -e "$UNSURE" ] || was=yes
+    [ -e "$NOTRUN" ] || ran=yes
+    : > "$NOTRUN" && : > "$UNSURE" || { err "$RUN cannot be written: nothing written to the flash"; return 1; }
+    put "$IMAGE_PART" "$1" 0 "$2" "$3"
+    done_=$?
+    case $done_$was in 0* | 1) rm -f "$UNSURE" ;; esac
+    [ "$done_$ran" != 1yes ] || rm -f "$NOTRUN"
+    return $done_
+}
+
+# region FILE SKIP LEN: the sha256 of LEN bytes from SKIP (a multiple of BLOCK).
+region() { dd if="$1" bs=$BLOCK skip=$(($2 / BLOCK)) count=$((($3 + BLOCK - 1) / BLOCK)) 2> /dev/null | head -c "$3" | sha256sum | cut -d' ' -f1; }
+
+# ---- checks ----
+
+# image_check FILE [SHA256]: "" if FILE is a con-ng image.bin that may go in the image
+# partition, else the first reason. Sets img_len, img_size, img_kpart, img_version.
+image_check() {
+    f=$1
+    sha_want=${2:-}
+    [ -f "$f" ] && [ -r "$f" ] || { echo "$f is not a readable file"; return 1; }
+    img_len=$(size_of "$f")
+    [ "$img_len" -le $IMAGE_MAX ] || { echo "$img_len bytes, more than the image partition's $(hex $IMAGE_MAX)"; return 1; }
+    [ "$(bytes "$f" 0 4)" = "$CRAMFS" ] || { echo "no image.bin header (the cramfs magic 45 3d cd 28)"; return 1; }
+    img_size=$(u32 "$f" 4)
+    { [ -n "$img_size" ] && [ "$img_size" -gt 8 ] && [ "$img_size" -lt "$img_len" ] && [ $((img_size % 4)) = 0 ]; } ||
+        { echo "the header's size ($img_size) leaves no payload and kernel in $img_len bytes"; return 1; }
+    [ $((img_size - 8)) -le "$WINDOW" ] || { echo "the payload ($((img_size - 8)) bytes) is larger than the stub's window"; return 1; }
+    img_kpart=$((img_len - img_size))
+    [ "$img_kpart" -le "$KPART_MAX" ] || { echo "stub and zImage are $img_kpart bytes, over gofsk's 2 MiB"; return 1; }
+    [ "$img_kpart" -ge 148 ] || { echo "only $img_kpart bytes follow the payload: no boot stub"; return 1; }
+    w=$(u32 "$f" "$img_size")
+    [ $((${w:-0} >> 24)) = 234 ] && [ "$(u32 "$f" $((img_size + 4)))" = "$STUB_MAGIC" ] ||
+        { echo "no con-ng boot stub after the payload"; return 1; }
+    zoff=$(u32 "$f" $((img_size + 16)))
+    [ "$(u32 "$f" $((img_size + 24)))" = "$img_kpart" ] ||
+        { echo "the stub's kernel-part length is not the $img_kpart bytes that follow the header"; return 1; }
+    { [ -n "$zoff" ] && [ "$zoff" -gt 0 ] && [ $((zoff + 48)) -le "$img_kpart" ]; } || { echo "the stub's zImage offset is $zoff"; return 1; }
+    z=$((img_size + zoff))
+    [ "$(u32 "$f" $((z + 36)))" = "$ZIMAGE_MAGIC" ] || { echo "no zImage after the stub"; return 1; }
+    zs=$(u32 "$f" $((z + 40)))
+    ze=$(u32 "$f" $((z + 44)))
+    zs=${zs:-0} ze=${ze:-0}
+    [ $((ze - zs)) = $((img_kpart - zoff)) ] || { echo "the zImage says $((ze - zs)) bytes, $((img_kpart - zoff)) follow the stub"; return 1; }
+    img_version=$(cstring "$f" $((img_size + 84)) 64)
+    case "$img_version" in "con-ng "?*) ;; *) echo "the stub's version is '$img_version'"; return 1 ;; esac
+    [ "$(bytes "$f" 8 6)" = "fd 37 7a 58 5a 00" ] || { echo "the payload is not XZ"; return 1; }
+    rm -f "$TMP/con-flash.xz"
+    # cpio stops at the archive's trailer; what follows it (padding) is read to its end by cat:
+    # with nobody reading, xz's last write may meet a closed pipe and a good payload fails.
+    list=$( { tail -c +9 "$f" | head -c $((img_size - 8)) | xz -dc 2> /dev/null; echo $? > "$TMP/con-flash.xz"; } |
+        { cpio -t 2> /dev/null; cat > /dev/null; })
+    [ "$(cat "$TMP/con-flash.xz" 2> /dev/null)" = 0 ] || { rm -f "$TMP/con-flash.xz"; echo "the payload does not decompress"; return 1; }
+    rm -f "$TMP/con-flash.xz"
+    for want in init sbin/init dev/console; do
+        echo "$list" | grep -qx "$want" || { echo "the root filesystem has no /$want"; return 1; }
+    done
+    if [ -n "$sha_want" ]; then
+        got=$(sha256sum "$f" | cut -d' ' -f1)
+        [ "$got" = "$(echo "$sha_want" | tr 'A-F' 'a-f')" ] || { echo "its sha256 is $got, not $sha_want"; return 1; }
+    fi
+    return 0
+}
+
+# padding FILE FROM TO: FILE holds nothing there (multiples of 64 KiB): all 00, or all ff.
+padding() {
+    for c in '\000' '\377'; do
+        [ "$(dd if="$1" bs=65536 skip=$(($2 / 65536)) count=$((($3 - $2) / 65536)) 2> /dev/null | tr -d "$c" | wc -c | tr -d ' ')" != 0 ] || return 0
+    done
+    return 1
+}
+
+# stock_check FILE: "" if FILE is a factory whole-chip copy for this unit, else the reason.
+stock_check() {
+    f=$1
+    [ -f "$f" ] && [ -r "$f" ] || { echo "$f is not a readable file"; return 1; }
+    [ "$(size_of "$f")" = "$STOCK_SIZE" ] || { echo "$(size_of "$f") bytes, not a whole-chip copy ($STOCK_SIZE: chip 0x000000-0xfeffff)"; return 1; }
+    m=$(mtd u-boot)
+    [ -n "$m" ] || { echo "the kernel has no u-boot partition to compare with"; return 1; }
+    mine=$(head -c $BLOCK "$DEV/$m" 2> /dev/null | sha256sum | cut -d' ' -f1)
+    [ "$mine" = "$(region "$f" 0 $BLOCK)" ] || { echo "its U-Boot block is not this unit's"; return 1; }
+    m=$(mtd boot-config)
+    [ -n "$m" ] || { echo "the kernel has no boot-config partition to compare with"; return 1; }
+    mine=$(head -c $BLOCK "$DEV/$m" 2> /dev/null | sha256sum | cut -d' ' -f1)
+    [ "$mine" = "$(region "$f" $BLOCK $BLOCK)" ] || { echo "its MAC/boot-arguments block (0x020000) is not this unit's: a copy of another unit"; return 1; }
+    set -- $(layout "$IMAGE_PART")
+    [ "$(bytes "$f" "$1" 4)" = "$CRAMFS" ] || { echo "no image header (cramfs magic) at 0x240000"; return 1; }
+    s=$(u32 "$f" $(($1 + 4)))
+    s=${s:-0}
+    k=$(($1 + s))
+    { [ "$s" -gt 8 ] && [ $((k + 4)) -le "$WRITE_END" ]; } || { echo "the image header's size $(hex "$s") puts its kernel past $(hex $WRITE_END)"; return 1; }
+    [ "$(u32 "$f" $((k + 4)))" != "$STUB_MAGIC" ] || { echo "the image at 0x240000 is con-ng's, not stock's"; return 1; }
+    padding "$f" "$WRITE_END" "$WINDOW_END" ||
+        { echo "its $(hex $WRITE_END)-$(hex $((WINDOW_END - 1))) holds data, and con-ng's master key and boot record are there on this unit"; return 1; }
+    padding "$f" "$WINDOW_END" "$STOCK_SIZE" || { echo "its 0xfe0000-0xfeffff holds data, which con-flash cannot write"; return 1; }
+    return 0
+}
+
+# ---- the settings partition ----
+
+settings_mounted() { awk -v d="$SETTINGS" '$2 == d && $3 == "jffs2"' "$PROC_MOUNTS" 2> /dev/null | grep -q .; }
+
+# settings_quiet: the settings partition unmounted (the console service stopped, the port
+# logs' tmpfs and then the JFFS2 unmounted, read only first), if it is mounted. 1 if that
+# cannot be done.
+settings_quiet() {
+    settings_mounted || return 0
+    "$S70" stop > /dev/null 2>&1
+    "$S15" stop > /dev/null 2>&1 # its last copy, and the drive's log folder off
+    sync
+    if ! mount -o remount,ro "$SETTINGS" 2> /dev/null; then
+        err "the settings ($SETTINGS) could not be made read only: nothing written"
+        return 1
+    fi
+    if mountpoint -q "$SETTINGS/logs" 2> /dev/null; then umount "$SETTINGS/logs" 2> /dev/null; fi
+    if ! umount "$SETTINGS" 2> /dev/null; then
+        err "the settings ($SETTINGS) could not be unmounted (in use): nothing written"
+        mount -o remount,rw "$SETTINGS" 2> /dev/null
+        logs_in_ram
+        daemon "$S15" start
+        return 1
+    fi
+    settings_gone=yes
+    return 0
+}
+
+# logs_in_ram: the port logs' tmpfs over the settings' logs directory, as S10settings mounts it.
+logs_in_ram() {
+    mountpoint -q "$SETTINGS/logs" 2> /dev/null && return 0
+    mount -t tmpfs -o size=7m,mode=0750,nosuid,nodev,noexec tmpfs "$SETTINGS/logs" 2> /dev/null
+}
+
+# settings_return: settings_quiet undone while the partition is still as it was (nothing erased).
+settings_return() {
+    [ -n "$settings_gone" ] || return 0
+    mount -t jffs2 "mtd:$SETTINGS_PART" "$SETTINGS" 2> /dev/null && [ -f "$SETTINGS/$MARK" ] || return 1
+    logs_in_ram
+    settings_gone=""
+    daemon "$S15" start
+}
+
+# make_settings HOW: the settings partition erased (with JFFS2 clean markers) and mounted at
+# the probe with the marker in it; 1 (and unmounted) if not.
+make_settings() {
+    dev=$(guard "$SETTINGS_PART" 1) || { err "settings not prepared: $dev"; return 1; }
+    memok || return 1
+    probe=$RUN/flash-settings
+    mkdir -p "$probe" || return 1
+    once "$SETTINGS_PART"
+    kerr_mark
+    say "erasing $SETTINGS_PART ($dev)..."
+    why=$("$ERASEALL" -q -j "$dev" 2>&1) || { err "erasing $SETTINGS_PART failed${why:+: $why}"; return 1; }
+    why=$(mount -t jffs2 "mtd:$SETTINGS_PART" "$probe" 2>&1) || { err "the new settings file system does not mount${why:+: $why}"; return 1; }
+}
+# mark_settings COMMAND: the mark that makes them con-ng's: last, so that a power cut before it
+# does not leave half of the settings that count as good.
+mark_settings() {
+    sync
+    printf 'con-ng settings 1\nmade %s by con-flash %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" "$1" > "$probe/$MARK" ||
+        { umount "$probe"; err "the marker could not be written"; return 1; }
+    sync
+}
+
+# settings_ask: from a RAM boot, before anything is written: whether the settings partition is
+# to be made con-ng's (settings_do=yes: it is not, and the user agrees).
+settings_do=""
+settings_ask() {
+    if settings_mounted && [ -f "$SETTINGS/$MARK" ]; then
+        say "settings: already on the flash (mounted at $SETTINGS): kept"
+        return 0
+    fi
+    probe=$RUN/flash-settings
+    mkdir -p "$probe" || return 1
+    if mount -t jffs2 -o ro "mtd:$SETTINGS_PART" "$probe" 2> /dev/null; then
+        if [ -f "$probe/$MARK" ]; then
+            umount "$probe"
+            say "settings: the flash already holds con-ng's settings: kept"
+            return 0
+        fi
+        umount "$probe"
+    fi
+    confirm "The settings partition (chip 0x040000-0x23ffff) holds no con-ng settings: stock's configuration, if any, is erased (the factory backup holds it), and this system's settings are copied there." || {
+        say "settings: the partition is left as it is; a flash boot keeps its settings in RAM until con-flash format-settings"
+        return 0
+    }
+    settings_do=yes
+}
+
+# copy_settings: this system's settings, but the port logs and the random seed (one used twice is
+# worse than none), in $probe. Not a folder another account can write to: root goes nowhere by path
+# in there. Those of the console service and of con-uplink are copied by their accounts.
+copy_settings() {
+    for f in "$SETTINGS"/* "$SETTINGS"/.[!.]*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        case "${f##*/}" in logs | seedrng | console | uplink | recovery | "$MARK") continue ;; esac
+        if [ -d "$f" ] && [ ! -L "$f" ]; then
+            case " $OWNERS " in *" $(stat -c %u "$f") "*) ;; *) continue ;; esac
+        fi
+        cp -a "$f" "$probe/" 2> /dev/null || err "${f##*/} was not copied to the flash's settings"
+    done
+    if [ -d "$SETTINGS/console" ] && [ ! -L "$SETTINGS/console" ]; then
+        folder_out "$SETTINGS/console" "$RUN/console.tar" 4194304 && folder_in "$RUN/console.tar" "$probe/console" ||
+            err "console was not copied to the flash's settings"
+        rm -f "$RUN/console.tar"
+    fi
+    # The enrolment with a mothership, if this image has its helper.
+    if [ -x "$UPFILES" ] && [ -d "$SETTINGS/uplink" ] && [ ! -L "$SETTINGS/uplink" ]; then
+        install -d -o uplink -g console -m 0710 "$probe/uplink" &&
+            why=$("$UPFILES" copy "$SETTINGS/uplink" "$probe/uplink" 2>&1) || err "the enrolment with mothership was not copied to the flash's settings${why:+: $why}"
+    fi
+}
+
+# settings_prepare: the settings partition made con-ng's, if settings_ask said so: erased, a
+# JFFS2 with the marker and this system's settings (not the port logs).
+settings_prepare() {
+    [ -n "$settings_do" ] || return 0
+    make_settings install || return 1
+    copy_settings
+    mkdir -p "$probe/logs"
+    # A random seed for the first boot from the flash, from this system's generator (S10settings).
+    "$SEEDRNG" -d "$probe/seedrng" > /dev/null 2>&1
+    mark_settings install || return 1
+    umount "$probe" || true
+    if [ "$(kerr_count)" != "$kerr_seen" ]; then # JFFS2 writes behind cp's back
+        err "the flash failed while the settings were written: they may be incomplete"
+        kernel_errors
+        return 1
+    fi
+    say "settings: $SETTINGS_PART is con-ng's, with this system's settings"
+}
+
+# ---- around ----
+
+yes_all=""
+confirm() {
+    echo "$1"
+    [ -n "$yes_all" ] && return 0
+    printf 'Type yes to go on: '
+    read -r answer || answer=""
+    [ "$answer" = yes ]
+}
+
+record() {
+    logger -t con-flash "$1" 2> /dev/null
+    who=${DOAS_USER:-${SUDO_USER:-$(id -un 2> /dev/null || echo root)}}
+    from=${SSH_CLIENT%% *}
+    "$CONSOLED" -state "$STATE" audit "$who" "${from:-console}" "$1" > /dev/null 2>&1 || true
+}
+
+# fetch SOURCE: a local file's path, or a URL fetched into TMP (its path printed).
+fetch() {
+    case "$1" in
+    http://* | https://* | ftp://*)
+        out=$TMP/con-flash.image
+        rm -f "$out"
+        say "fetching $1..." >&2
+        wget -q -O "$out" "$1" || { rm -f "$out"; echo "con-flash: could not fetch $1" >&2; return 1; }
+        echo "$out" ;;
+    tftp://*)
+        rest=${1#tftp://}
+        hostport=${rest%%/*}
+        path=${rest#*/}
+        host=${hostport%%:*}
+        port=69
+        [ "$hostport" = "$host" ] || port=${hostport#*:}
+        out=$TMP/con-flash.image
+        rm -f "$out"
+        say "fetching $path from $host (TFTP)..." >&2
+        tftp -g -r "$path" -l "$out" "$host" "$port" || { rm -f "$out"; echo "con-flash: could not fetch $1" >&2; return 1; }
+        echo "$out" ;;
+    *://*) echo "con-flash: $1: not http, https, ftp or tftp" >&2; return 1 ;;
+    *) [ -f "$1" ] || { echo "con-flash: no file $1" >&2; return 1; }
+        echo "$1" ;;
+    esac
+}
+
+# checked FILE: image_check, or the reason and the end (nothing written). Sets sum too.
+checked() {
+    say "checking $1..."
+    image_check "$1" "$sha" > "$TMP/con-flash.why" || die "$1: $(cat "$TMP/con-flash.why"): nothing written"
+    rm -f "$TMP/con-flash.why"
+    say "ok: $img_version, $img_len bytes (payload $((img_size - 8)), stub and zImage $img_kpart)"
+    # The checksum all that follows is held to (the copy on the drive, what is read back from the
+    # flash): the one given, or nothing is written. A source that reads differently now than
+    # a moment ago (a drive or a memory that fails) would be written and found "the same".
+    sum=$(sha256sum "$1" | cut -d' ' -f1)
+    [ -n "$sum" ] || die "$1: its sha256 could not be taken: nothing written"
+    [ -z "$sha" ] || [ "$sum" = "$(echo "$sha" | tr 'A-F' 'a-f')" ] ||
+        die "$1: it reads differently the second time (sha256 $sum, not $sha): the drive or the memory fails: nothing written"
+}
+
+release_held() { [ -e "$HELD/release" ] && echo 1 > "$HELD/release" 2> /dev/null; return 0; }
+
+# recovery: how to get a RAM boot when the flash holds no bootable image.
+recovery() {
+    cat << EOF
+  Put image.bin on a TFTP server on the same network as eth0. Switch the unit off.
+  Hold the Erase button while you switch it on, and press Ctrl-C while the boot loader counts
+  down 2 seconds. At "boot >", with your own addresses:
+    setenv ipaddr UNIT-ADDRESS
+    setenv netmask MASK
+    setenv serverip SERVER-ADDRESS
+    tftpboot 0x400000 image.bin
+    gofsk 0x400000
+  A server on another network also needs: setenv gatewayip ROUTER-ADDRESS. Do not type saveenv.
+  tftpd-hpa needs: --refuse timeout --refuse tsize --refuse blksize --retransmit 100000
+  If the settings stop the start, type this before gofsk (the start then leaves them alone):
+    setenv bootargs console=ttyAM0,115200 mem=48M con-ng.settings=ram
+EOF
+}
+
+# fail_write PARTITION: a write that failed after the erase began; what to do, then the end.
+# change_noted: the boot record says that settings were changed on a copy (con-usb); its number in
+# $noted. The write of an image erases the record: it is put back then.
+change_noted() {
+    noted=$("$SECOND" show 2> /dev/null | sed -n 's/^changed=\([0-9][0-9]*\)$/\1/p')
+    [ -n "$noted" ]
+}
+note_again() { [ -z "$noted" ] || "$SECOND" add U "$noted" > /dev/null 2>&1 || err "the boot record could not be written"; }
+fail_write() {
+    record "flash: FAILED writing $1 ($cmd)"
+    if [ "$1" = "$IMAGE_PART" ]; then
+        err "the image partition may now hold no bootable image. Do not restart: write an image again from this system (con-flash $cmd).
+If it has restarted, start con-ng from memory over the network:
+$(recovery)
+Then log in as root and run con-flash install (or restore-stock)."
+    else
+        err "the settings partition may be half written; the image partition is untouched. Run con-flash $cmd again before restarting."
+    fi
+    exit 1
+}
+
+# ---- the internal USB drive's images ----
+
+# images: the drive's folder of images, if the drive is in use.
+images() { im=$("$CONUSB" system-dir 2> /dev/null) && [ -d "$im/images" ] && echo "$im/images"; }
+
+# to_drive FILE SHA256 NAME: FILE written to the drive as NAME.bin, flushed, read back from the
+# drive (not from memory) and compared; only then in place. The reason in $why, and 1, if not.
+to_drive() {
+    im=$(images) || { why="the internal USB drive is not in use"; return 1; }
+    rm -f "$im/new.bin"
+    dd if="$1" of="$im/new.bin" bs=4096 conv=fsync 2> /dev/null || { rm -f "$im/new.bin"; why="writing to the drive failed"; return 1; }
+    echo 1 2> /dev/null > "$DROP_CACHES"
+    [ "$(sha256sum "$im/new.bin" 2> /dev/null | cut -d' ' -f1)" = "$2" ] || { rm -f "$im/new.bin"; why="the drive does not read back what was written"; return 1; }
+    rm -f "$im/$3.sha256"
+    mv -f "$im/new.bin" "$im/$3.bin" && echo "$2" > "$im/$3.sha256" && sync || { why="the image could not be put in place"; return 1; }
+}
+
+# as_second NAME: the drive's NAME.bin becomes the second image, the one before "previous". At every
+# moment, also if the power goes, one of the two is whole with its checksum: S00second takes
+# either. (On the drive's ext4, whose renames come in this order.)
+as_second() {
+    if [ "$(cat "$im/$1.sha256" 2> /dev/null)" = "$(cat "$im/second.sha256" 2> /dev/null)" ]; then
+        # The same image: the file just checked takes the place of the one there, which may be
+        # damaged; the previous one stays.
+        mv -f "$im/$1.bin" "$im/second.bin" && rm -f "${im:?}/${1:?}.sha256" && sync
+        return
+    fi
+    # (One that is missing or damaged, as a power cut may leave it, is no way back: the previous one stays.)
+    if whole second; then
+        rm -f "${im:?}/previous.sha256" "${im:?}/previous.bin" "${im:?}/old.sha256" # (the second one is whole)
+        ln "$im/second.bin" "$im/previous.bin" && cp "$im/second.sha256" "$im/old.sha256" && sync &&
+            mv -f "$im/old.sha256" "$im/previous.sha256" && sync || return 1
+    fi
+    rm -f "${im:?}/second.sha256" # (the previous one is whole from here on)
+    mv -f "$im/$1.bin" "$im/second.bin" && mv -f "$im/$1.sha256" "$im/second.sha256" && sync
+}
+
+# flash_image: the con-ng image in the flash: sets flash_dev, img_end and flash_sum; 1 if none.
+flash_image() {
+    m=$(mtd "$IMAGE_PART")
+    [ -n "$m" ] || return 1
+    flash_dev=$DEV/$m
+    image_state "$flash_dev" "$IMAGE_MAX"
+    [ "$img_state" = con-ng ] || return 1
+    flash_sum=$(head -c "$img_end" "$flash_dev" | sha256sum | cut -d' ' -f1)
+}
+
+# not_copied: why the flash's image must not become the second one, into $why; 1 if it may. Only
+# an image that this very start has shown to work may: the second one is what the unit goes back to.
+not_copied() {
+    if [ "$(cat "$RUN/image-running" 2> /dev/null)" = failover ]; then
+        why="the second image runs, as the flash's system did not start well, and the drive's image is the one known to work: write a good image to the flash first (con-flash update)"
+    elif [ -e "$NOTRUN" ] || [ -e "$UNSURE" ]; then
+        why="the flash has been written since the start, and what it holds now has never run: restart the unit first (con-power restart); once that start is confirmed, the image becomes the second one by itself"
+    elif [ "$(cat "$RUN/image-running" 2> /dev/null)" = trial ]; then
+        why="this is an image of the drive on trial, so it is not known whether the one in the flash works: restart into the flash's system first (con-power restart)"
+    elif [ "$(bootsrc)" != flash ]; then
+        why="this system does not run from the flash, so it is not known whether the image there works"
+    elif [ ! -e "$RUN/boot-confirmed" ]; then
+        why="this start is not confirmed, so it is not known whether the image in the flash works (it is confirmed about a minute after a good start)"
+    else
+        return 1
+    fi
+}
+second() {
+    im=$(images) || die "the internal USB drive is not in use (con-usb status)"
+    if [ -n "$src" ]; then
+        url_sha
+        f=$(fetch "$src") || exit 1
+        checked "$f"
+        # While the flash's image is not known to work, a whole one on the drive may be the only
+        # good one, and stays; nor would "previous" be started in its place once it has been healthy.
+        if [ "$sum" != "$(cat "$im/second.sha256" 2> /dev/null)" ] && not_copied && { whole second || whole previous; }; then
+            granted || die "the image on the drive is not replaced, as it may be the only one that works: $why. If the unit is being repaired and this is meant all the same: con-flash no-way-back, as root"
+            record "second image: replaced with no way back (allowed by con-flash no-way-back): $why"
+            used=yes
+        fi
+        logins_for "$f"
+        to_drive "$f" "$sum" given || die "$why: the second image is as it was"
+        [ "$f" != "$TMP/con-flash.image" ] || rm -f "$f"
+    else
+        ! not_copied || die "the flash's image is not copied: $why"
+        flash_image || die "the flash holds no con-ng image to copy: name a FILE"
+        rm -f "$im/copy.tmp"
+        head -c "$img_end" "$flash_dev" > "$im/copy.tmp" || { rm -f "$im/copy.tmp"; die "the flash's image could not be copied"; }
+        why=$(image_check "$im/copy.tmp" "$flash_sum") || { rm -f "$im/copy.tmp"; die "the flash's image is not whole: $why"; }
+        img_version=$(cstring "$flash_dev" $((h + 84)) 64)
+        logins_for "$im/copy.tmp"
+        to_drive "$im/copy.tmp" "$flash_sum" given || { rm -f "$im/copy.tmp"; die "$why: the second image is as it was"; }
+        rm -f "$im/copy.tmp"
+    fi
+    as_second given || die "the second image could not be put in place"
+    [ -z "$used" ] || rm -f "$GRANT" # (it was for this one)
+    record "second image: $img_version, on the internal USB drive"
+    say "The second image is $img_version: it starts if the flash's system does not come up healthy three times in a row (con-flash try-second tries it)."
+}
+
+# drive_needed: con-usb prepare asks: $why the images on the drive must not be erased now; 1 if they
+# may be. (A drive that is not in use holds nothing that counts, and a grant allows it.)
+drive_needed() {
+    im=$(images) && ! granted || return 1
+    [ -s "$im/second.sha256" ] || [ -s "$im/previous.sha256" ] || return 1
+    case "$(cat "$RUN/image-running" 2> /dev/null)" in
+    failover) why="the second image on the drive is the system that runs now, as the flash's did not start well: write a good image to the flash first (con-flash update) and restart" ;;
+    trial) why="the unit runs an image of the drive on trial: restart into the flash's system first (con-power restart)" ;;
+    flash)
+        not_copied || return 1
+        why="the drive may hold the only image that is known to work: $why" ;;
+    *) return 1 ;;
+    esac
+}
+
+# keep_present: the image in the flash copied to the drive as the second one, if this start of it is
+# confirmed, the flash not written since, and it is not that already: an update leaves it there to go back to. (In a shell of its
+# own: "second" ends when it fails, and the update can go on without.)
+keep_present() {
+    ! not_copied && flash_image || return 0
+    im=$(images) || return 0
+    [ "$flash_sum" != "$(cat "$im/second.sha256" 2> /dev/null)" ] || return 0
+    say "the present image is copied to the internal USB drive first, to go back to..."
+    ( src=""; second ) || err "the present image could not be kept on the drive: an update leaves only what is there to go back to"
+}
+
+# ---- the way back ----
+
+up_s() { cut -d. -f1 "$UPTIME" 2> /dev/null; }
+# granted: an administrator has allowed a write with no way back (no-way-back), not too long ago.
+granted() {
+    g=$(head -c 12 "$GRANT" 2> /dev/null) u=$(up_s)
+    case "$g$u" in "" | *[!0-9]*) return 1 ;; esac
+    [ -n "$g" ] && [ -n "$u" ] && [ "$u" -lt "$g" ] && [ $((g - u)) -le 3600 ]
+}
+# no_way_back: why the flash is not to be written now, as far as that is seen without reading or
+# writing an image: into $why; 1 if there is nothing against it.
+no_way_back() {
+    why=""
+    [ ! -e "$UNSURE" ] || return 1 # (it holds nothing whole: there is nothing to lose)
+    if [ ! -e "$RUN/boot-confirmed" ]; then
+        why="this start is not confirmed yet, so it is not known that the present system works (it is confirmed about a minute after a good start; if it stays so, con-power restart, and look again)"
+        return 0
+    fi
+    [ "$(cat "$RUN/image-running" 2> /dev/null)" != failover ] || return 1 # the second image runs: this is the repair
+    if im=$(images); then
+        ! { [ -s "$im/second.sha256" ] && [ -f "$im/second.bin" ]; } && not_copied || return 1
+        why="$NO_SECOND: $why"
+        return 0
+    fi
+    why="the internal USB drive is not in use, so the present system cannot be kept to go back to (con-usb prepare makes the drive ready)"
+}
+NO_SECOND="there is no whole second image on the internal USB drive to go back to, and the flash's cannot become it"
+# whole NAME: the drive's image NAME reads back from it as its checksum says.
+whole() {
+    im=$(images) || return 1
+    want=$(cat "$im/$1.sha256" 2> /dev/null)
+    [ -n "$want" ] && [ -f "$im/$1.bin" ] || return 1
+    echo 1 2> /dev/null > "$DROP_CACHES"
+    [ "$(sha256sum "$im/$1.bin" 2> /dev/null | cut -d' ' -f1)" = "$want" ]
+}
+# way_back: 0 if the flash may be written: there is a whole image to go back to, made now if need
+# be; else $why.
+way_back() {
+    ! no_way_back || return 1
+    [ ! -e "$UNSURE" ] && [ "$(cat "$RUN/image-running" 2> /dev/null)" != failover ] || return 0
+    # The flash's image never ran, or not in this start: only a whole second image will do.
+    if not_copied; then
+        because=$why
+        whole second && return 0
+        why="$NO_SECOND: $because"
+        return 1
+    fi
+    flash_image || return 0 # (none there)
+    im=$(images)
+    [ "$flash_sum" != "$(cat "$im/second.sha256" 2> /dev/null)" ] || ! whole second || return 0
+    say "the present image is copied to the internal USB drive first, to go back to..."
+    if ( src=""; second ) && [ "$(cat "$im/second.sha256" 2> /dev/null)" = "$flash_sum" ]; then return 0; fi
+    why="the present system could not be kept on the internal USB drive to go back to (con-usb status)"
+    return 1
+}
+# may_write: way_back, or an administrator's word; else the end.
+may_write() {
+    way_back && return 0
+    granted || die "not now: $why: nothing was written. If the unit is being repaired and this is meant all the same: con-flash no-way-back, as root"
+    say "WARNING: $why. It goes on, as con-flash no-way-back allowed."
+    used=yes
+    record "flash: written with no way back (allowed by con-flash no-way-back): $why"
+}
+allow_no_way_back() {
+    if [ -n "$off" ]; then
+        rm -f "$GRANT"
+        record "flash: writing with no way back is no longer allowed"
+        say "Done: an update needs a way back again."
+        return 0
+    fi
+    [ -z "$yes_all" ] || usage
+    if ! no_way_back; then say "Now: nothing is seen against an update; this is not needed unless it says so."; else say "Now: $why."; fi
+    say "This allows one update of the flash within an hour, on this start, although no system is kept that is known to work. If the new one does not start well, the unit does not come back by itself: someone must be at it, and start it over the network."
+    name=$(hostname 2> /dev/null)
+    name=${name:-con-ng}
+    printf "Type the unit's name (%s) to go on: " "$name"
+    read -r answer || answer=""
+    [ "$answer" = "$name" ] || { echo "Nothing was changed."; exit 1; }
+    u=$(up_s)
+    case "$u" in "" | *[!0-9]*) die "the time since the start is not known: nothing was changed" ;; esac
+    ( umask 077; rm -f "$GRANT"; echo $((u + 3600)) > "$GRANT" ) || die "$GRANT cannot be written"
+    record "flash: writing with no way back is allowed once within an hour (con-flash no-way-back)"
+    say "Done: for one update within an hour, until the next restart (con-flash no-way-back off takes it back)."
+}
+
+# ---- the restart ----
+
+# can_restart: before anything is done that needs a restart after it, and before this con-flash
+# has its lock (con-power looks at it). Not for a flash in doubt: that is mended first.
+can_restart() {
+    [ -z "$no_restart" ] && [ ! -e "$UNSURE" ] || return 0
+    why=$("$POWER" check 2>&1) || die "nothing was done, as the unit could not restart afterwards: ${why#con-power: }"
+}
+# go_down: the restart, by con-power, which takes con-flash's lock itself; what it refuses for (a copy
+# of the settings, say) may be over soon. 1 and $why if it stays refused.
+go_down() {
+    exec 6>&- 9>&- # (6: con-key's lock, where con-flash holds it; con-power takes both)
+    n=0
+    until why=$(CON_NG_POWER_FROM=update "$POWER" restart -y 2>&1); do
+        [ $n -lt 12 ] || { why=${why#con-power: }; return 1; }
+        n=$((n + 1))
+        [ $n != 3 ] || services_back # (nobody is to be without the ports while this waits)
+        sleep "$POWER_WAIT"
+    done
+}
+
+do_stage() {
+    case "$(bootsrc)" in flash | second) ;; *) die "this system did not boot from the flash: use con-flash install" ;; esac
+    im=$(images) || die "the internal USB drive is not in use (con-usb status)"
+    [ -f "$src" ] || die "stage needs a FILE"
+    checked "$src"
+    logins_for "$src"
+    keep_present
+    to_drive "$src" "$sum" next || die "$why: nothing else changed"
+    rm -f "$RUN/update/image.bin" "$RUN/update/image.sha256" # an earlier one that the web page kept in RAM
+    record "flash: $img_version ($img_len bytes, sha256 $sum) is ready on the internal USB drive for an update"
+    say "Done: con-flash update --staged writes it to the flash; update --trial --staged tries it once from the drive."
+}
+
+# image_version FILE: the version an image.bin's stub gives, "" if it is none.
+image_version() {
+    z=$(u32 "$1" 4)
+    case "$z" in "" | *[!0-9]* | ?????????*) return 0 ;; esac
+    [ "$(u32 "$1" $((z + 4)))" = "$STUB_MAGIC" ] && cstring "$1" $((z + 84)) 64
+}
+
+do_state() {
+    b=$(bootsrc)
+    echo "booted=${b:-unknown}"
+    [ "$(cat "$RUN/image-running" 2> /dev/null)" != trial ] || echo trial=yes
+    [ -e "$RUN/boot-confirmed" ] && echo confirmed=yes || echo confirmed=no
+    if ! granted && no_way_back; then echo "refuse=$why"; fi
+    m=$(mtd "$IMAGE_PART")
+    img_state=none
+    [ -z "$m" ] || image_state "$DEV/$m" "$IMAGE_MAX"
+    if [ -e "$UNSURE" ]; then
+        echo flash=unsure
+    else
+        echo "flash=$img_state"
+        [ "$img_state" != con-ng ] || echo "flash_version=$(cstring "$DEV/$m" $((h + 84)) 64)"
+    fi
+    if im=$(images); then
+        echo drive=yes
+        echo "dir=${im%/images}"
+        for k in second previous next; do
+            [ -f "$im/$k.bin" ] && [ -s "$im/$k.sha256" ] || continue
+            echo "$k=$(image_version "$im/$k.bin")"
+            [ $k = next ] || continue
+            echo "next_sha=$(head -c 64 "$im/next.sha256")"
+            echo "next_size=$(size_of "$im/next.bin")"
+        done
+    else
+        echo drive=no
+    fi
+    [ ! -f "$src" ] || echo "file=$(image_version "$src")"
+}
+
+# note_proven SUM: a start of exactly this image, from the flash, was confirmed: kept on the drive (the
+# last few), for boot-confirm: such an image is not given up by a restart of the unit's own.
+note_proven() {
+    ! grep -qx "$1" "$im/proven" 2> /dev/null || return 0
+    { tail -n 7 "$im/proven" 2> /dev/null | grep -x '[0-9a-f]\{64\}'; echo "$1"; } > "$im/proven.new" &&
+        sync && mv -f "$im/proven.new" "$im/proven" && sync
+}
+# do_proven: for boot-confirm: whether the image in the flash, which runs, is a proven one ("unknown":
+# no drive to keep that word, or the flash was written since the start), and whether the drive's image that
+# S00second would start in its place is whole and another one.
+do_proven() {
+    proven=unknown other=no
+    if [ ! -e "$NOTRUN" ] && [ ! -e "$UNSURE" ] && im=$(images) && flash_image; then
+        proven=no
+        ! grep -qx "$flash_sum" "$im/proven" 2> /dev/null || proven=yes
+        for k in second previous; do
+            whole $k || continue
+            [ "$(cat "$im/$k.sha256")" = "$flash_sum" ] || other=yes
+            break
+        done
+    fi
+    echo "proven=$proven"
+    echo "other=$other"
+}
+
+# confirm_image: boot-confirm, once the flash's system is healthy: its image is noted as proven, and
+# becomes the second image unless it is that already: from the drive's copy it was written from, else
+# from the flash. And the second image is read whole, so that a drive gone bad is known before it is needed.
+# 75: a lock is taken (taken); 76: the drive is not in use; 77: it does not keep the word.
+confirm_image() {
+    im=$(images) || exit 76
+    if ! not_copied && flash_image; then
+        note_proven "$flash_sum" || exit 77
+        if [ "$flash_sum" = "$(cat "$im/next.sha256" 2> /dev/null)" ]; then
+            as_second next && record "second image: $(cstring "$flash_dev" $((h + 84)) 64), now that it has come up healthy from the flash"
+        elif [ "$flash_sum" != "$(cat "$im/second.sha256" 2> /dev/null)" ]; then
+            ( second ) || record "ALERT second image: the flash's image, which has come up healthy, could not be copied to the internal USB drive (con-flash second tries it again)"
+        fi
+    fi
+    # Only read from here on: without the lock, which others wait for. (The drive is in use now, which it
+    # was not when the start looked at the images.)
+    exec 9>&- 6>&-
+    [ ! -x "$KEYFORM" ] || "$KEYFORM" look > /dev/null 2>&1 < /dev/null
+    want=$(cat "$im/second.sha256" 2> /dev/null)
+    got=$(nice -n 19 sha256sum "$im/second.bin" 2> /dev/null | cut -d' ' -f1)
+    [ "$want" = "$(cat "$im/second.sha256" 2> /dev/null)" ] || exit 0 # (another was put there meanwhile)
+    if [ -z "$want" ]; then
+        record "ALERT second image: there is none on the internal USB drive (con-flash second makes one)"
+    elif [ "$got" != "$want" ]; then
+        record "ALERT second image: the one on the internal USB drive is damaged (con-flash second writes it again)"
+    fi
+}
+
+restart_or_not() {
+    if [ -n "$no_restart" ]; then
+        say "Done: $1 at the next restart."
+    else
+        say "Restarting: $1."
+        go_down && return 0
+        "$SECOND" add X > /dev/null 2>&1 # (the trial that was asked for)
+        record "second image: not tried: the unit could not restart: $why"
+        die "the unit could not restart: $why: nothing was changed: the next start is what it was"
+    fi
+}
+
+try_second() {
+    [ ! -e "$UNSURE" ] || die "the flash's image was not written whole, and the flash's system starts the second image: write an image to the flash first"
+    im=$(images) || die "the internal USB drive is not in use (con-usb status)"
+    v=$("$SECOND" check "$im/second.bin" "$(cat "$im/second.sha256" 2> /dev/null)" 2>&1) || die "the second image cannot be started: $v"
+    confirm "This restarts the unit into the second image ($v), once: the start after it is the flash's system again. The sessions to the ports end." || { echo "Nothing was changed."; exit 1; }
+    logins_for "$im/second.bin"
+    why=$("$SECOND" add T 1 2>&1) || die "$why"
+    record "second image: $v is tried at the next start"
+    restart_or_not "$v starts from the internal USB drive"
+}
+
+use_flash() {
+    m=$(mtd "$IMAGE_PART")
+    [ -z "$m" ] || logins_for "$DEV/$m"
+    why=$("$SECOND" add N 2>&1) || die "$why"
+    record "second image: the flash's system runs again from the next start on (use-flash)"
+    say "Done: the next start is the flash's system."
+}
+
+# image_line NAME WORD: status's line for one of the drive's images.
+image_line() {
+    [ -f "$im/$1.bin" ] || return 0
+    z=$(u32 "$im/$1.bin" 4)
+    say "$2 $(cstring "$im/$1.bin" $((${z:-0} + 84)) 64), $(size_of "$im/$1.bin") bytes"
+}
+
+# ---- the commands ----
+
+do_status() {
+    b=$(bootsrc)
+    case "$b" in
+    net) say "booted:   from RAM, image.bin by network recovery (con-ng.boot=net)" ;;
+    usb) say "booted:   from RAM, image.bin from a USB stick (con-ng.boot=usb)" ;;
+    flash) say "booted:   from the flash (con-ng.boot=flash)" ;;
+    second)
+        case "$(cat "$RUN/image-running" 2> /dev/null)" in
+        trial) say "booted:   ON TRIAL, once: an image of the internal USB drive" ;;
+        *) say "booted:   THE SECOND IMAGE, from the internal USB drive: the flash's system did not start well (con-flash use-flash goes back to it)" ;;
+        esac ;;
+    *) say "booted:   not known (no con-ng.boot= on the command line)" ;;
+    esac
+    for p in u-boot boot-config "$SETTINGS_PART" "$IMAGE_PART" con-ng-key con-ng-bootrec; do
+        m=$(mtd "$p")
+        if [ -n "$m" ]; then
+            off=$(attr "$m" offset) sz=$(attr "$m" size) fl=$(attr "$m" flags)
+            rw=", writable"
+            [ "$fl" -ge 0 ] && [ $((fl & MTD_WRITEABLE)) = 0 ] && rw=", read only"
+            say "flash:    $m $p, chip $(hex "$off")-$(hex $((off + sz - 1))), $((sz / 1024)) KiB$rw"
+        else
+            say "flash:    $p: no such partition (no flash driver?)"
+        fi
+    done
+    m=$(mtd "$IMAGE_PART")
+    if [ -n "$m" ]; then
+        set -- $m
+        d=$DEV/$1
+        image_state "$d" "$(attr "$m" size)"
+        if [ "$img_state" = con-ng ]; then
+            say "image:    $(cstring "$d" $((h + 84)) 64), $img_end bytes (payload $((h - 8)), stub and zImage $k)"
+        elif [ "$img_state" = other ]; then
+            say "image:    not con-ng: an image.bin header with size $(hex "$h") (stock's system?)"
+        elif [ "$img_state" = partial ]; then
+            say "image:    incomplete (a write that did not finish): it does not boot; do not restart, run con-flash install or restore-stock"
+        elif [ "$(bytes "$d" 0 4)" = "ff ff ff ff" ]; then
+            say "image:    none (erased): the normal boot stops at U-Boot's prompt"
+        else
+            say "image:    none (no image.bin header): the normal boot stops at U-Boot's prompt"
+        fi
+    fi
+    if rec=$("$SECOND" show 2> /dev/null); then
+        nx=$(echo "$rec" | sed -n 's/^next=//p')
+        n=$(echo "$rec" | sed -n 's/^starts=//p')
+        [ -e "$RUN/boot-confirmed" ] && ok="this start is confirmed" || ok="this start is not confirmed yet"
+        say "starts:   $ok; $n not confirmed in a row; next start: ${nx:-flash}"
+    fi
+    if im=$(images); then
+        image_line second "second:  "
+        image_line previous "previous:"
+        image_line next "staged:  "
+        [ -f "$im/second.bin" ] || say "second:   none (con-flash second)"
+    else
+        say "second:   not known: the internal USB drive is not in use (con-usb status)"
+    fi
+    if settings_mounted; then
+        say "settings: on the flash ($SETTINGS_PART, JFFS2, $SETTINGS)"
+    elif n=$(sed -n 's/^copy //p' "$RUN/settings-source" 2> /dev/null) && [ -n "$n" ]; then
+        say "settings: COPY $n from the internal USB drive, in RAM ($SETTINGS): the flash's could not be used; changes are copied to the drive (con-usb settings-to-flash)"
+    else
+        say "settings: in RAM ($SETTINGS): lost at the next restart"
+    fi
+    if [ -r "$HELD/image" ]; then
+        say "held:     the image this system booted from, $(size_of "$HELD/image") bytes ($HELD/image)"
+    else
+        say "held:     no booted image in RAM"
+    fi
+}
+
+# (do_: no function here has the name of a program. One called install, once, was what a line
+# meaning the program ran: the whole of it again, and again.)
+do_install() {
+    case "$(bootsrc)" in
+    net | usb) ;;
+    flash | second) die "this system runs from the flash or the internal USB drive: use con-flash update" ;;
+    *) die "this system did not say how it booted (con-ng.boot=): con-flash install runs from a RAM boot of image.bin" ;;
+    esac
+    if [ -n "$src" ]; then
+        url_sha
+        f=$(fetch "$src") || exit 1
+    else
+        [ -r "$HELD/image" ] || die "no booted image is held in RAM (released, or not kept at boot): name a FILE or URL"
+        f=$HELD/image
+    fi
+    checked "$f"
+    quiet_services
+    memok || exit 1
+    confirm "This writes $img_version to the flash's image partition (chip 0x240000-0xf7ffff), in place of what is there (stock's system, if it still is)." ||
+        { echo "Nothing was changed."; exit 1; }
+    logins_for "$f"
+    settings_ask || err "the settings partition cannot be prepared; con-flash format-settings does it later"
+    if images > /dev/null; then
+        say "writing the image to the internal USB drive..."
+        to_drive "$f" "$sum" next || err "$why: the drive gets no second image (con-flash second, later)"
+    fi
+    change_noted
+    start_write
+    record "flash: install of $img_version ($img_len bytes, sha256 $sum) started"
+    put_image "$f" "$img_len" "$sum"
+    case $? in 0) ;; 2) fail_write "$IMAGE_PART" ;; *) exit 1 ;; esac
+    [ "$f" != "$TMP/con-flash.image" ] || rm -f "$f"
+    note_again
+    release_held
+    record "flash: $img_version written to the flash (install, $img_len bytes, sha256 $sum$again)"
+    settings_prepare || err "the settings partition was not prepared; con-flash format-settings prepares it (empty: the factory settings)"
+    write_over
+    services_back
+    say "Done: restart (reboot) to run con-ng from the flash. U-Boot and the MAC addresses are untouched."
+}
+
+do_update() {
+    case "$(bootsrc)" in flash | second) ;; *) die "this system did not boot from the flash: use con-flash install" ;; esac
+    on_drive=""
+    [ -z "$trial" ] || [ ! -e "$UNSURE" ] || die "the flash's image was not written whole, so a trial cannot be started (the flash's system starts it): write an image to the flash first"
+    if [ -n "$staged" ]; then
+        [ -z "$src" ] || usage
+        im=$(images) || die "the internal USB drive is not in use (con-usb status)"
+        [ -f "$im/next.bin" ] || die "no image is staged on the internal USB drive (con-flash update --trial stages one)"
+        given=$(echo "$sha" | tr 'A-F' 'a-f')
+        f=$im/next.bin sha=$(cat "$im/next.sha256" 2> /dev/null) on_drive=yes
+        [ -n "$sha" ] || die "the staged image has no checksum: stage it again"
+        [ -z "$given" ] || [ "$given" = "$sha" ] || die "another image is staged by now (sha256 $sha): nothing done"
+    else
+        [ -n "$src" ] || die "update needs a FILE or URL"
+        url_sha
+        f=$(fetch "$src") || exit 1
+    fi
+    checked "$f"
+    if [ -n "$trial" ]; then
+        images > /dev/null || die "a trial needs the internal USB drive, which is not in use (con-usb status)"
+        confirm "This writes $img_version to the internal USB drive and starts it from there once; the flash is not written. The sessions to the ports end." ||
+            { echo "Nothing was changed."; exit 1; }
+        logins_for "$f"
+        keep_present # (once the trial runs, the flash's image is not copied any more)
+        [ -n "$on_drive" ] || to_drive "$f" "$sum" next || die "$why: nothing else changed"
+        [ "$f" != "$TMP/con-flash.image" ] || rm -f "$f"
+        why=$("$SECOND" add T 0 2>&1) || die "$why"
+        record "flash: $img_version ($img_len bytes, sha256 $sum) is on trial from the internal USB drive at the next start"
+        restart_or_not "$img_version starts from the internal USB drive, once; then con-flash update --staged"
+        return 0
+    fi
+    may_write
+    quiet_services
+    memok || exit 1
+    confirm "This writes $img_version to the flash's image partition, in place of the system running now; the settings stay." ||
+        { echo "Nothing was changed."; exit 1; }
+    logins_for "$f"
+    if [ -z "$on_drive" ]; then
+        say "writing the image to the internal USB drive first..."
+        # (the flash is written from the file itself: the drive could fail in the middle)
+        to_drive "$f" "$sum" next || err "$why: the flash is written without a copy of the image on the drive"
+    elif [ "$(mem_kb)" -ge $((MEM_MIN_KB + 2048 + img_len / 1024)) ]; then
+        # From RAM, if it fits, for the same reason.
+        if cp "$f" "$TMP/con-flash.image" && [ "$(sha256sum "$TMP/con-flash.image" | cut -d' ' -f1)" = "$sum" ]; then
+            f=$TMP/con-flash.image
+        else
+            rm -f "$TMP/con-flash.image"
+        fi
+    fi
+    change_noted
+    start_write
+    record "flash: update to $img_version ($img_len bytes, sha256 $sum) started"
+    put_image "$f" "$img_len" "$sum"
+    case $? in 0) ;; 2) fail_write "$IMAGE_PART" ;; *) exit 1 ;; esac
+    [ "$f" != "$TMP/con-flash.image" ] || rm -f "$f"
+    note_again
+    [ -z "$used" ] || rm -f "$GRANT" # (it was for this one)
+    record "flash: updated to $img_version ($img_len bytes, sha256 $sum$again)"
+    write_over
+    if [ -n "$no_restart" ]; then
+        services_back
+        say "Done: the new system runs from the next restart."
+    else
+        say "Restarting into $img_version."
+        if ! go_down; then
+            services_back
+            record "flash: $img_version is written, but the unit did not restart: $why"
+            die "$img_version is written to the flash, but the unit did not restart: $why. It runs from the next restart: con-power restart. Do not send it again"
+        fi
+        no_services_back
+    fi
+}
+
+restore_stock() {
+    [ -n "$src" ] || die "restore-stock needs the factory whole-chip copy (FILE)"
+    case "$src" in *://*) die "restore-stock takes a FILE (on a USB stick, say), not a URL" ;; esac
+    say "checking $src..."
+    why=$(stock_check "$src") || die "$src: $why: nothing written"
+    say "ok: a whole-chip copy with this unit's U-Boot and MAC addresses and a stock image"
+    quiet_services
+    memok || exit 1
+    set -- $(layout "$SETTINGS_PART")
+    sum_s=$(region "$src" "$1" "$2")
+    set -- $(layout "$IMAGE_PART")
+    sum_i=$(region "$src" "$1" "$2")
+    confirm "This writes the copy's settings (chip 0x040000-0x23ffff) and system (0x240000-0xf7ffff) back: con-ng and its settings leave the flash. U-Boot's block and the MAC addresses are not written. This unit's master key stays in the flash: if the unit leaves your hands, answer no and run con-reset first, which erases it." ||
+        { echo "Nothing was changed."; exit 1; }
+    start_write
+    record "flash: restore of the stock system from $src started"
+    settings_quiet || exit 1
+    set -- $(layout "$SETTINGS_PART")
+    put "$SETTINGS_PART" "$src" "$1" "$2" "$sum_s"
+    case $? in 0) ;; 2) fail_write "$SETTINGS_PART" ;; *) settings_return; exit 1 ;; esac
+    set -- $(layout "$IMAGE_PART")
+    : > "$NOTRUN"
+    : > "$UNSURE"
+    put "$IMAGE_PART" "$src" "$1" "$2" "$sum_i"
+    case $? in 0) rm -f "$UNSURE" ;; 2) fail_write "$IMAGE_PART" ;; *) exit 1 ;; esac
+    write_over
+    if [ -n "$no_restart" ]; then
+        no_services_back
+        say "Done: the stock system starts at the next restart (the services stay stopped: the settings are stock's now)."
+    else
+        no_services_back
+        say "Done: restarting into the stock system."
+        "$REBOOT"
+    fi
+}
+
+# url_sha: a URL is fetched only with the checksum to hold it to.
+url_sha() {
+    case "$src" in *://*) [ -n "$sha" ] || die "$src: a URL needs --sha256 HEX (the image's checksum): nothing fetched" ;; esac
+}
+
+format_settings() {
+    settings_mounted && die "the settings partition is in use (mounted at $SETTINGS): con-reset resets the settings"
+    confirm "This erases the settings partition (chip 0x040000-0x23ffff): what it holds (con-ng's settings, or stock's configuration) is lost; the next boot starts with the factory settings." ||
+        { echo "Nothing was changed."; exit 1; }
+    start_write
+    record "flash: settings partition formatted (format-settings)"
+    make_settings format-settings || exit 1
+    mkdir -p "$probe/logs"
+    if [ -n "$reset_ids" ]; then
+        # con-reset: which copies on the internal drive are from before it.
+        ( umask 077; grep -Ex 'all|[0-9a-f]{32}' "$reset_ids" > "$probe/.reset-ids" ) && cmp -s "$reset_ids" "$probe/.reset-ids" ||
+            { umount "$probe"; die "the settings partition is empty, but the list of the copies to erase could not be written"; }
+    fi
+    if [ -n "$recovery_ids" ]; then
+        # and which recovery stores there (recovery-store empties them before their next use)
+        ( umask 077; grep -Ex 'all|[0-9a-f-]{36}' "$recovery_ids" > "$probe/recovery-erase" ) && cmp -s "$recovery_ids" "$probe/recovery-erase" ||
+            { umount "$probe"; die "the settings partition is empty, but the list of the recovery stores to empty could not be written"; }
+    fi
+    if [ -z "$unmarked" ]; then
+        mark_settings format-settings || exit 1
+        # What was changed on a copy meanwhile no longer matters.
+        ! change_noted || "$SECOND" add V > /dev/null 2>&1
+    fi
+    umount "$probe" || true
+    say "Done: $SETTINGS_PART is an empty con-ng settings partition."
+}
+
+# image_state DEV SIZE: what the image partition DEV holds, from its header: img_state is none,
+# con-ng (img_end: the bytes it takes), partial (the start of an image whose write did not
+# finish: the place its header gives the kernel, or a con-ng image's end, is still erased) or
+# other (stock's system, say: something is where its kernel should be).
+ERASED32=4294967295
+FF16="ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff"
+image_state() {
+    img_state=none img_end=0
+    [ "$(bytes "$1" 0 4)" = "$CRAMFS" ] || return 0
+    img_state=partial
+    h=$(u32 "$1" 4)
+    [ "$h" != "$ERASED32" ] || return 0
+    img_state=other
+    { [ -n "$h" ] && [ ${#h} -le 8 ] && [ "$h" -gt 8 ] && [ $((h + 148)) -le "$2" ]; } || return 0
+    img_state=partial
+    [ "$(bytes "$1" "$h" 16)" != "$FF16" ] || return 0
+    img_state=other
+    [ "$(u32 "$1" $((h + 4)))" = "$STUB_MAGIC" ] || return 0
+    img_state=partial
+    k=$(u32 "$1" $((h + 24)))
+    [ "$k" != "$ERASED32" ] || return 0
+    img_state=other
+    { [ -n "$k" ] && [ ${#k} -le 8 ] && [ "$k" -ge 148 ] && [ $((h + k)) -le "$2" ]; } || return 0
+    img_state=partial
+    [ "$(bytes "$1" $((h + k - 16)) 16)" != "$FF16" ] || return 0
+    img_state=con-ng img_end=$((h + k))
+}
+
+# blank DEV N: block N is erased (all 0xff).
+blank() { [ "$(dd if="$1" bs=4096 skip=$(($2 * PAGES)) count=$PAGES 2> /dev/null | tee "$TMP/con-flash.blank" | tr -d '\377' | wc -c | tr -d ' ')" = 0 ] && [ "$(size_of "$TMP/con-flash.blank")" = $BLOCK ]; }
+
+test_write() {
+    set -- $(layout "$IMAGE_PART")
+    last=$(($2 / BLOCK - 1))
+    dev=$(guard "$IMAGE_PART" "$2") || die "$dev: nothing written"
+    quiet_services
+    memok || exit 1
+    # The last block that is erased, going down from the end while blocks hold something (an
+    # earlier test's), 16 at most; not below an image that is there.
+    low=1
+    image_state "$dev" "$2"
+    case "$img_state" in
+    con-ng) low=$(((img_end + BLOCK - 1) / BLOCK)) ;;
+    partial) say "the image partition holds the start of an image whose write did not finish; it is left as it is" ;;
+    other) die "the image partition holds an image that is not con-ng's (stock's?), whose end is not known: nothing written" ;;
+    esac
+    [ $low -ge $((last - 15)) ] || low=$((last - 15))
+    b=$last
+    until [ $b -lt $low ] || blank "$dev" $b; do b=$((b - 1)); done
+    rm -f "$TMP/con-flash.blank"
+    [ $b -ge $low ] || die "no erased block past the image among the last 16 of the image partition: nothing written"
+    confirm "This writes 128 KiB of random bytes to an erased block at the end of the image partition (block $b, chip $(hex $(($1 + b * BLOCK)))) and reads them back. Nothing is erased; the next install or update clears it." ||
+        { echo "Nothing was changed."; exit 1; }
+    pat=$TMP/con-flash.pattern
+    head -c $BLOCK /dev/urandom > "$pat" && [ "$(size_of "$pat")" = $BLOCK ] || { rm -f "$pat"; die "the test bytes could not be made: nothing written"; }
+    start_write
+    kerr_mark
+    RETRY_BLOCK=0 # a test hides nothing
+    t0=$(now_cs)
+    dd if="$pat" of="$dev" bs=4096 seek=$((b * PAGES)) count=$PAGES conv=notrunc 2> /dev/null
+    rc=$?
+    t=$(($(now_cs) - t0))
+    same=no
+    [ "$(block "$dev" $b $BLOCK)" != "$(block "$pat" 0 $BLOCK)" ] || same=yes
+    rm -f "$pat"
+    if [ $rc != 0 ] || [ $same = no ]; then
+        [ $rc = 0 ] || err "the write failed after $(secs $t)"
+        [ $same = yes ] || err "block $b does not read back the same"
+        kernel_errors
+        record "flash: test write of block $b FAILED"
+        err "do not install: the write path does not work on this unit"
+        exit 1
+    fi
+    img=$((t * 56 / 100))
+    say "block $b: $BLOCK bytes written in $(secs $t) and read back the same ($((t * 10000 / 4096)) us for each 32-byte buffer; an image of 56 blocks: about $img s, and the erase)"
+    # 218 us a buffer is the data sheet's typical time: about 1 s a block and the overhead.
+    [ $t -lt 1000 ] || err "that is far slower than the chip's data sheet (about 1 s): the write works, but the ready bit is seen late (about 41 s a block: only at the kernel's 10 ms ticks)"
+    record "flash: test write of block $b ok ($(secs $t))"
+}
+
+usage() {
+    show_usage >&2
+    exit 2
+}
+show_usage() { sed -n '3,/^# Each change/p' "$0" | sed -e '/^# Each change/d' -e 's/^# \{0,1\}//'; }
+
+# The rest is the command line; with "--lib" the functions only (tests).
+[ "${1:-}" = --lib ] && return 0 2> /dev/null
+cmd=${1:-}
+[ -n "$cmd" ] || usage
+case "$cmd" in help | -h | --help) show_usage; exit 0 ;; esac
+shift
+off="" sha="" src="" no_restart="" trial="" staged="" unmarked="" reset_ids="" recovery_ids="" noted="" used=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+    -y) yes_all=yes ;;
+    -n) no_restart=yes ;;
+    --trial) trial=yes ;;
+    --staged) staged=yes ;;
+    --off) off=yes ;;
+    --unmarked) unmarked=yes ;; # con-usb settings-to-flash, which writes the mark itself
+    --reset-ids) [ $# -ge 2 ] || usage; reset_ids=$2; shift ;; # con-reset
+    --recovery-ids) [ $# -ge 2 ] || usage; recovery_ids=$2; shift ;; # con-reset
+    --sha256) [ $# -ge 2 ] || usage; sha=$2; shift ;;
+    -*) usage ;;
+    off) if [ "$cmd" = no-way-back ]; then off=yes; else [ -z "$src" ] || usage; src=$1; fi ;;
+    *) [ -z "$src" ] || usage; src=$1 ;;
+    esac
+    shift
+done
+if [ "$ROOT_ONLY" = yes ] && [ "$(id -u)" != 0 ]; then die "only root may run con-flash"; fi
+# ready_lock: the lock, a look at whether the unit can restart (con-power takes the lock itself), and
+# the lock again: whoever came between is seen.
+ready_lock() {
+    lock
+    exec 9>&-
+    can_restart
+    lock
+}
+[ -z "$off" ] || [ "$cmd" = no-way-back ] || usage
+case "$cmd" in
+status) [ -z "$src" ] || usage; do_status ;;
+state) do_state ;;
+drive-needed) [ -z "$src" ] || usage; drive_needed && echo "$why" ;;
+check) [ -f "$src" ] || die "check needs a FILE"; checked "$src" ;;
+stage) lock; key_lock; do_stage ;;
+check-partition)
+    # for S10settings: the device of a con-ng partition guard() accepts; 3 if there is none
+    [ -n "$src" ] || usage
+    guard "$src" 1
+    exit $? ;;
+format-settings) [ -z "$src" ] || usage; lock; format_settings ;;
+install) lock; key_lock; do_install ;;
+test-write) [ -z "$src" ] || usage; lock; test_write ;;
+no-way-back) [ -z "$src$no_restart$trial$staged$sha" ] || usage; allow_no_way_back ;;
+update) ready_lock; key_lock; do_update ;;
+second) lock; key_lock; second ;;
+try-second) [ -z "$src" ] || usage; ready_lock; key_lock; try_second ;;
+use-flash) [ -z "$src" ] || usage; lock; key_lock; use_flash ;;
+confirm-image) lock; key_lock; confirm_image ;;
+proven) [ -z "$src" ] || usage; do_proven ;;
+restore-stock) lock; restore_stock ;;
+*) usage ;;
+esac

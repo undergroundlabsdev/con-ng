@@ -1,91 +1,159 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# Tell the boot loader that this start was a good one, by setting its boot count to 0
-# (the kernel's x15-bootrec driver does the write). U-Boot counts every start and goes back
-# to the other boot bank on the fourth one in a row that nobody confirmed.
+# Tells the boot loader that this start was a good one, by setting its boot count to 0 (the kernel's
+# x15-bootrec driver does the write). U-Boot counts every start and goes to the other boot bank on the
+# fourth one in a row that nobody confirmed. And if the start is not good, it causes those starts: the unit
+# comes back to the other bank by itself.
 #
-# A start is good when the SSH server is running, listening, and greets a connection made
-# to it from here: from there the unit can be reached and repaired. The greeting comes from
-# the program that serves a session, so a listener whose sessions cannot start does not
-# count. The network link and address do not count, so that an unplugged cable does not
-# send the unit back to the stock firmware.
+#   boot-confirm        from S99bootconfirm, in the background: looks until the start is good
+#                       (usr/lib/con-ng/start-watch says what happens when it is not)
+#   boot-confirm now    at a shutdown: confirms the start if it is good at this moment and its image is
+#                       proven, so that quick restarts by hand do not count as failures
 #
-# Prints one line and always exits 0: a problem here must not stop the boot.
-#   boot-confirm: confirmed
-#   boot-confirm: not confirmed: sshd not running | sshd does not answer | no boot record |
-#                                write refused
+# Good: the SSH server greets, the console service answers, the users' accounts are in place, for a minute.
+# The network, the log card, the login servers and the clock do not count.
+#   - The rescue copy in RAM that was asked for: the SSH server alone. It proves nothing about the bank.
+#   - The rescue copy because the bank's system could not be used: never good.
+#   - No card at all: there is nothing to confirm or to go back to.
+#   - U-Boot's fourth start is mixed: the old bank's kernel with the other bank's system. It says nothing about
+#     either, so the unit restarts once more, and then both come from that other bank.
 #
-# The surroundings come from variables so that tests/test_boot_confirm.sh can replace them.
-confirm=${CON_NG_CONFIRM:-/sys/bus/i2c/devices/0-0057/confirm}
-pidfile=${CON_NG_PIDFILE:-/var/run/sshd.pid}
-limit=${CON_NG_CONFIRM_WAIT:-60}
-proc=${CON_NG_PROC:-/proc}
-listening=${CON_NG_LISTENING:-}
-answer_wait=${CON_NG_ANSWER_WAIT:-5}
+# Proven, and the restarts made (MAXTRIES for an image: the starts U-Boot needs): con-bootnote. A restart
+# is made only when it could be noted. U-Boot counts and chooses: nothing here ever writes the bank.
+#
+# boot-confirmed below is the one mark of a confirmed start: con-update and the web page's update ask for it (the
+# count alone proves nothing, "con-update boot" sets it to 0 as well).
+#
+# On the console and in the log:   boot-confirm: confirmed
+#                                  boot-confirm: not confirmed: no boot record | write refused
+# The surroundings come from variables so that tests can replace them.
+WATCH=${CON_NG_START_WATCH:-/usr/lib/con-ng/start-watch}
+RECORD=${CON_NG_BOOT_RECORD:-/sys/bus/i2c/devices/0-0057}
+MODE=${CON_NG_ROOT_MODE:-/dev/con-ng-root-mode}
+NOTE=${CON_NG_BOOTNOTE:-/usr/lib/con-ng/con-bootnote}
+UPDATE=${CON_NG_CON_UPDATE:-/usr/sbin/con-update}
+CMDLINE=${CON_NG_CMDLINE:-/proc/cmdline}
+DEVDIR=${CON_NG_DEVDIR:-/dev}
+TOLD=${CON_NG_NOTE_DIR:-/var/lib/con-ng}/boot-told
+MAXTRIES=4
+. "$WATCH" || exit 0
 
-port_listening() {
-    if [ -n "$listening" ]; then
-        $listening > /dev/null 2>&1
-    else
-        netstat -ltn 2> /dev/null | grep -q ':22[[:space:]]'
-    fi
+mode=$(cat "$MODE" 2> /dev/null)
+bank=2
+! grep -qw 'x15.bank=1' "$CMDLINE" 2> /dev/null || bank=1
+NAME="bank $bank"
+mixed=no first_mixed=no # (a mixed start; the first one of this image, which is no try of it)
+
+note() { "$NOTE" "$@" 2> /dev/null; }
+field() { echo "$kept" | sed -n "s/^$1=//p"; }
+
+check() {
+    if [ "$mode" = ram:requested ]; then looked ssh; return; fi
+    looked
+    [ "$mode" = card ] || lacks r "bank $bank's own system (the rescue copy runs, as it could not be used: ${mode:-unknown})"
+    [ $mixed = no ] || lacks k "bank $bank's own kernel (the boot loader started the other bank's)"
 }
-
-sshd_up() {
-    [ -f "$pidfile" ] || return 1
-    pid=$(cat "$pidfile" 2> /dev/null)
-    case "$pid" in
-    '' | *[!0-9]*) return 1 ;;
+confirm() {
+    if [ ! -e "$RECORD/confirm" ]; then why="no boot record"; return 1; fi
+    if ! ( echo 1 > "$RECORD/confirm" ) 2> /dev/null; then why="write refused"; return 1; fi
+    : > "$CONFIRMED"
+    [ "$mode" != card ] || note good || say "that bank $bank's image had a good start could not be noted"
+}
+proven() { kept=$(note get) && [ "$(field good)" = yes ]; }
+way() {
+    [ "$mode" != ram:requested ] || { why="this is the rescue copy, as asked for"; return 1; }
+    case "$(cat "$RECORD/boot_count" 2> /dev/null)" in
+    [0-9] | [0-9][0-9]*) ;;
+    *) why="the boot loader's record cannot be read, so nothing would count the restarts"; return 1 ;;
     esac
-    [ -d "$proc/$pid" ] && port_listening
-}
-
-# What the server sends first on a connection made from here. BusyBox nc as built for this
-# image takes HOST PORT and no options. A server that accepts the connection and then says
-# nothing must not keep this waiting, so nc is stopped after a few seconds.
-greet() {
-    nc 127.0.0.1 22 < /dev/null 2> /dev/null &
-    nc_pid=$!
-    ( sleep "$answer_wait"; kill "$nc_pid" ) > /dev/null 2>&1 &
-    stopper=$!
-    wait "$nc_pid" 2> /dev/null
-    kill "$stopper" 2> /dev/null
-}
-
-# A working server greets with "SSH-2.0-...".
-answers() {
-    greeting=$(greet | head -c 8)
-    case "$greeting" in
-    SSH-2.0-*) return 0 ;;
-    esac
-    return 1
-}
-
-waited=0
-until sshd_up; do
-    if [ "$waited" -ge "$limit" ]; then
-        echo "boot-confirm: not confirmed: sshd not running"
-        exit 0
+    kept=$(note get) || { why="bank $bank's kernel and system cannot be read"; return 1; }
+    [ "$(field tries)" -lt $MAXTRIES ] || { why="$MAXTRIES restarts have not helped"; return 1; }
+    # (reads the other bank's whole kernel: not at every look)
+    if [ -z "$other_at" ] || [ $((t - other_at)) -ge 600 ]; then
+        other_at=$t
+        other=$("$UPDATE" startable $((3 - bank)) 2>&1 < /dev/null) && other=""
+        # (an update is being written, or con-key is at work: con-power refuses until it has ended)
+        case "$other" in *"another con-update is running"* | *"con-key is at work"*) other="" other_at="" ;; esac
     fi
-    sleep 1
-    waited=$((waited + 1))
-done
+    [ -z "$other" ] || { why="the other bank cannot be started (${other#con-update: })"; return 1; }
+}
+note_try() {
+    if [ $first_mixed = yes ]; then set -- mixed; else set -- try "$lack"; fi
+    note "$@" || { why="the restart cannot be noted, neither on the settings nor on the bank's own partition, and restarts without a count could go on for ever"; return 1; }
+}
+by_force() { return 1; }
+# With the warning: key-form could not look at the other bank, and the stored logins are encrypted.
+given_up() {
+    logins=""
+    { read -r logins && read -r unsure; } 2> /dev/null < "$RUN/key/form"
+    [ "$logins" = sealed ] && [ -n "$unsure" ] || { warned; return; }
+    warned ". The stored logins for other devices are encrypted, and bank $((3 - bank)) may not be able to read them ($unsure); they stay on the card"
+}
 
-tries=0
-until answers; do
-    tries=$((tries + 1))
-    if [ "$tries" -ge 3 ]; then
-        echo "boot-confirm: not confirmed: sshd does not answer"
-        exit 0
-    fi
-    sleep 1
-done
+# banners FILE: the lines in a kernel uImage, compressed with gzip or not, that say which build it is. (One of
+# them is what /proc/version says. The linker leaves a second one there, without its number and
+# time: no such line counts.)
+banners() {
+    case "$(hexdump -v -s 31 -n 1 -e '1/1 "%02x"' "$1" 2> /dev/null)" in 00) unpack=cat ;; 01) unpack="gunzip -c" ;; *) return ;; esac
+    size=$((0x$(hexdump -v -s 12 -n 4 -e '1/1 "%02x"' "$1")))
+    { head -c $((size + 64)) "$1" | tail -c +65 | nice -n 19 $unpack | tr -d '\0' | # (not made line ends: that took five times as long)
+        LC_ALL=C grep -a -F 'Linux version ' | LC_ALL=C sed -n 's/^.*\(Linux version [0-9].* #[0-9]\)/\1/p'; } 2> /dev/null
+}
+# is_mixed: the running kernel is not the one in this bank. Only where both can be told; and not in the
+# rescue copy, which came with the running kernel.
+is_mixed() {
+    [ "$mode" = card ] || return 1
+    if [ "$bank" = 1 ]; then k=sda3; else k=sda6; fi
+    has=$(banners "$DEVDIR/$k")
+    runs=$(cat "$PROC/version" 2> /dev/null)
+    [ -n "$has" ] && [ -n "$runs" ] && ! echo "$has" | grep -qxF "$runs"
+}
 
-if [ ! -e "$confirm" ]; then
-    echo "boot-confirm: not confirmed: no boot record"
-elif { echo 1 > "$confirm"; } 2> /dev/null; then
-    echo "boot-confirm: confirmed"
-else
-    echo "boot-confirm: not confirmed: write refused"
+if [ "${1:-}" = now ]; then
+    [ ! -e "$GIVENUP" ] && [ ! -e "$CONFIRMED" ] && [ ! -e "$RUN/boot-mixed" ] || exit 0
+    case "$mode" in card | ram:requested) ;; *) exit 0 ;; esac
+    check
+    [ -z "$missing" ] || exit 0
+    [ "$mode" = ram:requested ] || proven || exit 0
+    confirm && say confirmed
+    exit 0
 fi
+[ ! -e "$CONFIRMED" ] || exit 0
+mkdir -p "$RUN"
+rm -f "$MARK" "$GIVENUP"
+[ "$mode" != ram:no-card ] || { say "not confirmed: there is no card"; exit 0; }
+other_at=""
+if is_mixed; then
+    mixed=yes
+    : > "$RUN/boot-mixed"
+    # Once for an image, proven or not: the next start has this bank's own kernel. After that, as any bad start.
+    kept=$(note get)
+    if [ "$(field mixed)" = 0 ]; then
+        first_mixed=yes
+        proven() { return 1; }
+        given_up() { alert "the boot loader has gone over to bank $bank: this start has bank $bank's system with the other bank's kernel. The unit restarts once more, for bank $bank's own"; }
+        LIMIT=$SETTLE AGAIN=$SETTLE WARN=0
+        way() {
+            case "$(cat "$RECORD/boot_count" 2> /dev/null)" in [0-9]*) ;; *) why="the boot loader's record cannot be read"; return 1 ;; esac
+        }
+    fi
+fi
+kept=$(note get)
+tried=$(field tries)
+watch "${tried:-0}"
+say confirmed
+
+# After a way back: the bank that was given up, and what was missing there; said once.
+[ "$mode" = card ] || exit 0
+kept=$(note get $((3 - bank))) || exit 0
+[ "$(field good)" = no ] && [ "$(field tries)" != 0 ] || exit 0
+id=$(field seq)-$(field tries)-$((3 - bank))
+[ "$(cat "$TOLD" 2> /dev/null)" != "$id" ] || exit 0
+missing="" l=$(field lack)
+for w in "s the SSH server" "c the console service" "a the users' accounts" "r its own system (the rescue copy ran)" "k its own kernel" "e a service that goes on running"; do
+    case "$l" in *"${w%% *}"*) missing="${missing:+$missing, }${w#* }" ;; esac
+done
+alert "the unit came back to bank $bank by itself: bank $((3 - bank)) did not start well ($(field tries) restarts; missing: ${missing:-not known}). Write a good system there: the update page, or con-update"
+echo "$id" > "$TOLD" 2> /dev/null
+wait
 exit 0

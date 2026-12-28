@@ -2,6 +2,7 @@
 logs/
 __pycache__/
 /out/
+/console-c/build/
 .superpowers/
 # local/: this project's files that are not in git (card images and backups, copies of
 # the stock firmware, the build VM's setup): kept here, never committed.

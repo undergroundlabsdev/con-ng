@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The recovery TFTP store on the log card, as root on the unit:
+#
+#   con-tftp status                     what is set, and how full the store is
+#   con-tftp on|off                     the server
+#   con-tftp listen [eth0] [eth1]       the network sockets it answers on; without one: show them
+#   con-tftp listen off                 on none
+#   con-tftp cap MIB                    the size of the store, 16 to 4096 (256 unless set)
+#   con-tftp slow on|off                be patient with slow boot loaders (on unless set)
+#   con-tftp upload on|off              take TFTP writes
+#   con-tftp sftp on|off                the device account's scp and sftp
+#   con-tftp sftp-password              set that account's password (asked twice)
+#   con-tftp sftp-keys                  its SSH keys, one a line: typed, or < FILE (an empty file: none)
+#   con-tftp sftp-keys off              remove them all
+#   con-tftp list                       the files
+#   con-tftp rm NAME                    delete a file
+#   con-tftp add NAME < FILE            put a file in the store
+#
+# eth0 is the top socket. Everything is off unless set.
+#:
+case "${1:-}" in
+help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;;
+"") sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0" >&2; exit 1 ;;
+esac
+[ -d /var/lib/con-ng/console ] || { echo "con-tftp: the console service's state is not mounted (see the log, tag console)" >&2; exit 1; }
+exec /usr/sbin/con-consoled -state /var/lib/con-ng/console tftp "$@"

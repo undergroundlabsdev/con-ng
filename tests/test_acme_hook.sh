@@ -43,6 +43,9 @@ grep -q 'installed: con-ng.example.lan' "$T/log" || fail "the unit's answer not 
 # Settings given: host, user, port and key file.
 DEPLOY_CONNG_HOST=192.0.2.10 DEPLOY_CONNG_USER=certs DEPLOY_CONNG_PORT=2222 DEPLOY_CONNG_SSH_KEY=/k/id deploy
 grep -q -- '-p 2222 -i /k/id -o IdentitiesOnly=yes certs@192.0.2.10 doas /usr/sbin/con-cert install$' "$T/ssh-args" || fail "ssh with settings: $(cat "$T/ssh-args")"
+# As root (the Opengear, which has no doas): the command itself.
+DEPLOY_CONNG_HOST=192.0.2.11 DEPLOY_CONNG_USER=root DEPLOY_CONNG_PORT= DEPLOY_CONNG_SSH_KEY= deploy
+grep -q -- '-p 22 root@192.0.2.11 /usr/sbin/con-cert install$' "$T/ssh-args" || fail "ssh as root: $(cat "$T/ssh-args")"
 # The unit refuses: the hook fails and says why.
 touch "$T/refuse"; : > "$T/log"
 DEPLOY_CONNG_HOST= DEPLOY_CONNG_USER= DEPLOY_CONNG_PORT= DEPLOY_CONNG_SSH_KEY= deploy; rc=$?

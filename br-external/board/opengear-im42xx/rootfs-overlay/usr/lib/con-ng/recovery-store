@@ -1,0 +1,581 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The recovery file server's store on the Opengear (the SLC's console-sync does this for its
+# log card), as root, in a process of its own: a slow or failing USB drive must not hold up
+# console-sync's loop, which undoes an unconfirmed network change.
+#
+#   recovery-store run    started by console-sync while recovery.json is there and the internal
+#                         drive is in use; ends by itself when the store is off (it leaves the
+#                         settings' stamp in RD/idle) or the drive is let go
+#   recovery-store stop   everything of the store let go: S70console stop, and con-usb when it
+#                         lets the drive go (after it removed BASE/up, so that none is started)
+#   recovery-store wipe   the store's files gone for good (con-reset, after a stop). What cannot
+#                         be emptied now (the drive is away, or fails) is said, 1, and emptied
+#                         before it is next mounted
+#
+#   recovery-store id DRIVE    the id of the store on DRIVE (sda), or nothing
+#   recovery-store forget ID   that store is gone for good (con-usb prepare, once the drive is made
+#                         new): a factory reset does not look for it any more
+#
+# The store is a partition of its own, the third on the drive that con-usb prepare made
+# con-ng's (up to 4 GiB in the space it leaves free): the store can fill neither the port
+# logs' partition nor that of the second image and the settings copies, and nothing of those
+# is under the folder that is served. The drive is touched only while con-usb has it in use
+# (BASE/up, and its two partitions mounted where con-usb mounts them): not prepared, there is
+# no store. The partition is made when the store is first turned on, a file system only where
+# its first 64 KiB were read and are blank (part.c blanks them): a drive that cannot be read is
+# never taken for an empty one. Its size is the settings' cap.
+#
+# On the flash, outside the settings (a factory reset must not lose it): KEEP/recovery-stores,
+# the ids (UUIDs) of the stores used since the last factory reset, and KEEP/recovery-erase,
+# those that one could not empty; "all" there: a reset that did not know which stores were used
+# (the flash's settings could not be read), so every store not noted since is such a one.
+#
+# While it is mounted, every 2 s: the layout (the folder sshd confines the device account to,
+# root's; files/ in it), con-recovery round (what does not belong goes, modes, the activity
+# record's lines, the space used), the TFTP server and the device account's sshd block, both
+# for the chosen sockets' addresses only.
+# The surroundings come from variables so that tests can replace them.
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+PROG=${CON_NG_RECOVERY_PROG:-/usr/libexec/con-ng/con-recovery}
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+KEEP=${CON_NG_KEEP_DIR:-/var/lib/con-ng}
+RUN=${CON_NG_RUN:-/run/con-ng}
+PROC=${CON_NG_PROC:-/proc}
+SYS_BLOCK=${CON_NG_SYS_BLOCK:-/sys/block}
+DEV=${CON_NG_DEV:-/dev}
+MOUNTS=${CON_NG_PROC_MOUNTS:-/proc/mounts}
+SSHD=${CON_NG_SSHD:-/usr/sbin/sshd}
+SSHD_CONFIG=${CON_NG_SSHD_CONFIG:-/etc/ssh/sshd_config}
+SSHD_PID=${CON_NG_SSHD_PID:-/var/run/sshd.pid}
+TICK=${CON_NG_RECOVERY_TICK:-2}
+BASE=$RUN/usb           # con-usb's; $BASE/up: the drive is in use
+SMNT=$BASE/recovery
+RD=$RUN/recovery        # what this script and con-recovery round keep, in RAM
+RCONF=$RUN/sshd-recovery.conf
+RUID=1990               # the device account and its group (con-consoled accounts)
+LABEL=con-ng-recovery
+# The TFTP server's and each transfer's oom_score_adj: they go before a person's session when
+# memory runs out (web_recovery.c gives the web UI's the same). This script is ordinary.
+OOM=500
+P3_START=9445376        # con-recovery part's
+# The device account's logins at once, in all and from one source (an IPv4 address, an IPv6
+# /64), and the memory (KiB) that must be available for one more: each is three processes of sshd
+# (about 2 MB) and may hold a few MB more while the drive is slow; about 17 MB are free on the unit.
+LOGINS=3 LOGINS_EACH=2 LOGIN_FREE=8192
+# As con-usb's: only what this kernel knows.
+FEATURES=none,has_journal,ext_attr,dir_index,filetype,extent,flex_bg,sparse_super,large_file,metadata_csum
+# The device account's block while scp and sftp are off (S50sshd writes the same).
+RCLOSED="Match Group recovery
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    PubkeyAuthentication no
+    MaxSessions 0"
+
+log() { logger -t console "$1"; }
+# say MESSAGE: logged once, until another is said or the store is mounted.
+said=""
+say() { [ "$1" = "$said" ] || { said=$1; log "$1"; }; }
+now() { cut -d. -f1 /proc/uptime; }
+nap() { sleep 0.1 2> /dev/null || sleep 1; }
+
+# settings: R_ENABLED, R_CAP (MiB), R_IFACES, R_SLOW, R_UPLOAD, R_SFTP from con-consoled
+# recovery-env, asked again only when recovery.json looks changed (ls -lni opens nothing). An
+# answer that cannot be had, or a value out of its range, is the store off.
+rstamp=none
+settings() {
+    st=$(ls -lni "$STATE/recovery.json" 2> /dev/null)
+    [ "$st" = "$rstamp" ] && return 0
+    rstamp=$st refused="" failed=""
+    R_ENABLED=0 R_CAP="" R_IFACES="" R_SLOW=0 R_UPLOAD=0 R_SFTP=0
+    if ! "$BIN" -state "$STATE" recovery-env > "$RD/env" 2> "$RD/err" < /dev/null; then
+        log "the recovery store's settings could not be read; it is off: $(head -c 200 "$RD/err")"
+        return 0
+    fi
+    while IFS='=' read -r k v; do
+        v=${v#\"}
+        v=${v%\"}
+        case "$k" in
+        ENABLED) [ "$v" = 1 ] && R_ENABLED=1 ;;
+        CAP_MIB) case "$v" in '' | 0* | *[!0-9]* | ?????*) ;; *) [ "$v" -ge 16 ] && [ "$v" -le 4096 ] && R_CAP=$v ;; esac ;;
+        IFACES)
+            for i in $v; do
+                case "$i" in eth0 | eth1) case " $R_IFACES " in *" $i "*) ;; *) R_IFACES="$R_IFACES $i" ;; esac ;; esac
+            done ;;
+        SLOW) [ "$v" = 1 ] && R_SLOW=1 ;;
+        UPLOAD) [ "$v" = 1 ] && R_UPLOAD=1 ;;
+        SFTP) [ "$v" = 1 ] && R_SFTP=1 ;;
+        esac
+    done < "$RD/env"
+    R_IFACES=${R_IFACES# }
+    if [ "$R_ENABLED" = 1 ] && [ -z "$R_CAP" ]; then
+        log "the recovery store's size is not one of 16 to 4096 MiB: it is off"
+        R_ENABLED=0
+    fi
+    return 0
+}
+
+# ---- the drive ----
+
+# store_dev: the device the store is mounted from; nothing when it is not mounted.
+store_dev() { awk -v m="$SMNT" '$2 == m { d = $1 } END { print d }' "$MOUNTS" 2> /dev/null; }
+# writable: the store is mounted, can be written, and its partition is still there.
+writable() {
+    awk -v m="$SMNT" '$2 == m { o = "," $4 "," } END { exit !index(o, ",rw,") }' "$MOUNTS" 2> /dev/null || return 1
+    p=$(store_dev)
+    p=${p##*/}
+    [ -e "$SYS_BLOCK/${p%3}/$p" ]
+}
+# drive: the internal drive's name (sda), as con-usb has it in use: the one whose first two
+# partitions are mounted as con-usb mounts them (it finds the drive by its place in the unit).
+drive() {
+    [ -e "$BASE/up" ] || return 1
+    awk -v s="$BASE/system" -v l="$BASE/logs" -v dev="$DEV/" '
+        $2 == s { a = $1 }
+        $2 == l { b = $1 }
+        END {
+            d = substr(a, length(dev) + 1)
+            sub(/1$/, "", d)
+            if (d !~ /^sd[a-z]+$/ || a != dev d "1" || b != dev d "2") exit 1
+            print d
+        }' "$MOUNTS" 2> /dev/null
+}
+label() { e2label "$1" 2> /dev/null; }
+uuid() { tune2fs -l "$1" 2> /dev/null | awk '/^Filesystem UUID:/ { print $3 }'; }
+# begins DEVICE: "blank" (its first 64 KiB read, all of them, and nothing in them), "used", or
+# "unreadable".
+begins() {
+    dd if="$1" of="$RD/start" bs=65536 count=1 2> /dev/null
+    a=$(cat "$RD/start" 2> /dev/null | wc -c | tr -d ' ')
+    b=$(cat "$RD/start" 2> /dev/null | tr -d '\000' | wc -c | tr -d ' ')
+    rm -f "$RUN/recovery/start"
+    if [ "$a" != 65536 ]; then echo unreadable
+    elif [ "$b" = 0 ] && [ -z "$(blkid "$1" 2> /dev/null)" ]; then echo blank
+    else echo used; fi
+}
+# blank_out DEVICE: the file system there gone. The files' data stay in the drive until written
+# over; nothing names them any more.
+blank_out() { dd if=/dev/zero of="$1" bs=65536 count=16 conv=notrunc,fsync 2> /dev/null; }
+# keep NAME: KEEP/NAME holds stdin's ids, once each (at most 64, the last), on the flash.
+keep() {
+    (umask 077 && awk 'NF == 1 && !s[$1]++' | tail -n 64 > "$KEEP/$1.new") 2> /dev/null &&
+        mv -f "$KEEP/$1.new" "$KEEP/$1" 2> /dev/null && sync && { [ -s "$KEEP/$1" ] || rm -f "${KEEP:?}/${1:?}"; }
+}
+kept() { [ -n "$2" ] && grep -qxF -- "$2" "$KEEP/$1" 2> /dev/null; } # kept NAME ID
+emptied() { ! kept recovery-erase "$1" || grep -vxF -- "$1" "$KEEP/recovery-erase" | keep recovery-erase; }
+fs_mib() { tune2fs -l "$1" 2> /dev/null | awk -F: '/^Block count:/ { c = $2 } /^Block size:/ { s = $2 } END { print int(c * s / 1048576) }'; }
+
+# store_mount: the partition made, the file system made or brought to the cap, checked and
+# mounted. nosuid and nodev; not noexec: its bin/ holds the device account's shell. 1: not
+# tried again until the settings change or the drive is taken in use again.
+store_mount() {
+    dr=$(drive) || { say "the recovery store is off: the internal USB drive is not in use"; return 1; }
+    if ! why=$("$PROG" part "$DEV/$dr" 2>&1); then
+        say "the recovery store is off: $why"
+        return 1
+    fi
+    d=$DEV/${dr}3
+    i=0
+    until [ -e "$d" ] && [ "$(cat "$SYS_BLOCK/$dr/${dr}3/start" 2> /dev/null)" = $P3_START ]; do
+        [ $i -lt 30 ] || { say "the recovery store is off: its partition did not appear"; return 1; }
+        nap
+        i=$((i + 1))
+    done
+    is=$(begins "$d")
+    if [ "$is" = unreadable ]; then
+        say "the recovery store is off: its partition on the internal USB drive cannot be read"
+        return 1
+    fi
+    l=$(label "$d")
+    id=$(uuid "$d")
+    if [ "$l" = $LABEL ] && { kept recovery-erase "$id" || { kept recovery-erase all && ! kept recovery-stores "$id"; }; }; then
+        if ! blank_out "$d"; then
+            say "the recovery store is off: its files are from before the factory reset, and it could not be emptied"
+            return 1
+        fi
+        emptied "$id"
+        log "the recovery store held files from before the factory reset: emptied"
+        l="" is=blank
+    fi
+    # "con-ng-rec-new": a mke2fs that did not end
+    if [ "$l" = con-ng-rec-new ] || { [ -z "$l" ] && [ "$is" = blank ]; }; then
+        if ! mke2fs -q -F -t ext4 -O "$FEATURES" -b 4096 -I 256 -N 1024 -m 0 -J size=4 \
+            -E root_owner=0:0,nodiscard,lazy_itable_init=0 -L con-ng-rec-new "$d" "${R_CAP}m" > /dev/null 2>&1 ||
+            ! sync || ! e2label "$d" $LABEL 2> /dev/null; then
+            say "the recovery store could not be made on the internal USB drive"
+            return 1
+        fi
+        log "the recovery store was made on the internal USB drive ($R_CAP MiB)"
+    elif [ "$l" != $LABEL ]; then
+        say "the recovery store is off: the drive's third partition holds something that is not con-ng's"
+        return 1
+    fi
+    have=$(fs_mib "$d")
+    if [ "$have" = 0 ]; then
+        say "the recovery store is off: its file system cannot be read"
+        return 1
+    fi
+    if [ "$have" != "$R_CAP" ]; then
+        # -f: resize2fs wants a full check first
+        nice -n 19 e2fsck -f -p "$d" > /dev/null 2>&1
+        if [ $? -lt 4 ] && nice -n 19 resize2fs "$d" "${R_CAP}M" > /dev/null 2>&1; then
+            log "the recovery store was resized from $have to $R_CAP MiB"
+        elif [ "$have" -gt "$R_CAP" ]; then
+            log "the recovery store holds more than the new cap: kept at $have MiB"
+        else
+            log "the recovery store could not be grown: kept at $have MiB"
+        fi
+    fi
+    nice -n 19 e2fsck -p "$d" > /dev/null 2>&1
+    if [ $? -ge 4 ]; then
+        say "the recovery store needs a repair e2fsck could not make: not mounted"
+        return 1
+    fi
+    [ -e "$BASE/up" ] || return 1 # let go meanwhile
+    id=$(uuid "$d")
+    if [ -z "$id" ] || { ! kept recovery-stores "$id" && ! { cat "$KEEP/recovery-stores" 2> /dev/null; echo "$id"; } | keep recovery-stores; }; then
+        # else a factory reset would not know of it
+        say "the recovery store is off: that it is used could not be noted on the flash"
+        return 1
+    fi
+    if [ -L "$SMNT" ] || ! (umask 022 && mkdir -p "$SMNT") ||
+        ! mount -t ext4 -o noatime,nosuid,nodev,errors=remount-ro,commit=30 "$d" "$SMNT" 2> /dev/null; then
+        say "the recovery store does not mount"
+        return 1
+    fi
+    said="" laid="" cap=$R_CAP
+    log "the recovery store is mounted on $SMNT"
+    return 0
+}
+
+# ---- the layout ----
+
+# layout_stamp: what the layout looks like (owners, modes; the files' inodes, sizes, times).
+layout_stamp() {
+    stat -c '%n %F %u %g %a' "$SMNT" "$SMNT/bin" "$SMNT/etc" "$SMNT/files" 2>&1
+    stat -c '%n %F %u %g %a %i %s %Y' "$SMNT/bin/con-recovery-shell" "$SMNT/etc/passwd" "$SMNT/etc/group" 2>&1
+}
+# put NAME TEXT: the store's file NAME holds TEXT, root's, 0644.
+put() {
+    if [ -L "$SMNT/$1" ] || [ "$(cat "$SMNT/$1" 2> /dev/null)" != "$2" ]; then
+        rm -f "${SMNT:?}/${1:?}" "${SMNT:?}/${1:?}.new"
+        printf '%s\n' "$2" > "$SMNT/$1.new" && mv -f "$SMNT/$1.new" "$SMNT/$1"
+    fi
+    chown -h 0:0 "$SMNT/$1" && chmod 644 "$SMNT/$1"
+}
+# layout: as the SLC's: the root, bin/ and etc/ root's (sshd's ChrootDirectory wants that);
+# files/ the device account's and its group's (the service is in it), 2775; the account's shell
+# (con-recovery by its other name) and the two files that name the owners inside.
+laid=""
+layout() {
+    [ -n "$laid" ] && [ "$(layout_stamp)" = "$laid" ] && return 0
+    for k in bin etc files; do
+        if [ -L "$SMNT/$k" ] || { [ -e "$SMNT/$k" ] && [ ! -d "$SMNT/$k" ]; }; then rm -f "${SMNT:?}/${k:?}"; fi
+        mkdir -p "$SMNT/$k" || return 1
+    done
+    chown -h 0:0 "$SMNT" "$SMNT/bin" "$SMNT/etc" && chmod 755 "$SMNT" "$SMNT/bin" "$SMNT/etc" || return 1
+    chown -h "$RUID:$RUID" "$SMNT/files" && chmod 2775 "$SMNT/files" || return 1
+    s=$SMNT/bin/con-recovery-shell
+    if [ -L "$s" ] || ! cmp -s "$PROG" "$s"; then
+        rm -f "${SMNT:?}/bin/con-recovery-shell.new"
+        cp "$PROG" "$s.new" && chmod 755 "$s.new" && mv -f "$s.new" "$s" || return 1
+    fi
+    chown -h 0:0 "$s" && chmod 755 "$s" || return 1
+    put etc/passwd "recovery:x:$RUID:$RUID:recovery TFTP store:/files:/bin/con-recovery-shell" || return 1
+    put etc/group "recovery:x:$RUID:consoled" || return 1
+    laid=$(layout_stamp)
+}
+
+# look [all]: con-recovery round; its lines go into the activity record.
+look() {
+    # shellcheck disable=SC2086 # all, or no word
+    lines=$("$PROG" round "$SMNT/files" "$RD/seen" "$RD/usage" ${1:-} 2> "$RD/err" < /dev/null)
+    rc=$?
+    [ ! -s "$RD/err" ] || logger -t console < "$RD/err"
+    [ -z "$lines" ] || printf '%s\n' "$lines" | "$BIN" -state "$STATE" recovery-record > /dev/null 2>&1 ||
+        log "the recovery store's changes could not be recorded: $lines"
+    return $rc
+}
+
+# ---- TFTP ----
+
+# addrs: the chosen sockets' addresses now (IPv4 and global IPv6), blank between.
+addrs() {
+    for i in $R_IFACES; do ip -o addr show dev "$i" 2> /dev/null; done |
+        awk '{ for (k = 1; k < NF; k++) if ($k == "inet" || ($k == "inet6" && / scope global/)) {
+            a = $(k + 1); sub(/\/.*/, "", a); if (a ~ /^[0-9A-Fa-f.:]+$/) { printf "%s%s", s, a; s = " " } } }'
+}
+# tftp_pid: the server's pid (in $p), if it runs (its command line says so).
+tftp_pid() {
+    p=""
+    read -r p 2> /dev/null < "$RD/tftp.pid"
+    case "$p" in '' | *[!0-9]*) return 1 ;; esac
+    case "$({ tr '\0' ' ' < "$PROC/$p/cmdline"; } 2> /dev/null)" in *"con-recovery tftp "*) return 0 ;; esac
+    return 1
+}
+# tftp_stop: the server ended (a transfer cut off), waited for (3 s at most: its port must be
+# free, and the store let go).
+tftp_stop() {
+    if tftp_pid; then
+        kill "$p" 2> /dev/null
+        i=0
+        while tftp_pid && [ $i -lt 30 ]; do
+            nap
+            i=$((i + 1))
+        done
+        tftp_pid && kill -9 "$p" 2> /dev/null
+    fi
+    rm -f "$RUN/recovery/tftp.pid"
+    tftp_as=""
+}
+# tftp_round: the server on the chosen sockets with the settings' flags; started again when they or
+# the addresses change, or when it ended by itself (every 30 s at most).
+tftp_as="" tftp_at=0
+tftp_round() {
+    if [ -z "$ADDRS" ]; then
+        [ -z "$tftp_as" ] || tftp_stop
+        return 0
+    fi
+    args="-dir $SMNT/files -iface $(echo "$R_IFACES" | tr ' ' ,) -state $STATE -consoled $BIN"
+    [ "$R_UPLOAD" = 1 ] && args="$args -upload"
+    [ "$R_SLOW" = 1 ] && args="$args -slow"
+    if [ "$args $ADDRS" = "$tftp_as" ]; then
+        tftp_pid && return 0
+        [ $(($(now) - tftp_at)) -ge 30 ] || return 0
+        log "the TFTP server had ended: started again ($(head -c 200 "$RD/tftp.err" 2> /dev/null))"
+    fi
+    tftp_stop
+    # shellcheck disable=SC2086 # args is words
+    ( { echo "$OOM" > /proc/self/oom_score_adj; } 2> /dev/null; exec "$PROG" tftp $args > /dev/null 2> "$RD/tftp.err" < /dev/null ) &
+    echo $! > "$RD/tftp.pid"
+    tftp_as="$args $ADDRS"
+    tftp_at=$(now)
+}
+
+# ---- scp and sftp ----
+
+# conf TEXT [check]: the device account's Match block is TEXT; sshd reads it again (HUP) only
+# when it changed. check: sshd -t first; refused, 1.
+conf() {
+    [ -f "$RCONF" ] && [ "$1" = "$(cat "$RCONF" 2> /dev/null)" ] && return 0
+    if ! { printf '%s\n' "$1" > "$RCONF.new" && mv -f "$RCONF.new" "$RCONF"; } 2> /dev/null; then
+        say "$RCONF could not be written"
+        return 1
+    fi
+    if [ -n "${2:-}" ] && ! "$SSHD" -t -f "$SSHD_CONFIG" > /dev/null 2>&1; then
+        say "sshd refused the recovery store's SSH lines: scp and sftp stay closed"
+        return 1
+    fi
+    p=$(head -c 16 "$SSHD_PID" 2> /dev/null)
+    case "$p" in *[!0-9]*) p="" ;; esac
+    # (the number of an sshd that had died may be another program's by now)
+    [ -z "$p" ] || [ "$(cat "$PROC/$p/comm" 2> /dev/null)" != sshd ] || kill -HUP "$p" 2> /dev/null
+    return 0
+}
+# uid_pids: the processes of the device account (real or effective uid).
+uid_pids() {
+    cat "$PROC"/[0-9]*/status 2> /dev/null |
+        awk -v u="$RUID" '/^Pid:/ { p = $2 } /^Uid:/ && ($2 == u || $3 == u) { print p }'
+}
+# sessions NOW: "open STAMP" while scp and sftp are open, else nothing. Closed now, or the
+# settings changed meanwhile (a new password or keys): the account's sessions end.
+open=""
+sessions() {
+    if [ -n "$open" ] && [ "$open" != "$1" ]; then end_sessions; fi
+    open=$1
+}
+end_sessions() {
+    pids=$(uid_pids)
+    [ -n "$pids" ] || return 0
+    # shellcheck disable=SC2086 # numbers
+    kill -KILL $pids 2> /dev/null
+    log "recovery (scp and sftp closed, or their settings changed): $(echo "$pids" | wc -l | tr -d ' ') of their processes ended"
+}
+# ssh_block: scp and sftp on: the device account may log in on the chosen sockets' addresses
+# only, confined to the store, with its password (PAM) or a key; no TTY, no forwarding, one
+# session a connection, which ends after 5 minutes without a byte. pam_slc asks RD/ssh-gate
+# besides (con-ng-pam's recovery.h): by which network sockets it may come in (an address says
+# nothing of that), how many at once, and their score when memory runs out. The closed block below is for every other address (the first value
+# found wins). Lines sshd refused are not tried again until they or the settings change.
+refused=""
+ssh_block() {
+    if [ "$R_SFTP" = 1 ] && [ -n "$ADDRS" ]; then
+        text="ifaces $R_IFACES
+oom $OOM
+most $LOGINS
+each $LOGINS_EACH
+free $LOGIN_FREE"
+        [ "$(cat "$RD/ssh-gate" 2> /dev/null)" = "$text" ] ||
+            { printf '%s\n' "$text" > "$RD/ssh-gate.new" && mv -f "$RD/ssh-gate.new" "$RD/ssh-gate"; }
+        text="Match Group recovery LocalAddress $(echo "$ADDRS" | tr ' ' ,)
+    ChrootDirectory $SMNT
+    DisableForwarding yes
+    PermitTTY no
+    PasswordAuthentication yes
+    PubkeyAuthentication yes
+    X11Forwarding no
+    PermitUserRC no
+    MaxSessions 1
+    ClientAliveInterval 30
+    ClientAliveCountMax 4
+    ChannelTimeout session=300 session:*=300
+    UnusedConnectionTimeout 60
+$RCLOSED"
+        if [ "$text" != "$refused" ]; then
+            if conf "$text" check; then
+                sessions "open $rstamp"
+                return 0
+            fi
+            refused=$text
+        fi
+    fi
+    rm -f "$RUN/recovery/ssh-gate"
+    conf "$RCLOSED"
+    sessions ""
+}
+
+# ---- all of it ----
+
+# let_go: everything of the store, in this order: TFTP ended, the device account's block closed
+# and its sessions ended (they hold the store), the last changes recorded, the store unmounted
+# (lazily if it is still busy: e2fsck and mke2fs refuse a device whose file system lives on).
+# Safe when nothing runs.
+let_go() {
+    tftp_stop
+    rm -f "$RUN/recovery/ssh-gate"
+    conf "$RCLOSED"
+    open=""
+    [ -n "$(store_dev)" ] || { rm -f "$RUN/recovery/usage"; return 0; }
+    end_sessions
+    i=0
+    while [ -n "$(uid_pids)" ] && [ $i -lt 20 ]; do
+        nap
+        i=$((i + 1))
+    done
+    ! writable || look all
+    rm -f "$RUN/recovery/seen" "$RUN/recovery/usage"
+    if ! umount "$SMNT" 2> /dev/null; then
+        umount -l "$SMNT" 2> /dev/null && log "the recovery store was busy: let go when it is no longer used"
+    fi
+    log "the recovery store was unmounted"
+}
+
+# round: 1 when there is nothing more to do here (off, or the drive was let go).
+failed="" cap="" since=""
+taken() { stat -c '%i %y' "$BASE/up" 2> /dev/null; } # which taking in use of the drive this is
+round() {
+    settings
+    if [ "$R_ENABLED" != 1 ]; then
+        echo "$rstamp" > "$RD/idle"
+        return 1
+    fi
+    [ -e "$BASE/up" ] || return 1
+    if [ -n "$failed" ]; then
+        [ "$(taken)" != "$since" ] || return 0
+        failed="" said=""
+    fi
+    if [ -z "$(store_dev)" ]; then
+        since=$(taken)
+        let_go # what a run before left
+        store_mount || { failed=yes; return 0; }
+    elif ! writable; then
+        say "the recovery store cannot be written any more (the drive failed): it is off"
+        let_go
+        failed=yes
+        return 0
+    fi
+    [ "$cap" = "$R_CAP" ] ||
+        say "the recovery store's new size ($R_CAP MiB) takes effect when it is next mounted (con-tftp off, then on)"
+    if ! layout || ! look; then
+        say "the recovery store's folders could not be set up: it is off"
+        let_go
+        failed=yes
+        return 0
+    fi
+    ADDRS=$(addrs)
+    tftp_round
+    ssh_block
+    return 0
+}
+
+loop_pid() { # the running loop's pid in $p
+    p=""
+    read -r p 2> /dev/null < "$RD/pid"
+    case "$p" in '' | *[!0-9]*) return 1 ;; esac
+    [ "$p" != $$ ] || return 1
+    case "$({ tr '\0' ' ' < "$PROC/$p/cmdline"; } 2> /dev/null)" in *"recovery-store run "*) return 0 ;; esac
+    return 1
+}
+
+(umask 022 && mkdir -p "$RD") || exit 1
+case "${1:-}" in
+run)
+    if loop_pid; then exit 0; fi
+    # No trap for a TERM (con-usb's nap says why): "stop" leaves a file, and ends the sleep.
+    rm -f "$RD/pid.stop" "$RD/pid.nap"
+    echo $$ > "$RD/pid"
+    while round && [ ! -e "$RD/pid.stop" ]; do
+        sleep "$TICK" &
+        echo $! > "$RD/pid.nap"
+        [ ! -e "$RD/pid.stop" ] || kill $! 2> /dev/null
+        wait $! 2> /dev/null
+        rm -f "$RD/pid.nap"
+        [ ! -e "$RD/pid.stop" ] || break
+    done
+    let_go
+    rm -f "$RD/pid" "$RD/pid.stop"
+    ;;
+stop)
+    if loop_pid; then
+        : > "$RD/pid.stop"
+        kill "$(cat "$RD/pid.nap" 2> /dev/null)" 2> /dev/null
+        i=0
+        while loop_pid && [ $i -lt 200 ]; do
+            nap
+            i=$((i + 1))
+        done
+        if loop_pid; then kill -9 "$p" 2> /dev/null; fi
+    fi
+    rm -f "$RD/pid" "$RD/pid.stop"
+    let_go
+    ;;
+wipe)
+    # First noted, then done: a power cut or a failing drive leaves the note.
+    had=$(cat "$KEEP/recovery-stores" 2> /dev/null)
+    noted=yes
+    if [ -n "$had" ]; then
+        if { cat "$KEEP/recovery-erase" 2> /dev/null; echo "$had"; } | keep recovery-erase; then rm -f "${KEEP:?}/recovery-stores"; else noted=""; fi
+    fi
+    later="it is emptied before it is used again"
+    [ -n "$noted" ] || later="and that could not be noted on the flash: turn the recovery server on and look"
+    [ -z "$(store_dev)" ] || { echo "the recovery store is still mounted ($later)"; exit 1; }
+    for l in "$SYS_BLOCK"/sd*/sd*3; do
+        [ "$(cat "$l/start" 2> /dev/null)" = $P3_START ] || continue
+        d=$DEV/${l##*/}
+        is=$(begins "$d")
+        n=$(label "$d")
+        # At the store's place, and not to be read or without a name: the store's all the same.
+        case "$n" in
+        "$LABEL" | con-ng-rec-new) ;;
+        "") [ "$is" != blank ] || continue ;;
+        *) continue ;;
+        esac
+        id=$(uuid "$d")
+        blank_out "$d" || { echo "the recovery store on the USB drive could not be erased ($later)"; exit 1; }
+        emptied "$id"
+        [ -z "$id" ] || had=$(echo "$had" | grep -vxF -- "$id")
+    done
+    [ -z "$had" ] || { echo "the USB drive the recovery store is on is not there or cannot be read ($later)"; exit 1; }
+    ;;
+id)
+    [ "$(cat "$SYS_BLOCK/${2:-}/${2:-}3/start" 2> /dev/null)" = $P3_START ] || exit 0
+    [ "$(label "$DEV/${2}3")" != $LABEL ] || uuid "$DEV/${2}3"
+    ;;
+forget)
+    for f in recovery-stores recovery-erase; do
+        ! kept $f "${2:-}" || grep -vxF -- "$2" "$KEEP/$f" | keep $f || exit 1
+    done
+    ;;
+*) echo "usage: recovery-store run|stop|wipe|id DRIVE|forget ID" >&2; exit 2 ;;
+esac
+exit 0

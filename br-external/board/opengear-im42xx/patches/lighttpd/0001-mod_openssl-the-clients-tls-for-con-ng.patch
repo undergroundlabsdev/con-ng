@@ -1,0 +1,131 @@
+mod_openssl: tell the Crypto page's backend the client's TLS
+
+The con-ng console service refuses a choice of TLS groups and ciphers with which
+the browser making it could not connect again. Behind lighttpd it cannot see the
+browser's TLS: for /api/crypto alone, the request header X-Con-Ng-Tls says what
+the connection has and what the client's hello offered. A client's own header of
+that name never reaches the backend.
+
+Local to con-ng; not sent upstream.
+
+--- a/src/mod_openssl.c
++++ b/src/mod_openssl.c
+@@ -247,6 +247,8 @@
+     plugin_cert *ssl_ctx_pc;
+     const array *ech_only_hosts;
+     const array *ech_public_hosts;
++    uint8_t con_ng_groups; /* con-ng: what the client's hello offered, bits of */
++    uint8_t con_ng_suites; /* con_ng_group[] and con_ng_suite[] */
+ } handler_ctx;
+ 
+ 
+@@ -2264,11 +2266,55 @@
+   #endif
+ }
+ 
++/* con-ng: the Crypto page's backend is told the client's TLS, and what its hello
++ * offered, in the request header X-Con-Ng-Tls:
++ *   VERSION GROUP SUITE GROUPS SUITES
++ * (OpenSSL's names; the last two by commas, "-" for none, and of the ones below,
++ * which are all the unit can have). The offer is noted when the hello comes: on a
++ * TLS 1.2 session taken up again OpenSSL keeps neither the groups nor the suites. */
++static const struct { uint16_t id; const char *name; } con_ng_group[] = {
++    { 0x11ed, "SecP384r1MLKEM1024" }, { 0x11eb, "SecP256r1MLKEM768" },
++    { 0x11ec, "X25519MLKEM768" },     { 0x0018, "secp384r1" },
++    { 0x0017, "secp256r1" },          { 0x0019, "secp521r1" }
++}, con_ng_suite[] = {
++    { 0x1302, "TLS_AES_256_GCM_SHA384" }, { 0x1301, "TLS_AES_128_GCM_SHA256" },
++    { 0xc02c, "ECDHE-ECDSA-AES256-GCM-SHA384" },
++    { 0xc030, "ECDHE-RSA-AES256-GCM-SHA384" },
++    { 0xc02b, "ECDHE-ECDSA-AES128-GCM-SHA256" },
++    { 0xc02f, "ECDHE-RSA-AES128-GCM-SHA256" }
++};
++#define CON_NG_N 6 /* of each */
++
++static void
++con_ng_hello (handler_ctx * const hctx, SSL * const ssl)
++{
++    const unsigned char *p;
++    size_t n;
++    hctx->con_ng_groups = hctx->con_ng_suites = 0;
++    if (SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_supported_groups, &p, &n)) {
++        for (size_t i = 2; i + 1 < n; i += 2) { /* (the list's length first) */
++            for (int k = 0; k < CON_NG_N; ++k) {
++                if (con_ng_group[k].id == ((p[i] << 8) | p[i+1]))
++                    hctx->con_ng_groups |= 1u << k;
++            }
++        }
++    }
++    n = SSL_client_hello_get0_ciphers(ssl, &p);
++    for (size_t i = 0; i + 1 < n; i += 2) {
++        for (int k = 0; k < CON_NG_N; ++k) {
++            if (con_ng_suite[k].id == ((p[i] << 8) | p[i+1]))
++                hctx->con_ng_suites |= 1u << k;
++        }
++    }
++}
++
++
+ #ifdef SSL_CLIENT_HELLO_SUCCESS
+ static int
+ mod_openssl_client_hello_cb (SSL *ssl, int *al, void *srv)
+ {
+     handler_ctx *hctx = (handler_ctx *) SSL_get_app_data(ssl);
++    con_ng_hello(hctx, ssl);
+     buffer_copy_string_len(&hctx->r->uri.scheme, CONST_STR_LEN("https"));
+     UNUSED(srv);
+ 
+@@ -5257,6 +5303,44 @@
+ }
+ 
+ 
++/* con-ng: the header (above); whatever a client wrote into it itself is taken out
++ * of every request. */
++static void
++con_ng_tls_header (request_st * const r, const handler_ctx * const hctx)
++{
++    SSL * const ssl = hctx->ssl;
++    http_header_request_unset(r, HTTP_HEADER_OTHER,
++                              CONST_STR_LEN("X-Con-Ng-Tls"));
++    if (!buffer_eq_slen(&r->target, CONST_STR_LEN("/api/crypto"))) return;
++
++    const int nid = (int)SSL_get_negotiated_group(ssl);
++    const char * const group = nid ? SSL_group_to_name(ssl, nid) : NULL;
++    const SSL_CIPHER * const cipher = SSL_get_current_cipher(ssl);
++    buffer * const b = buffer_init();
++    buffer_append_string(b, SSL_get_version(ssl));
++    buffer_append_char(b, ' ');
++    buffer_append_string(b, group ? group : "-");
++    buffer_append_char(b, ' ');
++    buffer_append_string(b, cipher ? SSL_CIPHER_get_name(cipher) : "-");
++    for (int list = 0; list < 2; ++list) {
++        const uint8_t set = list ? hctx->con_ng_suites : hctx->con_ng_groups;
++        char sep = ' ';
++        for (int k = 0; k < CON_NG_N; ++k) {
++            if (!(set & (1u << k))) continue;
++            buffer_append_char(b, sep);
++            buffer_append_string(b, list ? con_ng_suite[k].name
++                                         : con_ng_group[k].name);
++            sep = ',';
++        }
++        if (sep == ' ') buffer_append_string(b, " -");
++    }
++
++    http_header_request_set(r, HTTP_HEADER_OTHER,
++                            CONST_STR_LEN("X-Con-Ng-Tls"), BUF_PTR_LEN(b));
++    buffer_free(b);
++}
++
++
+ REQUEST_FUNC(mod_openssl_handle_uri_raw)
+ {
+     /* mod_openssl must be loaded prior to mod_auth
+@@ -5277,6 +5361,8 @@
+     }
+   #endif
+ 
++    con_ng_tls_header(r, hctx);
++
+     mod_openssl_patch_config(r, &hctx->conf);
+     if (hctx->conf.ssl_verifyclient) {
+         mod_openssl_handle_request_env(r, p);

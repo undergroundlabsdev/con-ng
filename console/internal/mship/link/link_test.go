@@ -553,3 +553,59 @@ func TestReadDBMemory(t *testing.T) {
 		t.Fatalf("ReadDB allocated %d bytes, over %d", n, limit)
 	}
 }
+
+// The control stream's opening line carries what mothership knows of the newer features
+// (can): only when it says something, so that the line stays {"type":"control"} for none; a
+// unit that does not know the field (Accept's decoding takes unknown fields) reads the
+// line as a control stream all the same.
+func TestControlHeaderCan(t *testing.T) {
+	b, err := json.Marshal(Header{Type: "control", Can: CanSystems})
+	if err != nil || string(b) != `{"type":"control","can":"systems"}` {
+		t.Fatalf("control header %s (%v)", b, err)
+	}
+	var old struct { // a unit before it: no can
+		Type string `json:"type"`
+		Kind string `json:"kind,omitempty"`
+	}
+	if err := json.Unmarshal(b, &old); err != nil || old.Type != "control" {
+		t.Fatalf("an older unit's reading: %+v %v", old, err)
+	}
+	for can, want := range map[string]bool{"": false, "systems": true, "x systems": true, "systemsx": false, "x y": false} {
+		if got := Can(can, CanSystems); got != want {
+			t.Errorf("Can(%q): %v", can, got)
+		}
+	}
+
+	_, _, open, accept := sessions(t)
+	got := make(chan Header, 1)
+	go func() {
+		c, h, err := accept()
+		if err == nil {
+			Answer(c, "")
+		}
+		got <- h
+	}()
+	if _, err := open(Header{Type: "control", Can: CanSystems}); err != nil {
+		t.Fatal(err)
+	}
+	if h := <-got; h.Type != "control" || h.Can != "systems" {
+		t.Fatalf("accepted %+v", h)
+	}
+}
+
+// The hello's and the policy message's setting systems is left out when not sent: a hello
+// of a unit that does not send it is the same JSON as before.
+func TestHelloSystemsOmitted(t *testing.T) {
+	b, _ := json.Marshal(Hello{})
+	if strings.Contains(string(b), "systems") {
+		t.Fatalf("hello %s", b)
+	}
+	b, _ = json.Marshal(Msg{Op: "policy"})
+	if strings.Contains(string(b), "systems") {
+		t.Fatalf("policy message %s", b)
+	}
+	b, _ = json.Marshal(Hello{Systems: "none"})
+	if !strings.Contains(string(b), `"systems":"none"`) {
+		t.Fatalf("hello %s", b)
+	}
+}

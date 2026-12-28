@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The unit's network, as root on the unit. The host name, DNS, time and
+# syslog servers and the rollback time are set in the web UI:
+#
+#   con-net show                        the settings, the addresses now, and a change that waits
+#   con-net dhcp eth0|eth1              address by DHCP
+#   con-net static eth0|eth1 ADDRESS/PREFIX [GATEWAY]   a fixed address: 192.0.2.10/24 192.0.2.1
+#   con-net both eth0|eth1 [ADDRESS/PREFIX]   DHCP and a fixed address (alone: the one it has)
+#   con-net off eth0|eth1               the socket off
+#   con-net route                       the static routes
+#   con-net route NETWORK GATEWAY eth0|eth1   one set: 198.51.100.0/24 192.0.2.254 eth0
+#   con-net route NETWORK off           one removed
+#   con-net neighbours                  what is sent (this unit does not listen: too little memory)
+#   con-net lldp|cdp eth0|eth1 on|off   send it on a network socket, every 60 seconds, by which a
+#                                       switch shows this unit in its list of neighbours
+#   con-net send-version on|off         tell the exact version of the software too
+#   con-net confirm                     keep the network change that is on trial; one made a moment ago is waited
+#                                       for until it is applied, up to 20 seconds
+#
+# eth0 is the first socket. A change is undone after the rollback time (2 minutes unless set) unless it
+# is confirmed, here or in the web UI. Kept at once, with no confirm: lldp, cdp, send-version (no LLDP or
+# CDP is sent unless set; the name alone shows it).
+#
+# Shut out? The serial console always works; and eth1 has 192.168.250.1/24 unless that was changed.
+#:
+case "${1:-}" in
+help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;;
+"") sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0" >&2; exit 1 ;;
+esac
+[ -d /var/lib/con-ng/console ] || { echo "con-net: the console service's state is not mounted (see the log, tag console)" >&2; exit 1; }
+exec /usr/sbin/con-consoled -state /var/lib/con-ng/console net "$@"

@@ -1,0 +1,10 @@
+# The kernel source made by `make opengear-kernel-src` (tools/opengear/kernel-tree.sh):
+# SUSE's 5.3.18-150300.59.106.1 source RPM with its series and linux-patches/ applied,
+# packed reproducibly (hash of 2026-12-24, from one run on the build VM);
+# a change to the patches or the script needs a new one. Buildroot finds this file through
+# BR2_GLOBAL_PATCH_DIR (patches/linux/), and checks the tarball against it
+# (BR2_DOWNLOAD_FORCE_CHECK_HASHES).
+# The tarball is made with GNU tar and xz, and its bytes (so this hash) depend on their
+# versions: this one is from the build VM's GNU tar 1.35 and XZ Utils 5.8.1 (Debian 13).
+# Other versions may give another hash for the same tree.
+sha256  0a66ddcca91ba7a42f833e0f2d75ec6d736a913926ea68a9fd7268c2743cfe4e  linux-5.3.18-con-ng-og.tar.xz

@@ -1,0 +1,644 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# eth0 and eth1 joined as bond0, as root: failover or LACP, by the kernel's bonding driver
+# (docs/superpowers/specs/2026-12-25-joined-sockets-design.md says why it is done in this order).
+#
+#   net-join up failover|lacp [start]   joined. eth1 first, while eth0 still carries the network, then
+#                                 eth0. With "start": at the unit's start, both at once, nothing waited for.
+#                                 Joined already (another mode): taken apart first.
+#                                 What fails ends in "down", with the reason in the state.
+#   net-join down                 taken apart, from any half-done state: eth0 back on its settings
+#                                 first, then eth1; the driver out.
+#   net-join check                for console-sync's round: 0 when the network's sockets are free, 1 while an
+#                                 "up", "down" or "test" is at work. One that died, or has taken more than LONG
+#                                 seconds, is ended and the sockets are taken apart.
+#   net-join stop                 whatever is at work is ended, and the sockets are taken apart
+#   net-join test                 failover: each socket used in turn, eth0 first, and the gateway asked for
+#                                 by it. LACP: whether the gateway answers (the socket cannot be chosen).
+#   net-join watch                every 10 s, beside the round. Failover: when the gateway is silent for a
+#                                 minute by eth0, eth1 is tried, and kept only if the KNOWN gateway answers
+#                                 there; eth1 without the known gateway is left as soon as eth0 has a link.
+#                                 LACP: no switch that answers, and no gateway for a minute: taken apart.
+#   net-join known                a person has confirmed a change: the gateway that answers by eth0 is the known
+#                                 one. By eth1 only while none is known.
+#   net-join learn IP MAC SOCKET  a person has said that this device, by this socket, is the router now
+#   net-join state                the state for the service, NAME=VALUE lines (also in $STATEF)
+#
+# The addresses are not its business: $ADDR up|down eth0|eth1|bond0 brings a socket up with its
+# settings or lets them go, "$ADDR renew bond0" lets a DHCP lease go and asks anew, and
+# "$ADDR dynamic bond0" says whether its gateway comes from the network (DHCP, advertisements).
+#
+# A gateway is known by its address AND its MAC address: another network often has a device at the
+# same address. It is learnt from eth0 as it worked before the joining ($TRUST, until the change is
+# confirmed), at a confirmation while eth0 is used ($KNOWN), and from eth0 while nothing is known at all.
+# One that is not known is never made known by itself: it is said, and the unit stays on eth0 or goes
+# back to it. By eth1 it takes a person's word for just that device ("learn").
+#
+# It never sets an address on an open socket: au1000_eth writes the MAC address into the chip only
+# when it is opened. The driver closes a member before it takes it and before it lets it go.
+#
+# No trap here, and no reading while a signal is awaited (BusyBox). The surroundings come from
+# variables so that tests can replace them.
+ADDR=${CON_NG_NET_ADDR:-/usr/lib/con-ng/net-addr}
+IP=${CON_NG_IP:-ip}
+RUN=${CON_NG_RUN:-/run/con-ng}
+SYSNET=${CON_NG_SYSNET:-/sys/class/net}
+V6CONF=${CON_NG_IPV6_CONF:-/proc/sys/net/ipv6/conf}
+PROC=${CON_NG_PROC:-/proc}
+LOGGER=${CON_NG_LOGGER:-logger}
+KNOWN=${CON_NG_JOIN_KNOWN:-/var/lib/con-ng/network.gateway} # "IP MAC" lines, root's, beside the good settings
+TRUST=$RUN/net-join.trust # as $KNOWN, until the unit starts again
+MARKER=${CON_NG_JOINS:-/usr/lib/con-ng/joins-1}             # this board may join its sockets
+LINKWAIT=${CON_NG_JOIN_LINK_WAIT:-10} # s for a link to come
+TREEWAIT=${CON_NG_JOIN_TREE_WAIT:-35} # s more for a switch port with spanning tree
+ASKWAIT=${CON_NG_JOIN_ASK_WAIT:-60}   # s the gateway is asked for by each socket, in "test"
+SILENT=${CON_NG_JOIN_SILENT:-60}      # s without an answer, from the first question on, before eth1 is tried
+PAUSE=${CON_NG_JOIN_PAUSE:-300}       # s between two such tries, doubled up to 8 times that
+TRYWAIT=${CON_NG_JOIN_TRY_WAIT:-20}   # s the known gateway is asked for in such a try
+LONG=${CON_NG_JOIN_LONG:-180}         # s an "up" or "down" may take
+TESTLONG=${CON_NG_JOIN_TEST_LONG:-240} # s a "test" may: with two silent sockets it takes 140, on a fast machine
+
+STATEF=$RUN/net-join.state
+BUSY=$RUN/net-join.busy   # who is at work: "PID UPTIME START [SECONDS]"
+WATCH=$RUN/net-join.watch # watch's memory (watch says what)
+LOCK=$RUN/net-join.lock   # held by "watch" while it runs
+B=$SYSNET/bond0/bonding
+DEV=bond0
+
+now() { read -r up _ < "$PROC/uptime"; now=${up%%.*}; }
+log() { "$LOGGER" -t network "$*" 9>&-; }
+# (What it starts may go on, a DHCP client does: it must not take the lock with it.)
+addr() { "$ADDR" "$@" 9>&-; }
+
+# put NAME VALUE: a line of the state, in place of the one there.
+put() {
+    { grep -v "^$1=" "$STATEF" 2> /dev/null; echo "$1=$2"; } > "$STATEF.new"
+    mv "$STATEF.new" "$STATEF"
+}
+get() { sed -n "s/^$1=//p" "$STATEF" 2> /dev/null; }
+
+# born PID: when that process began (clock ticks; "" for none): a number may have gone to another one since.
+born() { { read -r born < "$PROC/$1/stat"; } 2> /dev/null || { born=""; return 0; }; set -- ${born##*) }; born=${20:-}; }
+# busy [SECONDS]: the mark (it may take SECONDS; else LONG), and then a "watch" that is under way waited for: one that begins later sees the mark.
+busy() {
+    now
+    born $$
+    { echo "$$ $now $born ${1:-}" > "$BUSY.new" && [ -s "$BUSY.new" ] && mv "$BUSY.new" "$BUSY"; } 2> /dev/null ||
+        { log "no room in $RUN: the network sockets are left as they are"; exit 1; }
+    n=0
+    while [ $n -lt 40 ] && ! ( exec 9> "$LOCK"; flock -n 9 ); do sleep 1; n=$((n + 1)); done
+}
+idle() { rm -f "$BUSY"; }
+
+# member IFACE: whether it is one of bond0's. link IFACE: whether the driver sees its link.
+member() { case " $(cat "$B/slaves" 2> /dev/null) " in *" $1 "*) return 0 ;; esac; return 1; }
+link() { [ "$(cat "$SYSNET/$1/bonding_slave/mii_status" 2> /dev/null)" = up ]; }
+active() { cat "$B/active_slave" 2> /dev/null; }
+other() { [ "$1" = eth0 ] && echo eth1 || echo eth0; }
+
+# value NAME VALUE: a value of the driver's written, and read back (a name may be followed by its
+# number: "slow 0"). The driver's defaults are wrong for us, so one that does not hold ends it all.
+value() {
+    { echo "$2" > "$B/$1"; } 2> /dev/null
+    read -r is _ < "$B/$1" 2> /dev/null || is=
+    [ "$is" = "$2" ] || { why="the driver did not take $1 $2 (it has '${is:-}')"; return 1; }
+}
+
+# make MODE: the driver in, bond0 made, with every value said, down and empty.
+make() {
+    case "$1" in failover) mode=active-backup ;; lacp) mode=802.3ad ;; esac
+    [ -e "$SYSNET/bonding_masters" ] || modprobe bonding max_bonds=0 2> /dev/null
+    [ -e "$SYSNET/bonding_masters" ] || { why="the kernel's bonding driver could not be loaded"; return 1; }
+    [ ! -e "$B" ] || { echo -bond0 > "$SYSNET/bonding_masters"; } 2> /dev/null
+    { echo +bond0 > "$SYSNET/bonding_masters"; } 2> /dev/null
+    [ -e "$B" ] || { why="bond0 could not be made"; return 1; }
+    value mode $mode && value miimon 100 && value updelay 0 && value downdelay 0 &&
+        value fail_over_mac none && value num_grat_arp 3 && value min_links 0 || return 1
+    if [ "$1" = lacp ]; then
+        value lacp_rate slow && value xmit_hash_policy layer2+3 || return 1
+    else # (the driver takes no arp_interval with LACP)
+        value arp_interval 0 || return 1
+    fi
+    mac=$(cat "$SYSNET/eth0/address" 2> /dev/null)
+    "$IP" link set bond0 address "$mac" 2> /dev/null
+    [ -n "$mac" ] && [ "$(cat "$SYSNET/bond0/address")" = "$mac" ] || { why="bond0 did not take eth0's MAC address"; return 1; }
+    { echo 1 > "$V6CONF/bond0/disable_ipv6"; } 2> /dev/null
+    return 0
+}
+
+# quiet on|off: while eth1 is in and eth0 still carries the network, both have eth0's MAC address,
+# and one frame out of eth1 would make the switch send eth0's traffic there. No address on bond0 is
+# not enough: Linux answers an ARP question for any of its addresses on any socket.
+quiet() {
+    [ "$1" = on ] && a=off v=1 || a=on v=0
+    "$IP" link set bond0 arp $a 2> /dev/null || { why="ARP on bond0 could not be turned $a"; return 1; }
+    { echo $v > "$V6CONF/bond0/disable_ipv6"; } 2> /dev/null
+    return 0
+}
+
+# take IFACE: into bond0. The kernel takes a socket only when it is down.
+take() {
+    "$IP" link set "$1" down 2> /dev/null
+    { echo "+$1" > "$B/slaves"; } 2> /dev/null
+    member "$1" || { why="$1 could not be made a member of the bond"; return 1; }
+}
+
+# wait_link IFACE SECONDS
+wait_link() {
+    n=0
+    while ! link "$1"; do
+        [ $n -lt "$2" ] || return 1
+        sleep 1
+        n=$((n + 1))
+    done
+}
+
+up() {
+    why=
+    if [ "$2" = start ]; then
+        # Nothing to carry over: both at once, whichever has a link serves (watch leaves eth1 for
+        # eth0 unless the known gateway answers there).
+        addr down eth1
+        addr down eth0
+        make "$1" && "$IP" link set bond0 up && take eth0 && take eth1 && quiet off || return 1
+    else
+        learn
+        addr down eth1
+        make "$1" && quiet on && "$IP" link set bond0 up && take eth1 || return 1
+        ! wait_link eth1 "$LINKWAIT" || sleep "$TREEWAIT"
+        addr down eth0
+        take eth0 && quiet off || return 1
+        # The addresses are asked for by eth0, once it has a link: eth1 may be in another network.
+        [ "$1" != failover ] || ! wait_link eth0 "$LINKWAIT" || use eth0
+    fi
+    addr up bond0
+}
+
+down() {
+    stuck=
+    if [ -e "$B" ]; then
+        addr down bond0
+        quiet on
+        # eth0 first, back on its settings; eth1 may go on without a frame of ours meanwhile.
+        ! member eth0 || { echo -eth0 > "$B/slaves"; } 2> /dev/null
+        ! member eth0 || stuck=yes
+    fi
+    addr up eth0
+    if [ -e "$B" ]; then
+        ! member eth1 || { echo -eth1 > "$B/slaves"; } 2> /dev/null
+        "$IP" link set bond0 down 2> /dev/null
+        { echo -bond0 > "$SYSNET/bonding_masters"; } 2> /dev/null
+    fi
+    [ ! -e "$SYSNET/bonding_masters" ] || rmmod bonding 2> /dev/null
+    # It was not let go before bond0 went, and had no use of its settings.
+    [ -z "$stuck" ] || { addr down eth0; addr up eth0; }
+    addr up eth1
+    rm -f "$WATCH"
+}
+
+# gateways: those the unit has on $DEV now, IPv4's first.
+gateways() {
+    { "$IP" -4 route show; "$IP" -6 route show; } 2> /dev/null | awk -v dev=$DEV '$1 == "default" && $2 == "via" { for (i = 4; i < NF; i++) if ($i == "dev" && $(i + 1) == dev && !was[$3]++) print $3 }'
+}
+fam() { case "$1" in *:*) echo -6 ;; *) echo -4 ;; esac; }
+
+# ask GATEWAY: one packet, so that the kernel looks for its MAC address. (It must answer that; it
+# need not answer a ping.)
+ask() {
+    case "$1" in
+    *:*) ping6 -c 1 -W 1 -I $DEV "$1" ;;
+    *) ping -c 1 -W 1 "$1" ;;
+    esac > /dev/null 2>&1 < /dev/null 9>&- &
+}
+# mac_of GATEWAY: its MAC address in the neighbour table ("" when it has none).
+mac_of() {
+    "$IP" "$(fam "$1")" neigh show dev $DEV 2> /dev/null | awk -v g="$1" '$1 == g {
+        for (i = 2; i < NF; i++) if ($i == "lladdr") print $(i + 1) }'
+}
+# fresh GATEWAY: "MAC AGE" while the kernel holds its entry for good; AGE: the seconds since it was
+# last confirmed (the second of "used 4/12/4"). The kernel does so for up to 45 s.
+fresh() {
+    "$IP" "$(fam "$1")" neigh show dev $DEV 2> /dev/null | awk -v g="$1" '$1 == g && /REACHABLE/ {
+        for (i = 2; i < NF; i++) { if ($i == "lladdr") m = $(i + 1); if ($i == "used") split($(i + 1), t, "/") }
+        if (m != "") print m, t[2] + 0 }'
+}
+# forget: the gateways' entries taken away: an answer from now on is one by the socket in use.
+forget() {
+    for g in $(gateways); do "$IP" "$(fam "$g")" neigh flush dev $DEV to "$g" > /dev/null 2>&1; done
+}
+
+# known "IP MAC": whether that is a known gateway. While nothing is known at all, any is, but not by eth1.
+known() {
+    cat "$KNOWN" "$TRUST" 2> /dev/null | awk -v g="$1" '$0 == g { ok = 1 } END { exit ok ? 0 : NR ? 1 : 3 }'
+    case $? in 0) return 0 ;; 3) [ "$(active)" != eth1 ] ;; *) return 1 ;; esac
+}
+# judged: the gateways that tell which network this is: IPv4's alone once one of those is known. (A
+# router often has fe80::1 and one MAC address in every network it serves.)
+judged() {
+    gateways | awk -v dyn="$(get dynamic)" -v files="$KNOWN $TRUST" '
+        BEGIN { n = split(files, f, " "); for (i = 1; i <= n; i++) while ((getline l < f[i]) > 0) if (l !~ /^[^ ]*:/) v4 = 1 }
+        /:/ { six = six $0 "\n"; next } { print; any = 1 }
+        END { if (!v4 || (!any && dyn != "yes")) printf "%s", six }'
+}
+# trust "IP MAC": known until the unit starts again.
+trust() { grep -qxF "$1" "$TRUST" 2> /dev/null || echo "$1" >> "$TRUST"; }
+
+# hear SECONDS: the gateways asked by the socket in use, anew. 0: a known one answers; 1: only
+# another device does; 2: none. $heard: "IP MAC" of the one that did.
+hear() {
+    heard=
+    now
+    others=0 until=$((now + $1))
+    while :; do
+        forget
+        for g in $(gateways); do ask "$g"; done
+        sleep 2
+        for g in $(judged); do
+            m=$(mac_of "$g")
+            [ -n "$m" ] || continue
+            heard="$g $m"
+            ! known "$heard" || return 0
+            others=$((others + 1))
+        done
+        # (Of two gateways one may answer later; but another device is not waited for long.)
+        now
+        [ "$now" -lt "$until" ] && [ $others -lt 4 ] || break
+    done
+    [ -n "$heard" ] || return 2
+    return 1
+}
+
+# seen: "IP MAC" of each gateway that has answered.
+seen() { for g in $(gateways); do m=$(mac_of "$g"); [ -z "$m" ] || echo "$g $m"; done; }
+
+# learn: the gateway as it answers by eth0 before the sockets are joined.
+learn() {
+    [ ! -e "$B" ] || return 0
+    DEV=eth0
+    rm -f "$TRUST"
+    [ -z "$(gateways)" ] || hear 6
+    seen > "$TRUST"
+    DEV=bond0
+}
+
+use() { { echo "$1" > "$B/active_slave"; } 2> /dev/null; [ "$(active)" = "$1" ]; }
+
+# back: eth0 used again, with what eth0's network gives.
+back() {
+    # Said before eth0 is used: another network's lease may be coming in by eth1 at this moment, and
+    # net-lease would take it for eth0's. (eth0's own, kept all the time, is not let go.)
+    grep -qs "^eth0 " "$RUN/net-lease.bond0" || : > "$RUN/net-lease.again"
+    use eth0 || return 1
+    forget
+    addr renew bond0
+}
+
+# test: each socket's result in the state: "answers IP MAC" (the known gateway), "other IP MAC" (a
+# different device), "silent", "nolink", "links" (no gateway to ask for). eth0 is judged first, with a
+# lease of its own network; eth1 by the gateway eth0 has. eth0 is used after it, but if
+# only eth1 has the known gateway.
+try_both() {
+    good=
+    rm -f "$RUN/net-join.other"
+    for s in eth0 eth1; do
+        put $s trying
+        # (eth0 was opened a moment ago: its link may still be coming.)
+        if ! wait_link $s "$LINKWAIT" || ! use $s; then put $s nolink; continue; fi
+        [ $s = eth1 ] || addr renew bond0
+        if [ -z "$(gateways)" ] && [ "$(get dynamic)" != yes ]; then put $s links; continue; fi
+        hear "$ASKWAIT"
+        case $? in
+        0) put $s "answers $heard"; good="$good $s"; trust "$heard" ;;
+        1)  # A gateway address that is new with these settings: eth0 says whose it is.
+            if [ $s = eth0 ] && ! cat "$KNOWN" "$TRUST" 2> /dev/null | awk -v g="${heard% *}" '$1 == g { is = 1 } END { exit !is }'; then
+                put eth0 "answers $heard"; good=" eth0"; trust "$heard"
+            else
+                put $s "other $heard"
+                [ $s = eth0 ] || seen > "$RUN/net-join.other"
+            fi ;;
+        *) put $s silent ;;
+        esac
+    done
+    [ "$good" = " eth1" ] || ! link eth0 || back
+}
+
+# foreign IP MAC BY: said once, until a known one answers again.
+foreign() {
+    [ "$(get foreign)" != "$*" ] || return 0
+    put foreign "$*"
+    log "a device answers by $3 at the gateway's address $1 that is not the known gateway ($2)"
+}
+
+# look: what the socket in use says of the gateway, in $is: good, foreign, links (none to ask for),
+# waiting, or silent: SILENT seconds after the first question that got no answer ($since).
+look() {
+    gs=$(judged)
+    if [ -z "$gs" ] && [ "$(get dynamic)" != yes ]; then is=links; return 0; fi
+    is= here=
+    for g in $gs; do
+        m=$(fresh "$g")
+        if [ -z "$m" ]; then
+            ask "$g"
+        elif known "$g ${m% *}"; then
+            is=good here="$g ${m% *}" since=-
+            return 0
+        else
+            is=foreign here="$g ${m% *}"
+        fi
+    done
+    [ -z "$is" ] || { since=-; return 0; }
+    [ "$since" != - ] || since=$now
+    is=waiting
+    [ $((now - since)) -lt "$SILENT" ] || is=silent
+}
+
+# watch: once a round. $WATCH: the uptime of the first question without an answer ("-": none), the
+# uptime before which eth1 is not tried again, the pause after that, the socket the last round judged (not the
+# one in use by now: a cable may have gone meanwhile, and its answers are not the other one's), and
+# since when eth0 has had its link ("-": it has none), and the uptime of that round.
+watch() {
+    now
+    a=$(active)
+    since=- next=0 pause=$PAUSE by=- link0=- last=0
+    [ ! -s "$WATCH" ] || read -r since next pause by link0 last < "$WATCH"
+    [ $((now - ${last:-0})) -lt 45 ] || since=- # (no rounds in between: nobody was asked)
+    # A cable that is away may come back in another network: that socket is not tried any more.
+    for s in eth0 eth1; do link $s || [ "$(get $s)" = nolink ] || put $s nolink; done
+    if ! link eth0; then link0=-; elif [ "$link0" = - ]; then link0=$now; fi
+    [ -n "$a" ] || { echo "- $next $pause - $link0 $now" > "$WATCH"; return 0; } # no cable
+    # Another socket than last time (a cable): what was heard was heard by that one.
+    [ "$by" = "$a" ] || { forget; since=-; put watch ""; }
+    look
+    case "$is" in
+    good)
+        [ "$(get "$a")" = "answers $here" ] || put "$a" "answers $here"
+        put watch "answers $a"
+        [ -z "$(get foreign)$(get learnt)" ] || { put foreign ""; put learnt ""; }
+        # Nothing known: learnt from eth0 (known() takes none by eth1 then).
+        [ -s "$KNOWN" ] || trust "$here"
+        # Quiet for as long as the longest pause: the next trouble starts with the short one.
+        [ "$now" -lt $((next + PAUSE * 8)) ] || pause=$PAUSE ;;
+    foreign)
+        # shellcheck disable=SC2086
+        foreign $here "$a"
+        [ "$(get "$a")" = "other $here" ] || put "$a" "other $here"
+        put watch "other $a" ;;
+    silent) put "$a" silent; put watch "silent $a" ;;
+    links) put watch links ;;
+    esac
+    case "$a $is" in
+    "eth0 silent")
+        if [ "$now" -ge "$next" ] && link eth1 && use eth1; then
+            log "the gateway has not answered by eth0 for $((now - since)) s: eth1 is tried"
+            next=$((now + pause))
+            pause=$((pause * 2))
+            [ "$pause" -le $((PAUSE * 8)) ] || pause=$((PAUSE * 8))
+            hear "$TRYWAIT"
+            case $? in
+            0)
+                log "the gateway answers by eth1: it is used"
+                put eth1 "answers $heard"
+                put watch "changed eth1"
+                a=eth1 since=- ;;
+            *)
+                if [ -n "$heard" ]; then put eth1 "other $heard"; else put eth1 silent; fi
+                log "the known gateway does not answer by eth1 either${heard:+ (another device does: $heard)}: back to eth0"
+                back ;;
+            esac
+        fi ;;
+    "eth1 foreign" | "eth1 silent" | "eth1 waiting" | "eth1 links")
+        case "$is $(get watch)" in "waiting other "* | "waiting silent "*) is=foreign ;; esac
+        # Left as soon as eth0 has a link, if it is not the known gateway's network: another device answers (or
+        # did in the last round), or there is no lease. Silent: after a minute, or in the next round if it has not answered there since
+        # eth1 is used. No gateway to ask for: once eth0's link is steady.
+        if [ "$link0" != - ] && { [ $is = foreign ] || [ $is = silent ] || { [ $is = waiting ] && [ -z "$gs" ]; } ||
+            { [ $is = waiting ] && [ $((now - since)) -ge 8 ] && [ -z "$(get watch)" ]; } ||
+            { [ $is = links ] && [ $((now - link0)) -ge "$TREEWAIT" ]; }; } && back; then
+            log "eth0 has a link, and by eth1 $(case $is in links) echo "no gateway is known" ;; *) echo "the known gateway does not answer" ;; esac): eth0 is used"
+            a=eth0 since=-
+        fi ;;
+    esac
+    now # (a try takes a while)
+    echo "$since $next $pause $a $link0 $now" > "$WATCH"
+}
+
+partner() { awk '/^[ \t]*Partner Mac Address:/ { print $4; exit }' "$PROC/net/bonding/bond0" 2> /dev/null; }
+
+# lacp_test, lacp_watch: "gateway" in the state: "answers IP MAC", "other IP MAC", "silent" or "links".
+lacp_test() {
+    if [ -z "$(gateways)" ] && [ "$(get dynamic)" != yes ]; then put gateway links; return 0; fi
+    hear "$ASKWAIT"
+    case $? in 0) put gateway "answers $heard" ;; 1) put gateway "other $heard" ;; *) put gateway silent ;; esac
+}
+# No switch that answers by LACP and no known gateway for a minute (without a gateway to ask for,
+# three): each socket is a group of its own then, and the driver may use the one in another network
+# for good. Taken apart: eth0 alone is reachable. With a switch that answers it is not our fault.
+lacp_watch() {
+    now
+    since=- none=- last=0
+    [ ! -s "$WATCH" ] || read -r since none last < "$WATCH"
+    [ $((now - ${last:-0})) -lt 45 ] || since=- none=-
+    look
+    case "$is" in
+    good)
+        put gateway "answers $here"
+        [ -z "$(get foreign)$(get learnt)" ] || { put foreign ""; put learnt ""; } ;;
+    foreign)
+        # shellcheck disable=SC2086
+        foreign $here bond0
+        put gateway "other $here" ;;
+    waiting) ;;
+    *) put gateway "$is" ;;
+    esac
+    case "$(partner)" in '' | 00:00:00:00:00:00) [ "$none" != - ] || none=$now ;; *) none=- ;; esac
+    if [ "$none" != - ]; then
+        case "$is" in silent | foreign) wait=$SILENT ;; links) wait=$((SILENT * 3)) ;; *) wait="" ;; esac
+        if [ -n "$wait" ] && [ $((now - none)) -ge "$wait" ]; then
+            why="the switch does not answer by LACP, and the gateway is not reached"
+            log "eth0 and eth1 are taken out of the bond: $why. eth0 is used alone"
+            exec 9>&-
+            "$0" down
+            put mode lacp
+            put result "failed $why"
+            : > "$RUN/net-join.undone" # (console-sync does the rest: IPv6, the routes, eth1's DHCP server)
+            return 0
+        fi
+    fi
+    echo "$since $none $now" > "$WATCH"
+}
+
+# virtual MAC: an address of a virtual router (VRRP, HSRP, GLBP), which several routers may share or take turns with.
+virtual() { case "$1" in 00:00:5e:00:0[12]:* | 00:00:0c:07:ac:* | 00:00:0c:9f:f?:* | 00:05:73:a0:0?:* | 00:07:b4:*) ;; *) return 1 ;; esac; }
+
+# alone: a "test" that is at work and a "watch" under way are waited for, and none begins meanwhile. 1: the
+# sockets are not joined any more.
+alone() {
+    n=0
+    while [ -e "$BUSY" ] && [ $n -lt 300 ]; do sleep 1; n=$((n + 1)); done
+    exec 9> "$LOCK"
+    n=0
+    while ! flock -n 9 && [ $n -lt 40 ]; do sleep 1; n=$((n + 1)); done
+    [ -e "$B" ]
+}
+
+# own: whether what is heard now comes from eth0's network, as far as one can tell: not while eth1 is used, nor with
+# LACP while no switch answers (each socket is a group of its own then).
+own() {
+    [ "$mode" != "active-backup 1" ] || { [ "$(active)" != eth1 ]; return; }
+    case "$(partner)" in '' | 00:00:00:00:00:00) return 1 ;; esac
+}
+
+# keep: a change is confirmed: the gateways that answer now are the known ones. But one that is known already is
+# not replaced by what answers by eth1: a confirmation of another change (a new host name) does not
+# say that eth1's network is the right one. That takes a word of its own ("learn").
+keep() {
+    if [ -s "$KNOWN" ] || [ -s "$TRUST" ]; then
+        ! own || { hear 10; seen > "$KNOWN.new"; }
+        if ! own; then
+            cat "$KNOWN" "$TRUST" 2> /dev/null | sort -u > "$KNOWN.new" && mv "$KNOWN.new" "$KNOWN" && rm -f "$TRUST"
+            return 0
+        fi
+    else
+        hear 10
+        seen > "$KNOWN.new"
+    fi
+    settle
+}
+
+# anew IP MAC SOCKET: a person says that this device, by this socket, is the router now. Only if it is so still.
+anew() {
+    a=$(active)
+    case "$1" in '' | *[!0-9a-f:.]*) why="no such address" ;; *)
+        case "$2" in '' | *[!0-9a-f:]*) why="no such address" ;; *)
+            if [ "${a:-bond0}" != "$3" ]; then
+                why="$3 is not in use now"
+            elif ! gateways | grep -qxF "$1"; then
+                why="$1 is not the gateway"
+            else
+                hear 10
+                seen > "$KNOWN.new"
+                why="it does not answer there now"
+                if [ "$(active)" = "$a" ] && grep -qxF "$1 $2" "$KNOWN.new"; then why=; fi
+            fi ;;
+        esac ;;
+    esac
+    if [ -n "$why" ]; then
+        rm -f "$KNOWN.new"
+        put learnt "no $why"
+        log "the router was not learnt anew: $why"
+        return 1
+    fi
+    settle
+    put learnt ""
+    log "the router is learnt anew, as asked for: $1 is $2, by $3"
+}
+
+# settle: $KNOWN.new, the gateways that answer, made the known ones. What is known goes only when another is
+# learnt in its place: one that is silent just now stays, and so does a second virtual address of the same virtual
+# router (GLBP gives several; or eth1's test saw it). One that is no gateway of the unit now (no lease, say) goes only
+# when another of its kind is known: IPv6's alone tells nothing of IPv4's (see "judged"). Nothing heard: all stays.
+# (Nothing else here takes $KNOWN away: con-reset does, and console-sync when a change to sockets apart is confirmed.)
+settle() {
+    now_="$(gateways | tr '\n' ' ')" heard_="" full=""
+    [ ! -s "$KNOWN.new" ] || heard_=yes
+    cat "$KNOWN" "$TRUST" 2> /dev/null | sort -u > "$RUN/net-join.were"
+    for f in were other; do
+        [ ! -s "$RUN/net-join.$f" ] || while read -r g m; do
+            case " $now_" in *" $g "*) ;; *) continue ;; esac
+            was=$(awk -v g="$g" '$1 == g { print $2; exit }' "$KNOWN.new")
+            if [ -z "$was" ]; then [ $f = were ] || continue
+            elif [ "$was" = "$m" ] || ! virtual "$was" || ! virtual "$m"; then continue
+            fi
+            grep -qxF "$g $m" "$KNOWN.new" || echo "$g $m" >> "$KNOWN.new" || full=yes
+        done < "$RUN/net-join.$f"
+    done
+    kinds=" $(awk '{ print ($1 ~ /:/ ? 6 : 4) }' "$KNOWN.new" | sort -u | tr '\n' ' ')"
+    while read -r g m; do
+        case "$g" in *:*) k=6 ;; *) k=4 ;; esac
+        case "$kinds" in *" $k "*) ;; *) echo "$g $m" >> "$KNOWN.new" || full=yes ;; esac
+    done < "$RUN/net-join.were"
+    rm -f "$RUN/net-join.were"
+    if [ -s "$KNOWN.new" ] && [ -z "$full" ]; then
+        mv "$KNOWN.new" "$KNOWN" && rm -f "$TRUST"
+        [ -z "$heard_" ] || put foreign ""
+    else
+        rm -f "$KNOWN.new" # (nothing known and nothing heard, or no room to write)
+    fi
+}
+
+# state: what the service shows, with what the kernel says now.
+state() {
+    cat "$STATEF" 2> /dev/null
+    [ -e "$B" ] || { echo "joined=no"; return; }
+    echo "joined=yes"
+    echo "active=$(active)"
+    for s in eth0 eth1; do link $s && echo "link.$s=up" || echo "link.$s=down"; done
+    # LACP: whether a switch answers, on both in one group.
+    awk '/^[ \t]*Partner Mac Address:/ && !p { p = $4 } /^Slave Interface:/ { s = 1 } s && /^Aggregator ID:/ { n++; if (!(($3) in id)) { id[$3]; k++ } }
+        END { if (p != "") print "partner=" (p == "00:00:00:00:00:00" ? "no" : p) "\ngroup=" (n == 2 && k == 1 ? "both" : "apart") }' "$PROC/net/bonding/bond0" 2> /dev/null
+}
+
+# working: whether the one at work ($pid, begun at $start) is still that process. end_it: it is killed.
+working() { born "$pid"; [ -n "$born" ] && [ "$born" = "$start" ]; }
+end_it() { ! working || kill -9 "$pid"; }
+
+mode=$(cat "$B/mode" 2> /dev/null) # "active-backup 1", "802.3ad 4", "" while they are apart
+[ -d "$RUN" ] || mkdir -p "$RUN"
+case "${1:-} ${2:-}" in
+'up failover' | 'up lacp')
+    [ -e "$MARKER" ] || { echo "net-join: this unit does not bond its sockets" >&2; exit 3; }
+    busy
+    { echo "mode=$2"; ! addr dynamic bond0 || echo "dynamic=yes"; } > "$STATEF"
+    [ ! -e "$B" ] || down
+    rm -f "$WATCH"
+    if up "$2" "${3:-}"; then
+        put result ok
+        log "eth0 and eth1 are bonded ($2)"
+        idle
+        exit 0
+    fi
+    down
+    put result "failed $why"
+    log "eth0 and eth1 could not be bonded: $why. eth0 is used alone"
+    idle
+    exit 1 ;;
+'down ')
+    busy
+    down
+    rm -f "$STATEF" "$TRUST" "$RUN/net-join.other"
+    idle ;;
+'check ')
+    [ -e "$BUSY" ] || exit 0
+    pid="" at=0 start="" may="" # (an empty mark: it could not be written, and nobody is known to be at work)
+    read -r pid at start may < "$BUSY"
+    now
+    if working && [ $((now - at)) -lt "${may:-$LONG}" ]; then exit 1; fi
+    end_it
+    log "bonding eth0 and eth1 did not come to an end: they are taken out of the bond"
+    "$0" down
+    put result "failed it did not come to an end" ;;
+'stop ')
+    ! read -r pid at start may 2> /dev/null < "$BUSY" || end_it
+    "$0" down ;;
+'test ')
+    [ -n "$mode" ] || exit 0
+    busy "$TESTLONG"
+    if [ "$mode" = "active-backup 1" ]; then try_both; else lacp_test; fi
+    idle ;;
+'watch ')
+    [ -n "$mode" ] && [ ! -e "$BUSY" ] || exit 0
+    exec 9> "$LOCK"
+    flock -n 9 && [ ! -e "$BUSY" ] || exit 0
+    if [ "$mode" = "active-backup 1" ]; then watch; else lacp_watch; fi ;;
+'known ')
+    [ -n "$mode" ] || exit 0
+    # eth0's, as it answered before the joining, at once: a restart may come before the rest is done.
+    [ -s "$KNOWN" ] || [ ! -s "$TRUST" ] || { cp "$TRUST" "$KNOWN.new" && mv "$KNOWN.new" "$KNOWN"; }
+    ! alone || keep ;;
+'learn '*)
+    [ -n "$mode" ] && [ $# = 4 ] || exit 2
+    ! alone || anew "$2" "$3" "$4" ;;
+'state ') state ;;
+*) echo "usage: net-join up failover|lacp [start] | down | check | stop | test | watch | known | learn IP MAC SOCKET | state" >&2; exit 2 ;;
+esac
+exit 0

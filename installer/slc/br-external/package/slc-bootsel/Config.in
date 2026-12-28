@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config BR2_PACKAGE_SLC_BOOTSEL
+	bool "slc-bootsel"
+	help
+	  The stock patch's bank switch: writes the boot record's bank
+	  and count (EEPROM 0x57, bytes 56 to 63) and nothing else.
+	  Built static, into the images directory.

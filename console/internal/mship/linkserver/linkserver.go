@@ -19,6 +19,7 @@ package linkserver
 
 import (
 	"bufio"
+	uev "con-ng/console/internal/events"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -26,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -47,6 +49,7 @@ import (
 	"con-ng/console/internal/mship/tags"
 	"con-ng/console/internal/mship/tlsprofile"
 	"con-ng/console/internal/mship/unitdb"
+	"con-ng/console/internal/portlabel"
 	"con-ng/console/internal/refusal"
 )
 
@@ -101,14 +104,22 @@ type Server struct {
 	// link server opens each such unit's events stream from the store's cursor and hands it
 	// what comes. Nil means no events stream is opened.
 	Events EventStore
+	// SawEvent, if set, is told each event a unit sent once Events has it.
+	SawEvent func(device string, e uev.Event)
 	// EventsReopen is the wait before an events stream that ended (while the link lives) is
 	// opened again; zero means 5 s.
 	EventsReopen time.Duration
 	// Own, if set, makes mothership's own events from the link's doings: a unit offline
 	// more than 5 minutes, refusals running high, failed enrolments.
 	Own *ownevents.Monitor
+	// Updated, if set, takes what a unit says of an update (the message update-state).
+	Updated func(deviceID string, u link.Update)
 
-	lim limiter
+	// Users turns on the users for units (users.go): mothership then says that it knows them.
+	Users bool
+
+	users usersLooks
+	lim   limiter
 
 	tagsMu sync.Mutex // held while the tag database is built: once, for every link
 	tags   *builtTags // the tag database last built
@@ -128,12 +139,15 @@ type liveLink struct {
 	mu       sync.Mutex
 	sess     *yamux.Session        // nil until ready
 	can      map[string]bool       // the hello's can
+	takes    bool                  // the hello has takes: it knows updates from mothership
 	dbHash   string                // the hello's db_hash: the content hash of the database the unit holds
 	tagsHash string                // the hello's tags_hash: the same of its tag database
 	send     func(link.Msg) error  // a message on the control stream
 	nextID   int                   // the last request's id
 	waiting  map[int]chan link.Msg // the requests awaiting their answer, by id
 	ended    bool                  // the link is ending: no more requests
+
+	users usersSaid // what the unit said of the users (users.go)
 }
 
 // ready makes the link carry requests and port streams.
@@ -141,7 +155,7 @@ func (l *liveLink) ready(sess *yamux.Session, h *link.Hello, send func(link.Msg)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.sess, l.send, l.waiting = sess, send, map[int]chan link.Msg{}
-	l.dbHash, l.tagsHash = h.DBHash, h.TagsHash
+	l.dbHash, l.tagsHash, l.takes = h.DBHash, h.TagsHash, h.Takes != ""
 	l.can = map[string]bool{}
 	for _, c := range h.Can {
 		l.can[c] = true
@@ -157,6 +171,17 @@ func (l *liveLink) end() {
 		close(ch)
 		delete(l.waiting, id)
 	}
+}
+
+// setCan takes the words a unit says now (registry.WithWords).
+func (l *liveLink) setCan(words []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := map[string]bool{}
+	for _, w := range registry.WithWords(slices.Collect(maps.Keys(l.can)), words) {
+		now[w] = true
+	}
+	l.can = now
 }
 
 // answered gives an answer from the unit to the request waiting for it, if one is.
@@ -340,7 +365,7 @@ func (s *Server) enrol(tc *tls.Conn, peer string) {
 	rep.Cert, err = s.Reg.Enrol(req, time.Now())
 	if err != nil {
 		s.logf("link: %s: enrolment of %q: %v", peer, req.Name, err)
-		rep.Error = "enrolment failed: mothership error"
+		rep.Error = "join failed: mothership error"
 		if errors.Is(err, registry.ErrEnrolRefused) {
 			rep.Error = err.Error()
 			s.enrolFailed(req.Name, peer)
@@ -368,7 +393,7 @@ func (s *Server) enrolFailed(name, peer string) {
 			}
 		})
 	}
-	s.Own.EnrolFailed(id, fmt.Sprintf("enrolment of %q from %s refused: wrong, used or expired join code", refusal.Clip(name), srckey.Of(peer)))
+	s.Own.EnrolFailed(id, fmt.Sprintf("join of %q from %s refused: wrong, used or expired join code", refusal.Clip(name), srckey.Of(peer)))
 }
 
 // serveLink runs an authorised unit's link until it ends.
@@ -383,7 +408,10 @@ func (s *Server) serveLink(tc *tls.Conn, nc net.Conn, cert *x509.Certificate, de
 		return
 	}
 	defer sess.Close()
-	ctl, err := link.Open(sess, link.Header{Type: "control"})
+	// The control stream's line says mothership knows systems: a unit that knows them too
+	// then tells its setting systems, and offers its systems (a unit before them reads the
+	// line as before).
+	ctl, err := link.Open(sess, link.Header{Type: "control", Can: link.CanSystems + " " + link.CanUSB + s.usersWord()})
 	if err != nil {
 		s.logf("link: unit %s: control stream: %v", deviceID, err)
 		return
@@ -405,6 +433,13 @@ func (s *Server) serveLink(tc *tls.Conn, nc net.Conn, cert *x509.Certificate, de
 	if m.Op != "hello" || m.Hello == nil {
 		s.logf("link: unit %s: first message %q, not a hello", deviceID, m.Op)
 		return
+	}
+	// A unit that offers systems says its setting systems in its hello; one no version
+	// gives is taken as none.
+	unitSystems := m.Hello.Systems != ""
+	if unitSystems && mpolicy.ValidSystems(m.Hello.Systems) != nil {
+		s.logf("link: unit %s: setting systems %q is not one: taken as none", deviceID, refusal.Clip(m.Hello.Systems))
+		m.Hello.Systems = "none"
 	}
 	s.Reg.SetOnline(deviceID, l.conn, peer, *m.Hello, time.Now())
 	s.Own.Online(deviceID)
@@ -500,6 +535,12 @@ func (s *Server) serveLink(tc *tls.Conn, nc net.Conn, cert *x509.Certificate, de
 				s.Reg.SetHealth(deviceID, l.conn, *m.Health, time.Now())
 			}
 		case "renew":
+			// As with a health report: a certificate withdrawn, or replaced as the device
+			// joined again, gets no new one through a link still open.
+			if _, err := s.Reg.Authorize(cert); err != nil {
+				s.logf("link: unit %s: certificate no longer accepted: %v", deviceID, err)
+				return
+			}
 			reply := link.Msg{ID: m.ID, Op: "cert"}
 			der, err := s.Reg.Renew(deviceID, m.CSR, s.now()) // at most one an hour, by Now
 			switch {
@@ -528,6 +569,17 @@ func (s *Server) serveLink(tc *tls.Conn, nc net.Conn, cert *x509.Certificate, de
 			}
 			s.Reg.SetPolicy(deviceID, l.conn, m.Policy)
 			s.logf("link: unit %s: policy for mothership: %s", deviceID, p)
+			// The setting systems, from a unit that offers systems; one no version gives
+			// is taken as none.
+			if unitSystems && m.Systems != "" {
+				sys := m.Systems
+				if mpolicy.ValidSystems(sys) != nil {
+					s.logf("link: unit %s: setting systems %q is not one: taken as none", deviceID, refusal.Clip(sys))
+					sys = "none"
+				}
+				s.Reg.SetSystems(deviceID, l.conn, sys)
+				s.logf("link: unit %s: setting systems for mothership: %s", deviceID, sys)
+			}
 		case "set-port-tags":
 			// One of the unit's own ports, for its user who may manage the port there (the
 			// unit checked); the device is the link's, whatever the message says. A device
@@ -549,7 +601,18 @@ func (s *Server) serveLink(tc *tls.Conn, nc net.Conn, cert *x509.Certificate, de
 				s.logf("link: unit %s: set-port-tags reply: %v", deviceID, err)
 				return
 			}
-		case "ports", "port-settings", "port-set", "disconnect", "findspeed", "ack":
+		case "can":
+			// A switch of the unit was turned on or off.
+			s.Reg.SetCan(deviceID, l.conn, m.Can)
+			l.setCan(m.Can)
+		case link.OpUsersKey:
+			s.takeUsersKey(l, m)
+		case "update-state":
+			if s.Updated != nil && m.Update != nil {
+				s.Updated(deviceID, *m.Update)
+			}
+		case "ports", "port-settings", "port-set", "disconnect", "findspeed", "ack", "restart",
+			"update", "update-start", "update-drop", "update-ask":
 			// The answer to one of mothership's requests (Control).
 			l.answered(m)
 		default:
@@ -627,6 +690,9 @@ var (
 	openTimeout      = 15 * time.Second
 	controlTimeout   = 15 * time.Second
 	findSpeedTimeout = 70 * time.Second
+	restartTimeout   = 45 * time.Second // the unit waits 30 s for its own answer
+	updateTimeout    = 2 * time.Minute  // the unit looks at its own system, and drops an older image
+	stepTimeout      = 5 * time.Minute  // an IM4248 reads two images whole
 )
 
 // linkOf is the device's current link, once its hello is taken.
@@ -674,7 +740,7 @@ func (s *Server) OpenPort(deviceID string, h link.PortHeader) (net.Conn, error) 
 	select {
 	case o := <-got:
 		if o.err != nil {
-			return nil, fmt.Errorf("port %d: %w", h.Port, o.err)
+			return nil, fmt.Errorf("%s: %w", portlabel.Called(h.Port), o.err) // "port 3", "NET-A"
 		}
 		return o.c, nil
 	case <-t.C:
@@ -683,7 +749,7 @@ func (s *Server) OpenPort(deviceID string, h link.PortHeader) (net.Conn, error) 
 				o.c.Close()
 			}
 		}()
-		return nil, fmt.Errorf("port %d: the unit did not answer in time", h.Port)
+		return nil, fmt.Errorf("%s: the unit did not answer in time", portlabel.Called(h.Port))
 	}
 }
 
@@ -691,7 +757,9 @@ func (s *Server) OpenPort(deviceID string, h link.PortHeader) (net.Conn, error) 
 // or ack; see link.Msg) to the device on its current link and gives the unit's answer: its
 // refusal is the answer's Error. The error is mothership's: no link, a unit whose version
 // does not offer the op (ErrNotOffered: ports needs "port" in the hello's can, the others
-// "manage"), no answer in time or the link ended. The request's ID is Control's own.
+// "manage", restart and update their own words; update-ask and update-drop, which start nothing,
+// only a unit that knows updates), no answer in time or the link ended. The request's ID is
+// Control's own.
 func (s *Server) Control(deviceID string, req link.Msg) (link.Msg, error) {
 	l, err := s.linkOf(deviceID)
 	if err != nil {
@@ -703,8 +771,15 @@ func (s *Server) Control(deviceID string, req link.Msg) (link.Msg, error) {
 		return link.Msg{}, ErrTooLong
 	}
 	need := "manage"
-	if req.Op == "ports" {
+	switch req.Op {
+	case "ports":
 		need = "port"
+	case "restart":
+		need = link.CanRestart
+	case "update", "update-start":
+		need = link.CanUpdate
+	case "update-drop", "update-ask":
+		need = ""
 	}
 	ch := make(chan link.Msg, 1)
 	l.mu.Lock()
@@ -712,7 +787,7 @@ func (s *Server) Control(deviceID string, req link.Msg) (link.Msg, error) {
 	case l.ended:
 		l.mu.Unlock()
 		return link.Msg{}, ErrNoLink
-	case !l.can[need]:
+	case need != "" && !l.can[need], need == "" && !l.takes:
 		l.mu.Unlock()
 		return link.Msg{}, ErrNotOffered
 	}
@@ -736,8 +811,15 @@ func (s *Server) Control(deviceID string, req link.Msg) (link.Msg, error) {
 		return link.Msg{}, fmt.Errorf("the link failed: %w", err)
 	}
 	wait := controlTimeout
-	if req.Op == "findspeed" {
+	switch req.Op {
+	case "findspeed":
 		wait = findSpeedTimeout
+	case "restart":
+		wait = restartTimeout
+	case "update":
+		wait = updateTimeout
+	case "update-start":
+		wait = stepTimeout
 	}
 	t := time.NewTimer(wait)
 	defer t.Stop()
@@ -840,6 +922,8 @@ func (s *Server) push(deviceID string, l *liveLink, send func(link.Msg) error, d
 	unitDoc := &document{kind: link.DBKindUnit, what: "database", held: dbHash}
 	defer tagDoc.stop()
 	defer unitDoc.stop()
+	people := s.usersFor(deviceID, l, o)
+	defer people.stop()
 	for first := true; ; first = false {
 		changed := s.DB.Changed() // taken before the builds, so no change is missed
 		var db link.UnitDB
@@ -857,23 +941,34 @@ func (s *Server) push(deviceID string, l *liveLink, send func(link.Msg) error, d
 		}
 		unit := fmt.Sprintf("link: unit %s (%s): ", name, deviceID)
 		ended, err := s.offer(o, unitDoc, unit, db.Version, db.ContentHash, first,
-			func() (link.SignedDB, error) { return unitdb.Sign(s.CA, db) })
+			func() ([]byte, error) { return dbLine(unitdb.Sign(s.CA, db)) })
 		if ended || err != nil {
 			return err
 		}
 		ended, err = s.offer(o, tagDoc, unit, tags.version, tags.hash, first,
-			func() (link.SignedDB, error) { return tags.signed, tags.err })
+			func() ([]byte, error) { return dbLine(tags.signed, tags.err) })
 		if ended || err != nil {
 			return err
 		}
-		select {
-		case <-changed:
-		case <-tagDoc.retryC():
-			tagDoc.retry, tagDoc.due = nil, true
-		case <-unitDoc.retryC():
-			unitDoc.retry, unitDoc.due = nil, true
-		case <-done:
-			return nil
+		for again := true; again; {
+			if ended, err = people.step(unit); ended || err != nil {
+				return err
+			}
+			again = false
+			select {
+			case <-changed:
+				people.changed()
+			case <-people.said(): // the users alone: the documents above are not built anew
+				again = true
+			case <-people.timer():
+				again = true
+			case <-tagDoc.retryC():
+				tagDoc.retry, tagDoc.due = nil, true
+			case <-unitDoc.retryC():
+				unitDoc.retry, unitDoc.due = nil, true
+			case <-done:
+				return nil
+			}
 		}
 	}
 }
@@ -926,6 +1021,10 @@ type document struct {
 	backoff time.Duration
 	retry   *time.Timer // the wait before it is sent again, if one is under way
 	due     bool        // that wait has ended
+	until   time.Time   // when it ends
+	why     string      // the copy last sent was not taken: why
+
+	final func(reason string) bool // which refusals are of the document itself; nil: finalRefusal
 }
 
 func (d *document) retryC() <-chan time.Time {
@@ -953,11 +1052,11 @@ type offering struct {
 	stall, retryMin, retryMax time.Duration
 }
 
-// offer sends d's copy of the content hash given, signed by sign, if the unit does not
+// offer sends d's copy of the content hash given, the line that sign makes, if the unit does not
 // hold it and it was not sent already (or its wait has ended), as push says. unit starts
 // its log lines. It gives true when the link has ended, or the error that should end it.
 func (s *Server) offer(o offering, d *document, unit string, version uint64, hash string, first bool,
-	sign func() (link.SignedDB, error)) (bool, error) {
+	sign func() ([]byte, error)) (bool, error) {
 	who := fmt.Sprintf("%s%s version %d", unit, d.what, version)
 	// "" (a document that cannot be encoded, which signing then says) never matches
 	needed := hash == "" || hash != d.held
@@ -985,17 +1084,24 @@ func (s *Server) offer(o offering, d *document, unit string, version uint64, has
 	later := func(why string) {
 		d.backoff = min(max(2*d.backoff, o.retryMin), o.retryMax)
 		s.logf("%s %s; tried again in %v", who, why, d.backoff)
-		d.retry = time.NewTimer(d.backoff)
+		d.retry, d.until, d.why = time.NewTimer(d.backoff), time.Now().Add(d.backoff), why
 	}
-	sdb, err := sign()
+	final := finalRefusal
+	if d.final != nil {
+		final = d.final
+	}
+	line, err := sign()
 	switch {
+	case errors.Is(err, errNotNow):
+		d.forget()
+		return false, nil
 	case errors.Is(err, unitdb.ErrTooLarge):
 		s.logf("%s not sent: %v", who, err)
 		return false, nil
 	case err != nil:
 		return false, err
 	}
-	err = sendDB(o.sess, d.kind, sdb, o.stall)
+	err = sendDB(o.sess, d.kind, line, o.stall)
 	var refused *link.RefusedError
 	switch {
 	case err == nil:
@@ -1005,8 +1111,9 @@ func (s *Server) offer(o offering, d *document, unit string, version uint64, has
 		return true, nil
 	case errors.As(err, &refused) && refused.Reason == link.Busy:
 		later("not taken: the unit is taking another database")
-	case errors.As(err, &refused) && finalRefusal(refused.Reason):
+	case errors.As(err, &refused) && final(refused.Reason):
 		s.logf("%s refused: %s", who, refused.Reason)
+		d.why = "refused: " + refused.Reason
 	case errors.As(err, &refused):
 		later("refused: " + refused.Reason)
 	default:
@@ -1084,21 +1191,29 @@ func durationOr(d, def time.Duration) time.Duration {
 	return def
 }
 
-// sendDB sends sdb on a new db stream of sess, of the kind given, and gives the unit's
+// dbLine is the line of a signed document.
+func dbLine(sdb link.SignedDB, err error) ([]byte, error) {
+	if err != nil {
+		return nil, err
+	}
+	if len(sdb.DB) > link.MaxUnitDB {
+		return nil, unitdb.ErrTooLarge
+	}
+	return link.EncodeDB(sdb), nil
+}
+
+// sendDB sends a document's line on a new db stream of sess, of the kind given, and gives the unit's
 // answer: nil for ok, a *link.RefusedError with its reason, or why the stream failed. It
 // is written in pieces, each of which the unit must take some of within stall; once all is
 // written, the unit has 3 stalls to answer (up to a window of it may still be under way).
 // The stream alone fails; the link is left as it is.
-func sendDB(sess *yamux.Session, kind string, sdb link.SignedDB, stall time.Duration) error {
-	if len(sdb.DB) > link.MaxUnitDB {
-		return link.ErrDBTooLarge
-	}
+func sendDB(sess *yamux.Session, kind string, line []byte, stall time.Duration) error {
 	c, err := link.Open(sess, link.Header{Type: "db", Kind: kind})
 	if err != nil {
 		return err
 	}
 	defer c.Close()
-	line := append(link.EncodeDB(sdb), '\n')
+	line = append(line, '\n')
 	for off := 0; off < len(line); off += dbPiece {
 		c.SetWriteDeadline(time.Now().Add(stall))
 		if _, err := c.Write(line[off:min(off+dbPiece, len(line))]); err != nil {

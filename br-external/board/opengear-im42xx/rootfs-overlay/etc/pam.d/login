@@ -1,0 +1,13 @@
+# The serial console's login (BusyBox login uses PAM whenever linux-pam is there, and then
+# leaves /etc/securetty to PAM): root and the other administrators with their own password
+# (ordinary users' shell refuses a login), root only on the terminal /etc/securetty names. A
+# password that must still be changed, the factory's among them, is not in /etc/shadow, so it
+# does not work here. The unit's own passwords decide, never a login server: this is the way in
+# when the network is down. With every password lost: the rear Erase button (con-reset).
+auth     required pam_securetty.so noconsole
+# pam_con_console only tells the console service, for the activity record: it decides nothing.
+auth     optional pam_con_console.so
+auth     required pam_unix.so
+account  required pam_unix.so
+session  required pam_unix.so
+session  optional pam_con_console.so

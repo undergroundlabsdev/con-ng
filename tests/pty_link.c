@@ -43,6 +43,9 @@ int main(int argc, char **argv)
 			if (n == at && !strcmp(mode, "close")) {
 				if (write(fd, out, o) < 0)
 					return 1;
+				/* held: the terminal's name must not become another program's */
+				if (open(ptsname(fd), O_RDWR | O_NOCTTY) < 0)
+					return 1;
 				close(fd);
 				pause();
 			}

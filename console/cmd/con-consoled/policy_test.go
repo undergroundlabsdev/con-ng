@@ -4,11 +4,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/pem"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"con-ng/console/internal/audit"
 	"con-ng/console/internal/mpolicy"
 )
 
@@ -122,5 +125,60 @@ func TestPolicyCommandNeedsRoot(t *testing.T) {
 	var msg bytes.Buffer
 	if err := command(cfg, []string{"policy"}, nil, &msg); err != nil || !strings.Contains(msg.String(), "damaged") {
 		t.Errorf("a directory in the file's place: %v, %q", err, msg.String())
+	}
+}
+
+// A change of the policy by command is in the activity record, as one in the web UI is; a look at it,
+// or one that is refused, is not.
+func TestPolicyCommandIsRecorded(t *testing.T) {
+	cfg := config{state: t.TempDir()}
+	log := func() string { s, _ := audit.Tail(filepath.Join(cfg.state, "audit.log"), 9, ""); return s }
+	t.Setenv("DOAS_USER", "")
+	policyCommand(cfg, nil, io.Discard)
+	if err := policyCommand(cfg, []string{"ports", "all"}, io.Discard); err == nil || log() != "" {
+		t.Errorf("no change: %v, %q", err, log())
+	}
+	if err := policyCommand(cfg, []string{"ports", "watch"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if s := log(); !strings.HasSuffix(s, " root - mothership policy: ports watch, shell (default), updates (default), restore (default), admin (default) (con-mothership)\n") {
+		t.Errorf("set by root: %q", s)
+	}
+	t.Setenv("DOAS_USER", "alice")
+	policyCommand(cfg, []string{"ports", "default"}, io.Discard)
+	if s := log(); strings.Count(s, "\n") != 2 || !strings.Contains(s, " alice - mothership policy: ports (default), ") {
+		t.Errorf("unset by alice: %q", s)
+	}
+}
+
+// The switch for the USB consoles: for units with USB alone, and for the mothership joined.
+func TestPolicyUSB(t *testing.T) {
+	dir := t.TempDir()
+	os.Chmod(dir, 0o700)
+	with, without := config{state: dir, root: modelRoot(t, "49")}, config{state: dir, root: modelRoot(t, "16")}
+	var msg bytes.Buffer
+	run := func(cfg config, args ...string) error {
+		msg.Reset()
+		return command(cfg, append([]string{"policy"}, args...), nil, &msg)
+	}
+	if err := run(with, "usb", "on"); err == nil {
+		t.Error("turned on for nobody")
+	}
+	os.WriteFile(filepath.Join(dir, "mothership.json"), []byte("{}"), 0o600)
+	os.WriteFile(filepath.Join(dir, "mothership-ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("ca")}), 0o600)
+	if err := run(without, "usb", "on"); err == nil || !strings.Contains(err.Error(), "no USB consoles") {
+		t.Errorf("without USB: %v", err)
+	}
+	if run(without); strings.Contains(msg.String(), "usb") {
+		t.Errorf("without USB: %s", msg.String())
+	}
+	if err := run(with, "usb", "on"); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := mpolicy.USB.Load(dir); !on || err != nil {
+		t.Errorf("%v %v", on, err)
+	}
+	if run(with); !strings.Contains(msg.String(), "usb on (mothership may see and open this unit's USB consoles, as far as ports allows)") {
+		t.Errorf("shown: %s", msg.String())
 	}
 }

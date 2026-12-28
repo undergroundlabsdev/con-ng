@@ -1,0 +1,468 @@
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":-1,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	2999	there is no system -1: systems are 101 (NET-A) to 116 (NET-P)
+{"n":0,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3000	there is no system 0: systems are 101 (NET-A) to 116 (NET-P)
+{"n":1,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3001	there is no system 1: systems are 101 (NET-A) to 116 (NET-P)
+{"n":48,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3048	there is no system 48: systems are 101 (NET-A) to 116 (NET-P)
+{"n":100,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3100	there is no system 100: systems are 101 (NET-A) to 116 (NET-P)
+{"n":116,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3116	ok
+{"n":117,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3117	there is no system 117: systems are 101 (NET-A) to 116 (NET-P)
+{"n":101,"name":"","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the system's name: 1 to 32 letters, digits, '.', '-' and '_' (not "")
+{"n":101,"name":"a","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"a b","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the system's name: 1 to 32 letters, digits, '.', '-' and '_' (not "a b")
+{"n":101,"name":"é","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the system's name: 1 to 32 letters, digits, '.', '-' and '_' (not "é")
+{"n":101,"name":"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the system's name: 1 to 32 letters, digits, '.', '-' and '_' (not "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn")
+{"n":101,"name":"a.b-c_D9","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"a\n","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the system's name: 1 to 32 letters, digits, '.', '-' and '_' (not "a\n")
+{"n":101,"name":"\u003cx\u003e","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the system's name: 1 to 32 letters, digits, '.', '-' and '_' (not "<x>")
+{"n":101,"name":"sw","host":"","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "" is not an address or a host name
+{"n":101,"name":"sw","host":"a","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"a.b.","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":".","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "." is not an address or a host name
+{"n":101,"name":"sw","host":"a..b","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "a..b" is not an address or a host name
+{"n":101,"name":"sw","host":"-a","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "-a" is not an address or a host name
+{"n":101,"name":"sw","host":"a-","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "a-" is not an address or a host name
+{"n":101,"name":"sw","host":"a.-b","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "a.-b" is not an address or a host name
+{"n":101,"name":"sw","host":"1.2.3","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "1.2.3" is not an address or a host name
+{"n":101,"name":"sw","host":"1.2.3.4","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"1.2.3.4.","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "1.2.3.4." is not an address or a host name
+{"n":101,"name":"sw","host":"a.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "a.1" is not an address or a host name
+{"n":101,"name":"sw","host":"1.a","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"::1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"fe80::1%eth0","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "fe80::1%eth0" is not an address or a host name
+{"n":101,"name":"sw","host":"2001:db8::1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"[::1]","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "[::1]" is not an address or a host name
+{"n":101,"name":"sw","host":"a_b","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "a_b" is not an address or a host name
+{"n":101,"name":"sw","host":"a b","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "a b" is not an address or a host name
+{"n":101,"name":"sw","host":"-oProxyCommand=x","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "-oProxyCommand=x" is not an address or a host name
+{"n":101,"name":"sw","host":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" is not an address or a host name
+{"n":101,"name":"sw","host":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" is not an address or a host name
+{"n":101,"name":"sw","host":"host.example.com","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"é.example","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "é.example" is not an address or a host name
+{"n":101,"name":"sw","host":"01.2.3.4","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "01.2.3.4" is not an address or a host name
+{"n":101,"name":"sw","host":"256.1.1.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "256.1.1.1" is not an address or a host name
+{"n":101,"name":"sw","host":"::ffff:1.2.3.4","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"99999999999","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"1.99999999999999999999","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"a/b","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "a/b" is not an address or a host name
+{"n":101,"name":"sw","host":"a:22","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	the host "a:22" is not an address or a host name
+{"n":101,"name":"sw","host":"0x10","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":-1,"username":"admin","ssh_off":false,"algorithms":{}}	3101	TCP port -1: 1 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"ssh_port":-1,"algorithms":{}}	-1	TCP port -1: 1 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":0,"username":"admin","ssh_off":false,"algorithms":{}}	3101	TCP port 0: 1 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":1,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"ssh_port":1,"algorithms":{}}	1	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":65535,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"ssh_port":65535,"algorithms":{}}	65535	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":65536,"username":"admin","ssh_off":false,"algorithms":{}}	3101	TCP port 65536: 1 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"ssh_port":65536,"algorithms":{}}	65536	TCP port 65536: 1 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"ssh_port":22,"algorithms":{}}	22	TCP port 22 is the unit's own SSH
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"ssh_port":443,"algorithms":{}}	443	TCP port 443 is the web UI
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"ssh_port":80,"algorithms":{}}	80	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"ssh_port":3101,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":true,"ssh_port":99,"algorithms":{}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{}}	3101	the user name is needed
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"-l","ssh_off":false,"algorithms":{}}	3101	the user name may not start with "-" or hold spaces, "%" or ":"
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"a b","ssh_off":false,"algorithms":{}}	3101	the user name may not start with "-" or hold spaces, "%" or ":"
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"a%h","ssh_off":false,"algorithms":{}}	3101	the user name may not start with "-" or hold spaces, "%" or ":"
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"a:b","ssh_off":false,"algorithms":{}}	3101	the user name may not start with "-" or hold spaces, "%" or ":"
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"a\tb","ssh_off":false,"algorithms":{}}	3101	the user name may not start with "-" or hold spaces, "%" or ":"
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"a b","ssh_off":false,"algorithms":{}}	3101	the user name may not start with "-" or hold spaces, "%" or ":"
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"é","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"\u0001","ssh_off":false,"algorithms":{}}	3101	the user name "\x01": at most 64 characters, none of them a control character
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"a","ssh_off":false,"algorithms":{}}	3101	the user name "a\x7f": at most 64 characters, none of them a control character
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"a\u0000b","ssh_off":false,"algorithms":{}}	3101	the user name "a\x00b": at most 64 characters, none of them a control character
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu","ssh_off":false,"algorithms":{}}	3101	the user name "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu": at most 64 characters, none of them a control character
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"DOMAIN\\user","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"u@h","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"\"q\"","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"idle_min":-1,"algorithms":{}}	3101	idle time -1 minutes: 0 (never) to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"idle_min":1,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"idle_min":1440,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"idle_min":1441,"algorithms":{}}	3101	idle time 1441 minutes: 0 (never) to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"idle_min":100000,"algorithms":{}}	3101	idle time 100000 minutes: 0 (never) to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"alerts":["x"],"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"alerts":[""],"algorithms":{}}	3101	a text to alert on is 1 to 64 characters: ""
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"alerts":["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],"algorithms":{}}	3101	a text to alert on is 1 to 64 characters: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"alerts":["a\nb"],"algorithms":{}}	3101	a text to alert on holds a control character: "a\nb"
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"alerts":["","","","","","","","","","","","","","","","",""],"algorithms":{}}	3101	at most 16 texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"log_off":true,"idle_min":5,"alerts":["\u003cb\u003e","ok"],"algorithms":{},"key":"k"}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"kex":["nope"]}}	3101	"nope" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"kex":["chacha20-poly1305@openssh.com"]}}	3101	ChaCha20 is not offered
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"kex":["aes128-ctr"]}}	3101	"aes128-ctr" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"kex":["aes128-ctr","aes128-ctr"]}}	3101	"aes128-ctr" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"kex":["hmac-md5"]}}	3101	"hmac-md5" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"kex":["ssh-rsa","ssh-ed25519"]}}	3101	"ssh-rsa" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"kex":["ssh-dss"]}}	3101	"ssh-dss" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"kex":["diffie-hellman-group1-sha1"]}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"kex":["ssh-ed25519-cert-v01@openssh.com"]}}	3101	"ssh-ed25519-cert-v01@openssh.com" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"kex":[""]}}	3101	"" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"kex":["mlkem768x25519-sha256"]}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"ciphers":["nope"]}}	3101	"nope" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"ciphers":["chacha20-poly1305@openssh.com"]}}	3101	ChaCha20 is not offered
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"ciphers":["aes128-ctr"]}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"ciphers":["aes128-ctr","aes128-ctr"]}}	3101	"aes128-ctr" is chosen twice
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"ciphers":["hmac-md5"]}}	3101	"hmac-md5" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"ciphers":["ssh-rsa","ssh-ed25519"]}}	3101	"ssh-rsa" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"ciphers":["ssh-dss"]}}	3101	"ssh-dss" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"ciphers":["diffie-hellman-group1-sha1"]}}	3101	"diffie-hellman-group1-sha1" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"ciphers":["ssh-ed25519-cert-v01@openssh.com"]}}	3101	"ssh-ed25519-cert-v01@openssh.com" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"ciphers":[""]}}	3101	"" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"ciphers":["mlkem768x25519-sha256"]}}	3101	"mlkem768x25519-sha256" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"macs":["nope"]}}	3101	"nope" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"macs":["chacha20-poly1305@openssh.com"]}}	3101	ChaCha20 is not offered
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"macs":["aes128-ctr"]}}	3101	"aes128-ctr" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"macs":["aes128-ctr","aes128-ctr"]}}	3101	"aes128-ctr" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"macs":["hmac-md5"]}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"macs":["ssh-rsa","ssh-ed25519"]}}	3101	"ssh-rsa" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"macs":["ssh-dss"]}}	3101	"ssh-dss" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"macs":["diffie-hellman-group1-sha1"]}}	3101	"diffie-hellman-group1-sha1" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"macs":["ssh-ed25519-cert-v01@openssh.com"]}}	3101	"ssh-ed25519-cert-v01@openssh.com" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"macs":[""]}}	3101	"" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"macs":["mlkem768x25519-sha256"]}}	3101	"mlkem768x25519-sha256" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"hostkeys":["nope"]}}	3101	"nope" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"hostkeys":["chacha20-poly1305@openssh.com"]}}	3101	ChaCha20 is not offered
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"hostkeys":["aes128-ctr"]}}	3101	"aes128-ctr" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"hostkeys":["aes128-ctr","aes128-ctr"]}}	3101	"aes128-ctr" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"hostkeys":["hmac-md5"]}}	3101	"hmac-md5" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"hostkeys":["ssh-rsa","ssh-ed25519"]}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"hostkeys":["ssh-dss"]}}	3101	"ssh-dss" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"hostkeys":["diffie-hellman-group1-sha1"]}}	3101	"diffie-hellman-group1-sha1" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"hostkeys":["ssh-ed25519-cert-v01@openssh.com"]}}	3101	"ssh-ed25519-cert-v01@openssh.com" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"hostkeys":[""]}}	3101	"" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{"hostkeys":["mlkem768x25519-sha256"]}}	3101	"mlkem768x25519-sha256" is not an algorithm the client offers
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh"}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh x"}	3101	the host key is not one OpenSSH key: its type and the key in base64
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"host_key":"ssh-ed25519"}	3101	the host key is not one OpenSSH key: its type and the key in base64
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"host_key":"ssh-rsa AAAA"}	3101	the host key is not one OpenSSH key: its type and the key in base64
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"host_key":" ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQC7 "}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"host_key":"x y"}	3101	the host key is not one OpenSSH key: its type and the key in base64
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"host_key":"ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQC7\n"}	3101	the host key is not one OpenSSH key: its type and the key in base64
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"protocol":"ssh"}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{},"protocol":"ssh"}	3101	the user name is needed
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"protocol":"telnet"}	3101	this system is reached by Telnet: people log in by hand, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{},"protocol":"telnet"}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"protocol":"tls"}	3101	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{},"protocol":"tls"}	3101	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"protocol":"newer"}	3101	the protocol "newer" is not one that con-ng has
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{},"protocol":"newer"}	3101	the protocol "newer" is not one that con-ng has
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{}}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{}}	3101	the user name is needed
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"protocol":"T"}	3101	the protocol "T" is not one that con-ng has
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{},"protocol":"T"}	3101	the protocol "T" is not one that con-ng has
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"protocol":"ppppppppppppppppppppppppppppppppp"}	3101	the protocol "ppppppppppppppppppppppppppppppppp" is not one that con-ng has
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{},"protocol":"ppppppppppppppppppppppppppppppppp"}	3101	the protocol "ppppppppppppppppppppppppppppppppp" is not one that con-ng has
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"protocol":"a\"b"}	3101	the protocol "a\"b" is not one that con-ng has
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{},"protocol":"a\"b"}	3101	the protocol "a\"b" is not one that con-ng has
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"telnet(no-login)","ssh_off":false,"algorithms":{}}	3101	the user name "telnet(no-login)" means a system reached by Telnet
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tls"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-tls"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tls","present":"link"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-tls","present":"link"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tls","present":"port"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-tls","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tls","present":"both"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-tls","present":"both"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tls","present":"tab"}	0	the presentation "tab": link, port or both
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-tls","present":"tab"}	0	the presentation "tab": link, port or both
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tls","open_min":-1}	0	open for -1 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tls","open_min":4}	0	open for 4 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tls","open_min":5}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tls","open_min":60}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tls","open_min":1440}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tls","open_min":1441}	0	open for 1441 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":-1,"algorithms":{},"protocol":"web-tls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":-1,"algorithms":{},"protocol":"web-tls","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":22,"algorithms":{},"protocol":"web-tls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":22,"algorithms":{},"protocol":"web-tls","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":443,"algorithms":{},"protocol":"web-tls"}	0	TCP port 443 is the web UI
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":443,"algorithms":{},"protocol":"web-tls","present":"port"}	0	TCP port 443 is the web UI
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1023,"algorithms":{},"protocol":"web-tls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1023,"algorithms":{},"protocol":"web-tls","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1024,"algorithms":{},"protocol":"web-tls"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1024,"algorithms":{},"protocol":"web-tls","present":"port"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65535,"algorithms":{},"protocol":"web-tls"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65535,"algorithms":{},"protocol":"web-tls","present":"port"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65536,"algorithms":{},"protocol":"web-tls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65536,"algorithms":{},"protocol":"web-tls","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"u","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"key":"k","protocol":"web-tls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","protocol":"web-tls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{"kex":["diffie-hellman-group1-sha1"]},"protocol":"web-tls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"log_off":true,"algorithms":{},"protocol":"web-tls"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"idle_min":5,"algorithms":{},"protocol":"web-tls"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"alerts":["x"],"algorithms":{},"protocol":"web-tls"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":0,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tls"}	0	TCP port 0: 1 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tls","cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.2","at":"2026-12-24"}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"web-tls(no-login)","ssh_off":false,"algorithms":{}}	3101	the user name "web-tls(no-login)" means a system that is not reached by SSH
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-oldtls"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls","present":"link"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-oldtls","present":"link"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls","present":"port"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-oldtls","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls","present":"both"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-oldtls","present":"both"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls","present":"tab"}	0	the presentation "tab": link, port or both
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-oldtls","present":"tab"}	0	the presentation "tab": link, port or both
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls","open_min":-1}	0	open for -1 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls","open_min":4}	0	open for 4 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls","open_min":5}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls","open_min":60}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls","open_min":1440}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls","open_min":1441}	0	open for 1441 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":-1,"algorithms":{},"protocol":"web-oldtls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":-1,"algorithms":{},"protocol":"web-oldtls","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":22,"algorithms":{},"protocol":"web-oldtls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":22,"algorithms":{},"protocol":"web-oldtls","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":443,"algorithms":{},"protocol":"web-oldtls"}	0	TCP port 443 is the web UI
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":443,"algorithms":{},"protocol":"web-oldtls","present":"port"}	0	TCP port 443 is the web UI
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1023,"algorithms":{},"protocol":"web-oldtls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1023,"algorithms":{},"protocol":"web-oldtls","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1024,"algorithms":{},"protocol":"web-oldtls"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1024,"algorithms":{},"protocol":"web-oldtls","present":"port"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65535,"algorithms":{},"protocol":"web-oldtls"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65535,"algorithms":{},"protocol":"web-oldtls","present":"port"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65536,"algorithms":{},"protocol":"web-oldtls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65536,"algorithms":{},"protocol":"web-oldtls","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"u","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"key":"k","protocol":"web-oldtls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","protocol":"web-oldtls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{"kex":["diffie-hellman-group1-sha1"]},"protocol":"web-oldtls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"log_off":true,"algorithms":{},"protocol":"web-oldtls"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"idle_min":5,"algorithms":{},"protocol":"web-oldtls"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"alerts":["x"],"algorithms":{},"protocol":"web-oldtls"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":0,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls"}	0	TCP port 0: 1 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-oldtls","cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.2","at":"2026-12-24"}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"web-oldtls(no-login)","ssh_off":false,"algorithms":{}}	3101	the user name "web-oldtls(no-login)" means a system that is not reached by SSH
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tcp"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-tcp"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tcp","present":"link"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-tcp","present":"link"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tcp","present":"port"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-tcp","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tcp","present":"both"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-tcp","present":"both"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tcp","present":"tab"}	0	the presentation "tab": link, port or both
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"web-tcp","present":"tab"}	0	the presentation "tab": link, port or both
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tcp","open_min":-1}	0	open for -1 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tcp","open_min":4}	0	open for 4 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tcp","open_min":5}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tcp","open_min":60}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tcp","open_min":1440}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tcp","open_min":1441}	0	open for 1441 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":-1,"algorithms":{},"protocol":"web-tcp"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":-1,"algorithms":{},"protocol":"web-tcp","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":22,"algorithms":{},"protocol":"web-tcp"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":22,"algorithms":{},"protocol":"web-tcp","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":443,"algorithms":{},"protocol":"web-tcp"}	0	TCP port 443 is the web UI
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":443,"algorithms":{},"protocol":"web-tcp","present":"port"}	0	TCP port 443 is the web UI
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1023,"algorithms":{},"protocol":"web-tcp"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1023,"algorithms":{},"protocol":"web-tcp","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1024,"algorithms":{},"protocol":"web-tcp"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1024,"algorithms":{},"protocol":"web-tcp","present":"port"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65535,"algorithms":{},"protocol":"web-tcp"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65535,"algorithms":{},"protocol":"web-tcp","present":"port"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65536,"algorithms":{},"protocol":"web-tcp"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65536,"algorithms":{},"protocol":"web-tcp","present":"port"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"u","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tcp"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"key":"k","protocol":"web-tcp"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","protocol":"web-tcp"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{"kex":["diffie-hellman-group1-sha1"]},"protocol":"web-tcp"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"log_off":true,"algorithms":{},"protocol":"web-tcp"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"idle_min":5,"algorithms":{},"protocol":"web-tcp"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"alerts":["x"],"algorithms":{},"protocol":"web-tcp"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":0,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tcp"}	0	TCP port 0: 1 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"web-tcp","cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.2","at":"2026-12-24"}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"web-tcp(no-login)","ssh_off":false,"algorithms":{}}	3101	the user name "web-tcp(no-login)" means a system that is not reached by SSH
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tls"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"tls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tls","present":"link"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"tls","present":"link"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"tls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tls","present":"both"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"tls","present":"both"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tls","present":"tab"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"tls","present":"tab"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tls","open_min":-1}	0	open for -1 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tls","open_min":4}	0	open for 4 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tls","open_min":5}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tls","open_min":60}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tls","open_min":1440}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tls","open_min":1441}	0	open for 1441 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":-1,"algorithms":{},"protocol":"tls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":-1,"algorithms":{},"protocol":"tls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":22,"algorithms":{},"protocol":"tls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":22,"algorithms":{},"protocol":"tls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":443,"algorithms":{},"protocol":"tls"}	0	TCP port 443 is the web UI
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":443,"algorithms":{},"protocol":"tls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1023,"algorithms":{},"protocol":"tls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1023,"algorithms":{},"protocol":"tls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1024,"algorithms":{},"protocol":"tls"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1024,"algorithms":{},"protocol":"tls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65535,"algorithms":{},"protocol":"tls"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65535,"algorithms":{},"protocol":"tls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65536,"algorithms":{},"protocol":"tls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65536,"algorithms":{},"protocol":"tls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"u","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"key":"k","protocol":"tls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","protocol":"tls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{"kex":["diffie-hellman-group1-sha1"]},"protocol":"tls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"log_off":true,"algorithms":{},"protocol":"tls"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"idle_min":5,"algorithms":{},"protocol":"tls"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"alerts":["x"],"algorithms":{},"protocol":"tls"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":0,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tls"}	0	TCP port 0: 1 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tls","cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.2","at":"2026-12-24"}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"tls(no-login)","ssh_off":false,"algorithms":{}}	3101	the user name "tls(no-login)" means a system that is not reached by SSH
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"oldtls"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"oldtls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"oldtls","present":"link"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"oldtls","present":"link"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"oldtls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"oldtls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"oldtls","present":"both"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"oldtls","present":"both"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"oldtls","present":"tab"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"oldtls","present":"tab"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"oldtls","open_min":-1}	0	open for -1 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"oldtls","open_min":4}	0	open for 4 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"oldtls","open_min":5}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"oldtls","open_min":60}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"oldtls","open_min":1440}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"oldtls","open_min":1441}	0	open for 1441 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":-1,"algorithms":{},"protocol":"oldtls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":-1,"algorithms":{},"protocol":"oldtls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":22,"algorithms":{},"protocol":"oldtls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":22,"algorithms":{},"protocol":"oldtls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":443,"algorithms":{},"protocol":"oldtls"}	0	TCP port 443 is the web UI
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":443,"algorithms":{},"protocol":"oldtls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1023,"algorithms":{},"protocol":"oldtls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1023,"algorithms":{},"protocol":"oldtls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1024,"algorithms":{},"protocol":"oldtls"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1024,"algorithms":{},"protocol":"oldtls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65535,"algorithms":{},"protocol":"oldtls"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65535,"algorithms":{},"protocol":"oldtls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65536,"algorithms":{},"protocol":"oldtls"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65536,"algorithms":{},"protocol":"oldtls","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"u","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"oldtls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"key":"k","protocol":"oldtls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","protocol":"oldtls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{"kex":["diffie-hellman-group1-sha1"]},"protocol":"oldtls"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"log_off":true,"algorithms":{},"protocol":"oldtls"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"idle_min":5,"algorithms":{},"protocol":"oldtls"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"alerts":["x"],"algorithms":{},"protocol":"oldtls"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":0,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"oldtls"}	0	TCP port 0: 1 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"oldtls","cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.2","at":"2026-12-24"}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"oldtls(no-login)","ssh_off":false,"algorithms":{}}	3101	the user name "oldtls(no-login)" means a system that is not reached by SSH
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tcp"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"tcp"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tcp","present":"link"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"tcp","present":"link"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tcp","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"tcp","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tcp","present":"both"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"tcp","present":"both"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tcp","present":"tab"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"tcp","present":"tab"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tcp","open_min":-1}	0	open for -1 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tcp","open_min":4}	0	open for 4 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tcp","open_min":5}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tcp","open_min":60}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tcp","open_min":1440}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tcp","open_min":1441}	0	open for 1441 minutes: 5 to 1440
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":-1,"algorithms":{},"protocol":"tcp"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":-1,"algorithms":{},"protocol":"tcp","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":22,"algorithms":{},"protocol":"tcp"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":22,"algorithms":{},"protocol":"tcp","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":443,"algorithms":{},"protocol":"tcp"}	0	TCP port 443 is the web UI
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":443,"algorithms":{},"protocol":"tcp","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1023,"algorithms":{},"protocol":"tcp"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1023,"algorithms":{},"protocol":"tcp","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1024,"algorithms":{},"protocol":"tcp"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":1024,"algorithms":{},"protocol":"tcp","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65535,"algorithms":{},"protocol":"tcp"}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65535,"algorithms":{},"protocol":"tcp","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65536,"algorithms":{},"protocol":"tcp"}	0	the port on this unit: 1024 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":65536,"algorithms":{},"protocol":"tcp","present":"port"}	0	only a web page has a presentation
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"u","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tcp"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"key":"k","protocol":"tcp"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","protocol":"tcp"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{"kex":["diffie-hellman-group1-sha1"]},"protocol":"tcp"}	0	this system is reached through a port of its own: people log in at the device itself, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"log_off":true,"algorithms":{},"protocol":"tcp"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"idle_min":5,"algorithms":{},"protocol":"tcp"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"alerts":["x"],"algorithms":{},"protocol":"tcp"}	0	such a system has no port log, no idle time and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":0,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tcp"}	0	TCP port 0: 1 to 65535
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3099,"algorithms":{},"protocol":"tcp","cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.2","at":"2026-12-24"}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"tcp(no-login)","ssh_off":false,"algorithms":{}}	3101	the user name "tcp(no-login)" means a system that is not reached by SSH
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"present":"link"}	3101	a system with a terminal has no presentation, no time and no certificate
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"open_min":60}	3101	a system with a terminal has no presentation, no time and no certificate
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"cert":{"sha384":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","tls":"1.2","at":"2026-12-24"}}	3101	a system with a terminal has no screen and no certificate
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{},"protocol":"telnet","open_min":5}	3101	a system with a terminal has no presentation, no time and no certificate
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{},"key":"k","protocol":"telnet"}	3101	this system is reached by Telnet: people log in by hand, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{"macs":["hmac-sha1"]},"protocol":"telnet"}	3101	this system is reached by Telnet: people log in by hand, and nothing is saved for it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"vnc(no-login)","ssh_off":false,"algorithms":{}}	3101	the user name "vnc(no-login)" means a system shown as a screen
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"vnc"}	0	the screen's settings are needed
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"a","ssh_off":true,"algorithms":{},"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	this system is shown as a screen: it has no host key, no key and no terminal
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	this system is shown as a screen: it has no host key, no key and no terminal
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{},"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	3101	a screen has no port on this unit
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3101,"algorithms":{},"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	a screen has no port on this unit
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"log_off":true,"algorithms":{},"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	a screen has no port log and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"alerts":["x"],"algorithms":{},"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	a screen has no port log and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":-1,"algorithms":{},"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	idle time -1 minutes: 5 to 1440 (a screen's place is not kept for ever)
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":4,"algorithms":{},"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	idle time 4 minutes: 5 to 1440 (a screen's place is not kept for ever)
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":5,"algorithms":{},"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":1440,"algorithms":{},"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":1441,"algorithms":{},"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	idle time 1441 minutes: 5 to 1440 (a screen's place is not kept for ever)
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"vnc","screen":{"user":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"vnc","screen":{"user":"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééu","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	the user name and the domain at the device: at most 256 bytes, no control characters
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"vnc","screen":{"user":"a\u0000b","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	the user name and the domain at the device: at most 256 bytes, no control characters
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"vnc","screen":{"user":"op","domain":"dom","sec":"x509-plain","tls":"new","view_only":false}}	0	VNC has no domain
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"vnc","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":true}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"rdp(no-login)","ssh_off":false,"algorithms":{}}	3101	the user name "rdp(no-login)" means a system shown as a screen
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"rdp","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"rdp"}	0	the screen's settings are needed
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"a","ssh_off":true,"algorithms":{},"protocol":"rdp","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	this system is shown as a screen: it has no host key, no key and no terminal
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","protocol":"rdp","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	this system is shown as a screen: it has no host key, no key and no terminal
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{},"protocol":"rdp","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	3101	a screen has no port on this unit
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3101,"algorithms":{},"protocol":"rdp","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	a screen has no port on this unit
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"log_off":true,"algorithms":{},"protocol":"rdp","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	a screen has no port log and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"alerts":["x"],"algorithms":{},"protocol":"rdp","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	a screen has no port log and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":-1,"algorithms":{},"protocol":"rdp","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	idle time -1 minutes: 5 to 1440 (a screen's place is not kept for ever)
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":4,"algorithms":{},"protocol":"rdp","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	idle time 4 minutes: 5 to 1440 (a screen's place is not kept for ever)
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":5,"algorithms":{},"protocol":"rdp","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":1440,"algorithms":{},"protocol":"rdp","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":1441,"algorithms":{},"protocol":"rdp","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	idle time 1441 minutes: 5 to 1440 (a screen's place is not kept for ever)
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"rdp","screen":{"user":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"rdp","screen":{"user":"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééu","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	the user name and the domain at the device: at most 256 bytes, no control characters
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"rdp","screen":{"user":"a\u0000b","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	the user name and the domain at the device: at most 256 bytes, no control characters
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"rdp","screen":{"user":"op","domain":"dom","sec":"x509-plain","tls":"new","view_only":false}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"rdp","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":true}}	0	RDP has no view only: con-ng could not enforce it
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"ilo4(no-login)","ssh_off":false,"algorithms":{}}	3101	the user name "ilo4(no-login)" means a system shown as a screen
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"ilo4","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"ilo4"}	0	the screen's settings are needed
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"a","ssh_off":true,"algorithms":{},"protocol":"ilo4","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	this system is shown as a screen: it has no host key, no key and no terminal
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh","protocol":"ilo4","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	this system is shown as a screen: it has no host key, no key and no terminal
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":false,"algorithms":{},"protocol":"ilo4","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	3101	a screen has no port on this unit
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"ssh_port":3101,"algorithms":{},"protocol":"ilo4","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	a screen has no port on this unit
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"log_off":true,"algorithms":{},"protocol":"ilo4","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	a screen has no port log and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"alerts":["x"],"algorithms":{},"protocol":"ilo4","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	a screen has no port log and no texts to alert on
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":-1,"algorithms":{},"protocol":"ilo4","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	idle time -1 minutes: 5 to 1440 (a screen's place is not kept for ever)
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":4,"algorithms":{},"protocol":"ilo4","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	idle time 4 minutes: 5 to 1440 (a screen's place is not kept for ever)
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":5,"algorithms":{},"protocol":"ilo4","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":1440,"algorithms":{},"protocol":"ilo4","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"idle_min":1441,"algorithms":{},"protocol":"ilo4","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	idle time 1441 minutes: 5 to 1440 (a screen's place is not kept for ever)
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"ilo4","screen":{"user":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"ilo4","screen":{"user":"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééu","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	the user name and the domain at the device: at most 256 bytes, no control characters
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"ilo4","screen":{"user":"a\u0000b","domain":"","sec":"x509-plain","tls":"new","view_only":false}}	0	the user name and the domain at the device: at most 256 bytes, no control characters
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"ilo4","screen":{"user":"op","domain":"dom","sec":"x509-plain","tls":"new","view_only":false}}	0	iLO 4 has no domain
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"","ssh_off":true,"algorithms":{},"protocol":"ilo4","screen":{"user":"op","domain":"","sec":"x509-plain","tls":"new","view_only":true}}	0	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"screen":{"user":"","domain":"","sec":"","tls":"","view_only":false}}	3101	a system with a terminal has no screen and no certificate
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"cert":{"sha384":"","tls":"","at":""}}	3101	a system with a terminal has no screen and no certificate
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"key":"k"}	3101	ok
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"key":"a b"}	3101	the key's name: 1 to 32 letters, digits, '.', '-' and '_' (not "a b")
+{"n":101,"name":"sw","host":"192.0.2.1","tcp_port":22,"username":"admin","ssh_off":false,"algorithms":{},"key":"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"}	3101	the key's name: 1 to 32 letters, digits, '.', '-' and '_' (not "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk")

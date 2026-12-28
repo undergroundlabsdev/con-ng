@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# udhcpc's hook (run by its default.script): the static routes looked at as soon as there is a
+# lease, and after a renewal, at which default.script takes away every gateway route of the
+# socket when the lease gives routes itself. In the copy of the system in RAM (S39ramnet)
+# nothing else looks again; otherwise console-sync does, within 10 s.
+RUN=${CON_NG_RUN:-/run/con-ng}
+NETROUTES=${CON_NG_NET_ROUTES:-/usr/lib/con-ng/net-routes}
+case "$1" in
+bound | renew)
+    for f in "$RUN/net/routes" "${CON_NG_RAMNET_ROUTES:-/run/ramnet-routes}"; do
+        [ -s "$f" ] || continue
+        "$NETROUTES" "$f"
+        break
+    done
+    ;;
+esac
+exit 0

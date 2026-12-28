@@ -1,0 +1,1356 @@
+[
+ {
+  "what": "AD: good",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "512"
+   ],
+   "accountExpires": [
+    "0"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD: never, the other way",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "512"
+   ],
+   "accountExpires": [
+    "9223372036854775807"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD: the fields' names in other letters",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "useraccountcontrol": [
+    "512"
+   ],
+   "ACCOUNTEXPIRES": [
+    "0"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD: disabled",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "514"
+   ],
+   "accountExpires": [
+    "0"
+   ]
+  },
+  "word": "disabled",
+  "texts": [
+   "the account is disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD: disabled among other bits",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "66050"
+   ],
+   "accountExpires": [
+    "0"
+   ]
+  },
+  "word": "disabled",
+  "texts": [
+   "the account is disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD: the bits beside it",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "66049"
+   ],
+   "accountExpires": [
+    "0"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD: a negative number (bit 31)",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "-2147483136"
+   ],
+   "accountExpires": [
+    "0"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD: disabled, negative",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "-2147483134"
+   ],
+   "accountExpires": [
+    "0"
+   ]
+  },
+  "word": "disabled",
+  "texts": [
+   "the account is disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD: no userAccountControl",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "accountExpires": [
+    "0"
+   ]
+  },
+  "word": "unseen",
+  "texts": [
+   "userAccountControl was not seen: the search account may not read it",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD: no accountExpires",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "512"
+   ]
+  },
+  "word": "unseen",
+  "texts": [
+   "not disabled",
+   "accountExpires was not seen: the search account may not read it"
+  ]
+ },
+ {
+  "what": "AD: a second before the end",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "512"
+   ],
+   "accountExpires": [
+    "134426736010000000"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "expires on 25 December 2026"
+  ]
+ },
+ {
+  "what": "AD: at the end",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "512"
+   ],
+   "accountExpires": [
+    "134426736000000000"
+   ]
+  },
+  "word": "expired",
+  "texts": [
+   "not disabled",
+   "the account expired on 25 December 2026"
+  ]
+ },
+ {
+  "what": "AD: a second after",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "512"
+   ],
+   "accountExpires": [
+    "134426735990000000"
+   ]
+  },
+  "word": "expired",
+  "texts": [
+   "not disabled",
+   "the account expired on 25 December 2026"
+  ]
+ },
+ {
+  "what": "AD: disabled and expired",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "514"
+   ],
+   "accountExpires": [
+    "134167536000000000"
+   ]
+  },
+  "word": "disabled",
+  "texts": [
+   "the account is disabled",
+   "the account expired on 28 February 2026"
+  ]
+ },
+ {
+  "what": "AD: no number",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "x"
+   ],
+   "accountExpires": [
+    "0"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "userAccountControl cannot be read",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD: an empty value",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    ""
+   ],
+   "accountExpires": [
+    "0"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "userAccountControl cannot be read",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD: a number with something behind",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "512 "
+   ],
+   "accountExpires": [
+    "0"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "userAccountControl cannot be read",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD: a number too large",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "4294967298"
+   ],
+   "accountExpires": [
+    "0"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "userAccountControl cannot be read",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD: two values",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "512",
+    "514"
+   ],
+   "accountExpires": [
+    "0"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "userAccountControl cannot be read",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD: a negative end",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "512"
+   ],
+   "accountExpires": [
+    "-1"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "accountExpires cannot be read"
+  ]
+ },
+ {
+  "what": "AD: an end too large",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "512"
+   ],
+   "accountExpires": [
+    "9223372036854775808"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "accountExpires cannot be read"
+  ]
+ },
+ {
+  "what": "AD: locked by wrong passwords: looked at by nobody",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "512"
+   ],
+   "accountExpires": [
+    "0"
+   ],
+   "msDS-User-Account-Control-Computed": [
+    "16"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "AD, looking at locks: locked",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "512"
+   ],
+   "accountExpires": [
+    "0"
+   ],
+   "msDS-User-Account-Control-Computed": [
+    "16"
+   ]
+  },
+  "word": "locked-now",
+  "texts": [
+   "not disabled",
+   "does not expire",
+   "the account is locked after wrong passwords"
+  ],
+  "ad_locked": true
+ },
+ {
+  "what": "AD, looking at locks: not",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "512"
+   ],
+   "accountExpires": [
+    "0"
+   ],
+   "msDS-User-Account-Control-Computed": [
+    "8388608"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "does not expire",
+   "not locked"
+  ],
+  "ad_locked": true
+ },
+ {
+  "what": "AD, looking at locks: not seen",
+  "kind": "ad",
+  "now": 1798200000,
+  "fields": {
+   "userAccountControl": [
+    "512"
+   ],
+   "accountExpires": [
+    "0"
+   ]
+  },
+  "word": "unseen",
+  "texts": [
+   "not disabled",
+   "does not expire",
+   "msDS-User-Account-Control-Computed was not seen: the search account may not read it"
+  ],
+  "ad_locked": true
+ },
+ {
+  "what": "IPA: good",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "IPA: not locked, said",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "nsAccountLock": [
+    "FALSE"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "IPA: disabled",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "nsAccountLock": [
+    "TRUE"
+   ]
+  },
+  "word": "disabled",
+  "texts": [
+   "the account is disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "IPA: disabled, small letters",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "nsAccountLock": [
+    "true"
+   ]
+  },
+  "word": "disabled",
+  "texts": [
+   "the account is disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "IPA: neither",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "nsAccountLock": [
+    "yes"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "nsAccountLock cannot be read",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "IPA: no principal",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {},
+  "word": "unseen",
+  "texts": [
+   "krbPrincipalName was not seen: the search account may not read the account's state",
+   "not disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "IPA: no principal, but disabled",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "nsAccountLock": [
+    "TRUE"
+   ]
+  },
+  "word": "disabled",
+  "texts": [
+   "krbPrincipalName was not seen: the search account may not read the account's state",
+   "the account is disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "IPA: two principals",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "a",
+    "b"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "does not expire"
+  ]
+ },
+ {
+  "what": "IPA: before the end",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "20261225120001Z"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "expires on 25 December 2026"
+  ]
+ },
+ {
+  "what": "IPA: at the end",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "20261225120000Z"
+   ]
+  },
+  "word": "expired",
+  "texts": [
+   "not disabled",
+   "the account expired on 25 December 2026"
+  ]
+ },
+ {
+  "what": "IPA: after",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "20261225115959Z"
+   ]
+  },
+  "word": "expired",
+  "texts": [
+   "not disabled",
+   "the account expired on 25 December 2026"
+  ]
+ },
+ {
+  "what": "IPA: with a zone: 13:00 at +0100 is now",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "20261225130000+0100"
+   ]
+  },
+  "word": "expired",
+  "texts": [
+   "not disabled",
+   "the account expired on 25 December 2026"
+  ]
+ },
+ {
+  "what": "IPA: with a zone: a minute more",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "202612251301+0100"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "expires on 25 December 2026"
+  ]
+ },
+ {
+  "what": "IPA: a zone of hours",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "2026122506-06"
+   ]
+  },
+  "word": "expired",
+  "texts": [
+   "not disabled",
+   "the account expired on 25 December 2026"
+  ]
+ },
+ {
+  "what": "IPA: with a fraction",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "20261225120001.5Z"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "expires on 25 December 2026"
+  ]
+ },
+ {
+  "what": "IPA: 2038 and later",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "21060207062816Z"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "expires on 7 February 2106"
+  ]
+ },
+ {
+  "what": "IPA: a time with no zone",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "20261225120000"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "krbPrincipalExpiration cannot be read"
+  ]
+ },
+ {
+  "what": "IPA: a time with month 13",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "20261325120000Z"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "krbPrincipalExpiration cannot be read"
+  ]
+ },
+ {
+  "what": "IPA: a time with 30 February",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "20260230120000Z"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "krbPrincipalExpiration cannot be read"
+  ]
+ },
+ {
+  "what": "IPA: a time with 29 February of no leap year",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "20260229120000Z"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "krbPrincipalExpiration cannot be read"
+  ]
+ },
+ {
+  "what": "IPA: a time with hour 24",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "20261225240000Z"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "krbPrincipalExpiration cannot be read"
+  ]
+ },
+ {
+  "what": "IPA: a time with something behind",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "20261225120000Zx"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "krbPrincipalExpiration cannot be read"
+  ]
+ },
+ {
+  "what": "IPA: a time with a fraction without digits",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "20261225120000.Z"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "krbPrincipalExpiration cannot be read"
+  ]
+ },
+ {
+  "what": "IPA: a time with letters",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "2026122512000oZ"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "krbPrincipalExpiration cannot be read"
+  ]
+ },
+ {
+  "what": "IPA: a time with odd digits",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "202612251Z"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "krbPrincipalExpiration cannot be read"
+  ]
+ },
+ {
+  "what": "IPA: a time with empty",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    ""
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "krbPrincipalExpiration cannot be read"
+  ]
+ },
+ {
+  "what": "IPA: a time with a zone of 3 digits",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "20261225120000+010"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "krbPrincipalExpiration cannot be read"
+  ]
+ },
+ {
+  "what": "IPA: 29 February",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "20280229120000Z"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "expires on 29 February 2028"
+  ]
+ },
+ {
+  "what": "OpenLDAP: nothing said",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {},
+  "word": "",
+  "texts": [
+   "not disabled"
+  ]
+ },
+ {
+  "what": "OpenLDAP: locked for good",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdAccountLockedTime": [
+    "000001010000Z"
+   ]
+  },
+  "word": "locked",
+  "texts": [
+   "not disabled",
+   "the account is locked by an administrator"
+  ]
+ },
+ {
+  "what": "OpenLDAP: locked for good, written 00000101000000Z",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdAccountLockedTime": [
+    "00000101000000Z"
+   ]
+  },
+  "word": "locked",
+  "texts": [
+   "not disabled",
+   "the account is locked by an administrator"
+  ]
+ },
+ {
+  "what": "OpenLDAP: locked for good, written 0000010100Z",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdAccountLockedTime": [
+    "0000010100Z"
+   ]
+  },
+  "word": "locked",
+  "texts": [
+   "not disabled",
+   "the account is locked by an administrator"
+  ]
+ },
+ {
+  "what": "OpenLDAP: locked for good, written 000001010000+0100",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdAccountLockedTime": [
+    "000001010000+0100"
+   ]
+  },
+  "word": "locked",
+  "texts": [
+   "not disabled",
+   "the account is locked by an administrator"
+  ]
+ },
+ {
+  "what": "OpenLDAP: locked for good, written 00000229000000Z",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdAccountLockedTime": [
+    "00000229000000Z"
+   ]
+  },
+  "word": "locked",
+  "texts": [
+   "not disabled",
+   "the account is locked by an administrator"
+  ]
+ },
+ {
+  "what": "OpenLDAP: locked for good, written 00000101000000.5Z",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdAccountLockedTime": [
+    "00000101000000.5Z"
+   ]
+  },
+  "word": "locked",
+  "texts": [
+   "not disabled",
+   "the account is locked by an administrator"
+  ]
+ },
+ {
+  "what": "OpenLDAP: the year 0000 and no time",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdAccountLockedTime": [
+    "00001301000000Z"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "pwdAccountLockedTime cannot be read"
+  ]
+ },
+ {
+  "what": "OpenLDAP: pwdStartTime in the year 0000, 000001010000Z",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdStartTime": [
+    "000001010000Z"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "pwdStartTime cannot be read"
+  ]
+ },
+ {
+  "what": "OpenLDAP: pwdStartTime in the year 0000, 00000101000000Z",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdStartTime": [
+    "00000101000000Z"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "pwdStartTime cannot be read"
+  ]
+ },
+ {
+  "what": "OpenLDAP: pwdEndTime in the year 0000, 000001010000Z",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdEndTime": [
+    "000001010000Z"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "pwdEndTime cannot be read"
+  ]
+ },
+ {
+  "what": "OpenLDAP: pwdEndTime in the year 0000, 00000101000000Z",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdEndTime": [
+    "00000101000000Z"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "pwdEndTime cannot be read"
+  ]
+ },
+ {
+  "what": "IPA: an end in the year 0000",
+  "kind": "ipa",
+  "now": 1798200000,
+  "fields": {
+   "krbPrincipalName": [
+    "bob@EXAMPLE.COM"
+   ],
+   "krbPrincipalExpiration": [
+    "00000101000000Z"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "krbPrincipalExpiration cannot be read"
+  ]
+ },
+ {
+  "what": "OpenLDAP: a lock after wrong passwords is not looked at",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdAccountLockedTime": [
+    "20261225115900Z"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled"
+  ]
+ },
+ {
+  "what": "OpenLDAP: a lock that is no time",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdAccountLockedTime": [
+    "soon"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "pwdAccountLockedTime cannot be read"
+  ]
+ },
+ {
+  "what": "389: disabled",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "nsAccountLock": [
+    "true"
+   ]
+  },
+  "word": "disabled",
+  "texts": [
+   "the account is disabled"
+  ]
+ },
+ {
+  "what": "OpenLDAP: pwdEndTime to come",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdEndTime": [
+    "20261225120001Z"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "expires on 25 December 2026"
+  ]
+ },
+ {
+  "what": "OpenLDAP: pwdEndTime now",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdEndTime": [
+    "20261225120000Z"
+   ]
+  },
+  "word": "expired",
+  "texts": [
+   "not disabled",
+   "the account expired on 25 December 2026"
+  ]
+ },
+ {
+  "what": "OpenLDAP: pwdStartTime to come",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdStartTime": [
+    "20261225120001Z"
+   ]
+  },
+  "word": "expired",
+  "texts": [
+   "not disabled",
+   "the account is valid only from 25 December 2026"
+  ]
+ },
+ {
+  "what": "OpenLDAP: pwdStartTime now",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdStartTime": [
+    "20261225120000Z"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled"
+  ]
+ },
+ {
+  "what": "OpenLDAP: shadowExpire -1",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "shadowExpire": [
+    "-1"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled"
+  ]
+ },
+ {
+  "what": "OpenLDAP: shadowExpire 0",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "shadowExpire": [
+    "0"
+   ]
+  },
+  "word": "expired",
+  "texts": [
+   "not disabled",
+   "the account expired on 1 January 1970"
+  ]
+ },
+ {
+  "what": "OpenLDAP: shadowExpire today",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "shadowExpire": [
+    "20812"
+   ]
+  },
+  "word": "expired",
+  "texts": [
+   "not disabled",
+   "the account expired on 25 December 2026"
+  ]
+ },
+ {
+  "what": "OpenLDAP: shadowExpire tomorrow",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "shadowExpire": [
+    "20813"
+   ]
+  },
+  "word": "",
+  "texts": [
+   "not disabled",
+   "expires on 26 December 2026"
+  ]
+ },
+ {
+  "what": "OpenLDAP: shadowExpire -2",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "shadowExpire": [
+    "-2"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "shadowExpire cannot be read"
+  ]
+ },
+ {
+  "what": "OpenLDAP: shadowExpire too large",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "shadowExpire": [
+    "99999999999"
+   ]
+  },
+  "word": "unreadable",
+  "texts": [
+   "not disabled",
+   "shadowExpire cannot be read"
+  ]
+ },
+ {
+  "what": "OpenLDAP: unreadable and expired: expired",
+  "kind": "openldap",
+  "now": 1798200000,
+  "fields": {
+   "pwdAccountLockedTime": [
+    "x"
+   ],
+   "shadowExpire": [
+    "0"
+   ]
+  },
+  "word": "expired",
+  "texts": [
+   "not disabled",
+   "pwdAccountLockedTime cannot be read",
+   "the account expired on 1 January 1970"
+  ]
+ }
+]

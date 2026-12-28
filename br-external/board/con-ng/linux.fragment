@@ -1,9 +1,16 @@
 # con-ng changes on top of db1xxx_defconfig.
 #
-# Size budget: the unpacked image (kernel plus built-in root filesystem) must stay under
-# 8,372,160 bytes, so that it also fits the 8.3 MB kernel partition as an uncompressed
-# uImage. (The stock U-Boot unpacks gzip images into an 8 MiB buffer: handoff 003.)
-# db1xxx_defconfig alone gives 12.5 MB. tests/test_artifacts.sh check A5 enforces the limit.
+# Size budget: the unpacked image (kernel plus built-in root filesystem) is started as an
+# uncompressed uImage (the stock U-Boot unpacks a gzip image into an 8 MiB buffer: handoff
+# 003), so it must fit a kernel partition of the card's layout of 2026-12-04: 16 MiB, less
+# the 64-byte header. tests/test_artifacts.sh checks A4 and A5 enforce the limit.
+# Its own fragment only: this is the SLC's kernel (Au1500); the Opengear's has its own
+# (board/opengear-im42xx), and neither takes the other's drivers (check A54).
+# The installer (con-ng-slc-installer, installer/slc: slc_installer_defconfig) builds its
+# kernel from this fragment too, with its own on top. The kernel audit of 2026-12-23 (the
+# slimming, PANIC_ON_OOPS, the soft-lockup panic, softdog, the USB host stopped at restart)
+# has not been built or tried there: build and test the installer with it before its next
+# submodule bump (its fragment can turn the panics back off).
 
 # --- The board: Lantronix X15 (patches/linux/0002-*.patch, linux-overlay/) ---
 # db1xxx_defconfig selects the Alchemy development boards; this replaces them.
@@ -32,15 +39,23 @@ CONFIG_DEVTMPFS_MOUNT=y
 CONFIG_EARLY_PRINTK=y
 # A kernel that panics restarts by itself after ten seconds. Without this it stops for good,
 # and the boot loader's fallback to the other bank (it counts unconfirmed starts) would
-# need someone to switch the unit off and on each time.
+# need someone to switch the unit off and on each time. An oops panics too (owner,
+# 2026-12-23): a console server must be there when other equipment fails, so it restarts
+# rather than run on half broken.
 CONFIG_PANIC_TIMEOUT=10
+CONFIG_PANIC_ON_OOPS=y
 
 # --- Drivers for the devices the X15 board registers (x15-devices.c, since phase 2) ---
 CONFIG_I2C_GPIO=y
+# The clock: a MAX6900 at 0x50 on the original boards, a DS1337 at 0x68 (rtc-ds1307) on
+# the newer one, model 97 (handoff 007). The board code registers the one the product
+# block's model names (x15-devices.c), so exactly one of them is probed.
 CONFIG_RTC_DRV_MAX6900=y
+CONFIG_RTC_DRV_DS1307=y
+# CONFIG_RTC_DRV_DS1307_CENTURY is not set
 CONFIG_HWMON=y
 CONFIG_SENSORS_AD7414=y
-# The MAX6900 must be rtc0, the clock RTC_HCTOSYS reads at boot: keep the Au1500's own
+# The board's clock must be rtc0, the one RTC_HCTOSYS reads at boot: keep the Au1500's own
 # counter from taking that name.
 # CONFIG_RTC_DRV_AU1XXX is not set
 # No /dev/i2c-N: the EEPROMs, one of which holds the boot loader's record and passwords,
@@ -51,10 +66,10 @@ CONFIG_SENSORS_AD7414=y
 # CONFIG_MTD is not set
 # The FPGA loader (slc-fpga) reaches the chip's JTAG lines through this kernel's own
 # driver (/dev/x15-jtag, x15-jtag.c in the overlay), built in with the board. The GPIO
-# character device (/dev/gpiochipN) is no longer used; it stays at the kernel's default
-# (on), because switching it off needs CONFIG_EXPERT, which changes much else. It cannot
-# take a line a driver holds: not the JTAG lines, not the I2C bus. Its old interface is
-# left out.
+# character device (/dev/gpiochipN) is no longer used, so it is left out, its old
+# interface with it (kernel audit 2026-12-23: db1xxx_defconfig has CONFIG_EXPERT on already,
+# so this costs nothing else). Nothing running on the box reaches a GPIO line.
+# CONFIG_GPIO_CDEV is not set
 # CONFIG_GPIO_CDEV_V1 is not set
 # No /dev/mem. The one thing that used it (reading the I/O board's id) is done by the
 # kernel's own driver now, so nothing running on the box can reach device registers, the
@@ -75,6 +90,9 @@ CONFIG_MODULE_UNLOAD=y
 # The on-chip Ethernet MACs. Needs patches/linux/0001-*.patch now that PCI is off.
 CONFIG_NET_VENDOR_AMD=y
 CONFIG_MIPS_AU1X00_ENET=y
+
+# --- eth0 and eth1 joined (failover, LACP): a module, which net-join loads while that is set ---
+CONFIG_BONDING=m
 
 # --- Size: build for size, and compress the built-in root filesystem with xz ---
 CONFIG_CC_OPTIMIZE_FOR_SIZE=y
@@ -168,9 +186,13 @@ CONFIG_PATA_PCMCIA=m
 # Au1500), PCI Express power management (no PCIe here), the PCI serial cards.
 # CONFIG_PCIEASPM is not set
 # CONFIG_SERIAL_8250_PCI is not set
-# (Swap, allocator debugging, gzip for the built-in root filesystem and the PCI quirks were
-# trimmed for the old 8 MB kernel partition; the card's layout of 2026-12-04 has 16 MB, and
-# they are back, owner's word.)
+# Swap, allocator debugging, gzip for the built-in root filesystem and the PCI quirks: off
+# (owner, 2026-12-23). Nothing uses them; they were put back on 2026-12-04 only because the
+# 16 MB kernel partition had room. (The PCI1520's set-up is board code, not a quirk.)
+# CONFIG_PCI_QUIRKS is not set
+# CONFIG_SWAP is not set
+# CONFIG_SLUB_DEBUG is not set
+# CONFIG_RD_GZIP is not set
 # --- USB: the Au1500's own OHCI host (handoff 007: every X15 has it, Linux's Alchemy code
 # registers it as ohci-platform; the USB models 49-97 bring it out to a socket). The drivers
 # and USB storage are modules on the card's root filesystem, as the PC-card drivers are:
@@ -186,15 +208,75 @@ CONFIG_USB_STORAGE=m
 # CONFIG_USB_GADGET is not set
 # CONFIG_TYPEC is not set
 # CONFIG_USB_ANNOUNCE_NEW_DEVICES is not set
+# USB consoles (owner, 2026-12-24), on the models with USB: devices with a USB console and USB
+# serial cables are ports. These drivers alone, as modules, which usr/lib/con-ng/usb-serial
+# loads when such an adapter is there (never on the PC-card models): CDC-ACM (Cisco, MCP2221),
+# CP210x, FTDI, Prolific, CH34x. No generic driver (it would take any device named to it), no
+# console of the kernel's on them (that would need them built in).
+CONFIG_USB_ACM=m
+CONFIG_USB_SERIAL=m
+CONFIG_USB_SERIAL_CP210X=m
+CONFIG_USB_SERIAL_FTDI_SIO=m
+CONFIG_USB_SERIAL_PL2303=m
+CONFIG_USB_SERIAL_CH341=m
+# CONFIG_USB_SERIAL_GENERIC is not set
+# CONFIG_USB_SERIAL_SIMPLE is not set
 # CONFIG_HID is not set
 # CONFIG_HIDRAW is not set
 # CONFIG_UHID is not set
 
-# --- Filesystems: every partition of the card is ext2; nothing else is mounted ---
-# The ext2 driver in place of ext4 (which also mounts ext2): it is a good deal smaller, and
-# the room pays for OpenSSH in the kernel image's copy of the system (phase 2).
-CONFIG_EXT2_FS=y
-# CONFIG_EXT4_FS is not set
+# --- Filesystems of the card (owner, 2026-12-09): the system (partitions 1 and 5) is a
+# SquashFS image, read-only and compressed; the settings (partition 2, or on the first
+# layout the region after the system in partition 5) are ext4 with a journal. Both drivers
+# are in the kernel image: the system is mounted by /init from the copy in RAM, where there
+# are no modules. The ext4 driver also mounts ext2 (a system or settings of before, the
+# vendor's partitions): there is no separate ext2 driver. SquashFS unpacks zstd (what the
+# images are made with) and xz. ---
+# CONFIG_EXT2_FS is not set
+CONFIG_EXT4_FS=y
+CONFIG_EXT4_USE_FOR_EXT2=y
+# CONFIG_EXT4_FS_POSIX_ACL is not set
+# CONFIG_EXT4_FS_SECURITY is not set
+CONFIG_SQUASHFS=y
+CONFIG_SQUASHFS_FILE_DIRECT=y
+CONFIG_SQUASHFS_DECOMP_SINGLE=y
+CONFIG_SQUASHFS_ZSTD=y
+CONFIG_SQUASHFS_XZ=y
+# CONFIG_SQUASHFS_ZLIB is not set
+# CONFIG_SQUASHFS_LZO is not set
+# CONFIG_SQUASHFS_LZ4 is not set
+# CONFIG_SQUASHFS_XATTR is not set
+# --- More filesystems, as modules (owner, 2026-12-09): for a card or stick written
+# elsewhere. On the card's root filesystem only, as the PC-card
+# and USB drivers are; the kernel image does not grow, and none is loaded until something
+# of its kind is mounted (mount asks modprobe, by the filesystem's alias). FAT12/16/32 (vfat,
+# msdos), exFAT, and NTFS (ntfs3: mounted, but the unit has no tools to make or repair
+# one). The character sets they need are modules too (kernel audit 2026-12-23), loaded by
+# the filesystem when it mounts: code page 437 and ISO 8859-1 (FAT's defaults below) and
+# UTF-8 (exFAT's, and FAT's file names); the other tables db1xxx_defconfig built in are
+# left out. ---
+CONFIG_NLS=m
+CONFIG_NLS_CODEPAGE_437=m
+CONFIG_NLS_ISO8859_1=m
+CONFIG_NLS_UTF8=m
+# CONFIG_NLS_CODEPAGE_850 is not set
+# CONFIG_NLS_CODEPAGE_852 is not set
+# CONFIG_NLS_CODEPAGE_1250 is not set
+# CONFIG_NLS_ASCII is not set
+# CONFIG_NLS_ISO8859_2 is not set
+# CONFIG_NLS_ISO8859_15 is not set
+CONFIG_VFAT_FS=m
+CONFIG_MSDOS_FS=m
+CONFIG_FAT_DEFAULT_CODEPAGE=437
+CONFIG_FAT_DEFAULT_IOCHARSET="iso8859-1"
+CONFIG_FAT_DEFAULT_UTF8=y
+CONFIG_EXFAT_FS=m
+CONFIG_EXFAT_DEFAULT_IOCHARSET="utf8"
+CONFIG_NTFS3_FS=m
+# CONFIG_NTFS3_LZX_XPRESS is not set
+# CONFIG_NTFS3_FS_POSIX_ACL is not set
+# No network filesystem (owner, 2026-12-09: the NFS client was considered and dropped).
+# CONFIG_NETWORK_FILESYSTEMS is not set
 # The CF card is polled PIO: no bus-master DMA support needed.
 # CONFIG_ATA_BMDMA is not set
 # CONFIG_NFS_FS is not set
@@ -202,9 +284,7 @@ CONFIG_EXT2_FS=y
 # CONFIG_XFS_FS is not set
 # CONFIG_F2FS_FS is not set
 # CONFIG_JFFS2_FS is not set
-# CONFIG_SQUASHFS is not set
 # CONFIG_FUSE_FS is not set
-# CONFIG_VFAT_FS is not set
 # CONFIG_MTD_BLOCK is not set
 
 # --- Kernel features a single-purpose box does not need ---
@@ -220,3 +300,133 @@ CONFIG_EXT2_FS=y
 # CONFIG_CRYPTO_CRYPTD is not set
 # CONFIG_CHR_DEV_SG is not set
 # CONFIG_TTY_PRINTK is not set
+
+# --- Kernel audit 2026-12-23: only what the SLC16's hardware
+# and con-ng's programs use. db1xxx_defconfig was made for AMD's development boards, and
+# what it turned on stays on after this fragment is merged, even where the option that
+# needed it is off here (NFS, IPsec, Bluetooth and the like left DNS_RESOLVER, KEYS and
+# Kerberos crypto behind), so each such leftover is switched off by name. ---
+# System calls and features nothing on the unit makes or uses (musl, BusyBox, OpenSSH,
+# Linux-PAM, OpenSSL, the Go programs: no System V IPC, no AIO, no rseq, no file handles).
+# CONFIG_SYSVIPC is not set
+# CONFIG_CROSS_MEMORY_ATTACH is not set
+# CONFIG_SGETMASK_SYSCALL is not set
+# CONFIG_FHANDLE is not set
+# CONFIG_AIO is not set
+# CONFIG_RSEQ is not set
+# CONFIG_CACHESTAT_SYSCALL is not set
+# No core dumps: nowhere to keep them, no debugger on the unit (a Go program prints its own
+# trace; a C program's crash is reproduced under qemu).
+# CONFIG_COREDUMP is not set
+# Heap placement randomised (the default kept it fixed for libc5 programs).
+# CONFIG_COMPAT_BRK is not set
+# /proc/PID/mem writes no longer override a mapping's protection (only a debugger needs it).
+CONFIG_PROC_MEM_FORCE_PTRACE=y
+# No suspend: the unit runs or is off.
+# CONFIG_SUSPEND is not set
+# The kexec loader reads /proc/iomem on MIPS, not /sys/firmware/memmap.
+# CONFIG_FIRMWARE_MEMMAP is not set
+# Block: one I/O scheduler (mq-deadline); no SCSI generic or bsg nodes (no sg_* tools).
+# CONFIG_MQ_IOSCHED_KYBER is not set
+# CONFIG_IOSCHED_BFQ is not set
+# CONFIG_BLK_DEV_BSGLIB is not set
+# CONFIG_BLK_DEV_BSG is not set
+# CONFIG_SCSI_PROC_FS is not set
+# Network: no socket diagnostics (no ss), no DNS key upcalls (CIFS, AFS, NFS only), no
+# ethtool netlink (the image's ethtool is built without libmnl: ioctls), no PTP clocks, no
+# out-of-band data on Unix sockets.
+# CONFIG_INET_DIAG is not set
+# CONFIG_DNS_RESOLVER is not set
+# CONFIG_ETHTOOL_NETLINK is not set
+# CONFIG_PTP_1588_CLOCK is not set
+# CONFIG_PPS is not set
+# CONFIG_AF_UNIX_OOB is not set
+# No IPv4 multicast (IGMP): nothing on the unit joins a group (NTP, DHCP and the web are
+# unicast; IPv6's neighbour discovery does not need this).
+# CONFIG_IP_MULTICAST is not set
+# The PHYs are ADM7001s, which the generic PHY driver runs (boot logs: "Generic PHY").
+# CONFIG_AMD_PHY is not set
+# CONFIG_SMSC_PHY is not set
+# PC cards: the log card is a 16-bit ATA card; no 32-bit CardBus card, no CIS from files.
+# CONFIG_CARDBUS is not set
+# CONFIG_PCMCIA_LOAD_CIS is not set
+# CONFIG_FW_LOADER is not set
+# No screen, keyboard or mouse: no virtual terminals and no input layer (the front panel's
+# keys are read by x15-panel, not as input events).
+# CONFIG_VT is not set
+# CONFIG_INPUT is not set
+# CONFIG_SERIO is not set
+# CONFIG_HID_SUPPORT is not set
+# ttys: Unix 98 ptys only (OpenSSH, con-consoled); no pushing characters into another tty.
+# CONFIG_LEGACY_PTYS is not set
+# CONFIG_LEGACY_TIOCSTI is not set
+# The 8250 driver for the Au1500's own UARTs only (SERIAL_8250_RT288X carries the Alchemy
+# register layout): no PCI serial cards (Exar, Pericom) and no old module options.
+# CONFIG_SERIAL_8250_DEPRECATED_OPTIONS is not set
+# CONFIG_SERIAL_8250_EXAR is not set
+# CONFIG_SERIAL_8250_PERICOM is not set
+# CONFIG_EEPROM_93CX6 is not set
+# No hardware random number generator on the Au1500; no /dev/port.
+# CONFIG_HW_RANDOM is not set
+# CONFIG_DEVPORT is not set
+# The board's sensor is the AD7414 (above); no ADM1025. No LEDs are driven.
+# CONFIG_SENSORS_ADM1025 is not set
+# CONFIG_NEW_LEDS is not set
+# The clock: /dev/rtc0 and sysfs (hwclock, RTC_HCTOSYS); the MAX6900 has no memory to export.
+# CONFIG_RTC_INTF_PROC is not set
+# CONFIG_RTC_NVMEM is not set
+# USB (modules, for the USB models 49-97): the Au1500's own OHCI only; mass storage and serial adapters only.
+# CONFIG_USB_OHCI_HCD_PCI is not set
+# CONFIG_USB_PCI is not set
+# CONFIG_USB_OTG is not set
+# CONFIG_USB_DYNAMIC_MINORS is not set
+# Filesystems: no ACLs or extended attributes on tmpfs, no configfs, no dnotify.
+# CONFIG_TMPFS_POSIX_ACL is not set
+# CONFIG_TMPFS_XATTR is not set
+# CONFIG_CONFIGFS_FS is not set
+# CONFIG_DNOTIFY is not set
+# No in-kernel crypto: nothing in the kernel uses it (no IPsec, no network filesystems, no
+# module signatures, no AF_ALG), and the programs bring their own (OpenSSH, OpenSSL, Go).
+# The keyrings and certificate parsers went with it.
+# CONFIG_KEYS is not set
+# CONFIG_SECURITYFS is not set
+# CONFIG_CRYPTO is not set
+# The XZ decoder unpacks the built-in root filesystem: no filters for other processors.
+# CONFIG_XZ_DEC_X86 is not set
+# CONFIG_XZ_DEC_POWERPC is not set
+# CONFIG_XZ_DEC_ARM is not set
+# CONFIG_XZ_DEC_ARMTHUMB is not set
+# CONFIG_XZ_DEC_ARM64 is not set
+# CONFIG_XZ_DEC_SPARC is not set
+# CONFIG_XZ_DEC_RISCV is not set
+# Debugging: kallsyms (named oopses) and SysRq through /proc/sysrq-trigger stay; no SysRq
+# from a break on the console line, which a cable or a device could send by accident; no
+# misc debug checks.
+# CONFIG_MAGIC_SYSRQ_SERIAL is not set
+# CONFIG_DEBUG_MISC is not set
+
+# --- Hardening (owner, 2026-12-23): the slab allocator's free lists hidden and shuffled,
+# and copies between the kernel and programs checked against the object they touch. ---
+CONFIG_SLAB_FREELIST_HARDENED=y
+CONFIG_SLAB_FREELIST_RANDOM=y
+CONFIG_HARDENED_USERCOPY=y
+
+# --- A watchdog (owner, 2026-12-23). The Au1500 and the X15 board have no watchdog timer (the
+# stock kernel has no watchdog driver, and the Alchemy parts have none Linux knows), so the
+# kernel's software one stands in. softdog starts at boot with 300 s (the board code puts
+# softdog.soft_active_on_boot=1 softdog.soft_margin=300 on the command line); S98watchdog
+# then has BusyBox watchdog feed it every 10 s with 120 s, and kills the feeder first thing
+# in a shutdown. Once open it cannot be disarmed by a program (NOWAYOUT). It restarts the
+# unit when: the start hangs before S98 (300 s); the feeder does not run for 120 s (memory
+# exhausted, the system starved, the feeder killed); a shutdown's scripts or unmounting
+# hang (120 s after S98's stop). It does not catch a service that hangs while the feeder
+# runs on, a driver that hangs once the kernel restarts, halts or powers off (the kernel
+# itself stops softdog at reboot, halt and power-off, before the drivers' shutdown, whatever
+# NOWAYOUT says), or a CPU stuck with interrupts off (only a hardware watchdog could, and
+# there is none). Kernel code looping without scheduling for 20 s panics (soft lockup), and
+# so restarts after PANIC_TIMEOUT. ---
+CONFIG_WATCHDOG=y
+CONFIG_SOFT_WATCHDOG=y
+CONFIG_WATCHDOG_NOWAYOUT=y
+CONFIG_SOFTLOCKUP_DETECTOR=y
+CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC=y

@@ -5,6 +5,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"con-ng/console/internal/mship/registry"
 	"con-ng/console/internal/mship/rights"
 	"con-ng/console/internal/mship/store"
+	"con-ng/console/internal/mship/tags"
 	"con-ng/console/internal/port"
 	"con-ng/console/internal/portcfg"
 	"con-ng/console/internal/portops"
@@ -160,7 +162,14 @@ type portPageData struct {
 	Title     string
 	Device    store.Device
 	N         int
+	Ref       string // in addresses: the number, or "usb-ID"
+	Called    string // "port 3", "USB-1"
+	USB       bool   // a USB console: its TCP port is the unit's own page's
 	Label     string
+	Path      []crumb // the branches down to the unit's
+	Open      string  // "open" or "watch": its terminal
+	Tags      []chip
+	Admin     bool // of the unit's branch: may set the tags
 	ReadOnly  bool
 	Why       string // why read-only
 	Form      portForm
@@ -190,8 +199,17 @@ func (s *Server) portPage(w http.ResponseWriter, r *http.Request, status int, me
 	who := s.viewerOf(me)
 	name := who.Name
 	ok, why := canManage(t, s.Reg.Live(t.device.ID))
-	d := portPageData{Me: who, Device: t.device, N: t.n, Label: "port " + strconv.Itoa(t.n), ReadOnly: !ok, Why: why,
+	d := portPageData{Me: who, Device: t.device, N: t.n, Ref: t.ref(), Called: t.called(), USB: t.usb != "", Label: t.called(), ReadOnly: !ok, Why: why,
 		Notice: note.notice, Error: note.err, Found: note.found, Bare: note.bare}
+	d.Open, d.Admin = openWord(t.offer.Level), t.person == rights.Admin
+	s.DB.View(func(v *store.View) {
+		d.Path = pathOf(v, t.device.Branch)
+		if t.usb != "" {
+			d.Tags = chipsOf(v, tags.USBTags(t.device, t.usb))
+		} else {
+			d.Tags = chipsOf(v, t.device.PortTags[t.n])
+		}
+	})
 	var info portops.Port
 	var form portForm
 	if note.bare {
@@ -202,7 +220,7 @@ func (s *Server) portPage(w http.ResponseWriter, r *http.Request, status int, me
 			form, d.ReadOnly, d.Why = *note.posted, false, ""
 		}
 	} else if ok {
-		rep, err := s.control(r.Context(), t.device.ID, link.Msg{Op: "port-settings", User: name, Level: mpolicy.Manage.String(), Port: t.n})
+		rep, err := s.control(r.Context(), t.device.ID, link.Msg{Op: "port-settings", User: name, Level: mpolicy.Manage.String(), Port: t.n, USB: t.usb})
 		if err == nil && rep.Error != "" {
 			err = fmt.Errorf("%s", unitText(rep.Error))
 		}
@@ -221,13 +239,18 @@ func (s *Server) portPage(w http.ResponseWriter, r *http.Request, status int, me
 		}
 	} else {
 		ports, err := s.unitPorts(t.device.ID, name, t.offer.Level)
-		if err != nil || t.n > len(ports) {
+		var found bool
+		if err == nil {
+			if info, found = portByNumber(ports, t.n); found && t.usb != info.ID {
+				found = false
+			}
+		}
+		if err != nil || !found {
 			if err == nil {
-				err = fmt.Errorf("the unit has no port %d", t.n)
+				err = fmt.Errorf("the unit has no %s", t.called())
 			}
 			d.Error = joinText(d.Error, "The port could not be read: "+err.Error())
 		} else {
-			info = ports[t.n-1]
 			form = formOfPort(info)
 		}
 	}
@@ -239,7 +262,7 @@ func (s *Server) portPage(w http.ResponseWriter, r *http.Request, status int, me
 	if info.Label != "" {
 		d.Label = info.Label
 	}
-	d.Title = t.device.Name + " port " + strconv.Itoa(t.n)
+	d.Title = t.device.Name + " " + t.called()
 	if !d.ReadOnly && !note.bare {
 		d.Sessions, d.Alerts, d.LastAlert = info.Attached, info.Alert.Count, info.Alert.Last
 	}
@@ -301,7 +324,7 @@ type flash struct {
 }
 
 func flashKey(me string, t portTarget) string {
-	return me + " " + t.device.ID + " " + strconv.Itoa(t.n)
+	return me + " " + t.device.ID + " " + t.ref()
 }
 
 func (s *Server) setFlash(me string, t portTarget, n pageNote) { s.setFlashKey(flashKey(me, t), n) }
@@ -373,7 +396,14 @@ func (s *Server) portGate(w http.ResponseWriter, r *http.Request, me string) (po
 	case s.Units == nil:
 		http.Error(w, "mothership reaches no unit", http.StatusServiceUnavailable)
 	default:
-		return t, true
+		switch err := s.findTarget(&t, s.nameOf(me)); {
+		case err == nil:
+			return t, true
+		case err.Error() == noUSB:
+			http.Error(w, noUSB, http.StatusNotFound)
+		default:
+			http.Error(w, "The unit could not be asked: "+unitText(err.Error()), http.StatusBadGateway)
+		}
 	}
 	return t, false
 }
@@ -394,13 +424,17 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, me string)
 func (s *Server) act(w http.ResponseWriter, r *http.Request, me string, t portTarget, req link.Msg, did, ok, notice string, posted *portForm) {
 	name := s.nameOf(me)
 	req.User, req.Level, req.Port = name, mpolicy.Manage.String(), t.n
+	req.USB = t.usb
+	if !s.still(r) {
+		return
+	}
 	rep, err := s.control(r.Context(), t.device.ID, req)
 	switch {
 	case err != nil:
-		s.logf("web: %s could not %s on %s port %d: %v (from %s)", name, did, t.device.Name, t.n, err, addrOf(r))
+		s.logf("web: %s could not %s on %s %s: %v (from %s)", name, did, t.device.Name, t.called(), err, addrOf(r))
 		s.portPage(w, r, http.StatusBadGateway, me, t, pageNote{err: "The unit could not be asked: " + unitText(err.Error()), posted: posted, bare: true})
 	case rep.Error != "":
-		s.logf("web: %s refused on %s port %d: %s: %q (from %s)", name, t.device.Name, t.n, did, unitText(rep.Error), addrOf(r))
+		s.logf("web: %s refused on %s %s: %s: %q (from %s)", name, t.device.Name, t.called(), did, unitText(rep.Error), addrOf(r))
 		s.portPage(w, r, http.StatusUnprocessableEntity, me, t, pageNote{err: "The unit refused: " + unitText(rep.Error), posted: posted})
 	default:
 		var found *foundView
@@ -409,7 +443,7 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, me string, t portTa
 		}
 		s.logf("web: %s %s (from %s)", name, ok, addrOf(r))
 		s.setFlash(me, t, pageNote{notice: notice, found: found})
-		http.Redirect(w, r, fmt.Sprintf("/d/%s/p/%d/settings", t.device.ID, t.n), http.StatusSeeOther)
+		http.Redirect(w, r, fmt.Sprintf("/d/%s/p/%s/settings", t.device.ID, t.ref()), http.StatusSeeOther)
 	}
 }
 
@@ -435,6 +469,19 @@ func foundOf(raw json.RawMessage) *foundView {
 // maxProbes bounds what is shown of a find speed answer.
 const maxProbes = 32
 
+// settingsNow asks the unit for the port's settings.
+func (s *Server) settingsNow(r *http.Request, me string, t portTarget) (cfg portcfg.Config, err error) {
+	rep, err := s.control(r.Context(), t.device.ID, link.Msg{Op: "port-settings", User: s.nameOf(me),
+		Level: mpolicy.Manage.String(), Port: t.n, USB: t.usb})
+	switch {
+	case err != nil:
+		return cfg, err
+	case rep.Error != "":
+		return cfg, errors.New(rep.Error)
+	}
+	return cfg, json.Unmarshal(rep.Settings, &cfg)
+}
+
 // saveSettings is POST /d/{id}/p/{n}/settings.
 func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request, me string) {
 	t, ok := s.manageTarget(w, r, me)
@@ -446,6 +493,14 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request, me string)
 	posted := postedPortForm(r)
 	if err == nil {
 		cfg, err = posted.config()
+	}
+	if err == nil && t.usb != "" {
+		// Its TCP port is set on the unit alone: it stays as the unit has it.
+		var now portcfg.Config
+		if now, err = s.settingsNow(r, me, t); err != nil {
+			err = badForm("The port's settings could not be read: " + unitText(err.Error()))
+		}
+		cfg.SSHOff, cfg.SSHPort = now.SSHOff, now.SSHPort
 	}
 	var raw []byte
 	if err == nil {
@@ -459,9 +514,9 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request, me string)
 		return
 	}
 	req := link.Msg{Op: "port-set", Settings: raw}
-	words := strings.TrimPrefix(portops.SettingsRecord(t.n, cfg), fmt.Sprintf("port %d ", t.n))
+	words := strings.TrimPrefix(portops.SettingsRecord(t.n, cfg), t.called()+" ")
 	s.act(w, r, me, t, req, "save the settings",
-		fmt.Sprintf("changed %s port %d: %s", t.device.Name, t.n, words), "The settings were saved.", &posted)
+		fmt.Sprintf("changed %s %s: %s", t.device.Name, t.called(), words), "The settings were saved.", &posted)
 }
 
 // disconnect is POST /d/{id}/p/{n}/disconnect: field session, a session's id from the list.
@@ -477,7 +532,7 @@ func (s *Server) disconnect(w http.ResponseWriter, r *http.Request, me string) {
 		return
 	}
 	s.act(w, r, me, t, link.Msg{Op: "disconnect", Session: id}, "disconnect the session",
-		fmt.Sprintf("disconnected session %d on %s port %d", id, t.device.Name, t.n), "The session was disconnected.", nil)
+		fmt.Sprintf("disconnected session %d on %s %s", id, t.device.Name, t.called()), "The session was disconnected.", nil)
 }
 
 // findSpeed is POST /d/{id}/p/{n}/findspeed.
@@ -487,7 +542,7 @@ func (s *Server) findSpeed(w http.ResponseWriter, r *http.Request, me string) {
 		return
 	}
 	s.act(w, r, me, t, link.Msg{Op: "findspeed"}, "find the speed",
-		fmt.Sprintf("found %s port %d's speed", t.device.Name, t.n), "The speeds were tried; nothing was saved.", nil)
+		fmt.Sprintf("found %s %s's speed", t.device.Name, t.called()), "The speeds were tried; nothing was saved.", nil)
 }
 
 // ack is POST /d/{id}/p/{n}/ack: field seen, how many alerts the person was shown (at
@@ -506,5 +561,5 @@ func (s *Server) ack(w http.ResponseWriter, r *http.Request, me string) {
 		return
 	}
 	s.act(w, r, me, t, link.Msg{Op: "ack", Seen: seen}, "acknowledge the alerts",
-		fmt.Sprintf("acknowledged %s port %d's alerts", t.device.Name, t.n), "The alerts were acknowledged.", nil)
+		fmt.Sprintf("acknowledged %s %s's alerts", t.device.Name, t.called()), "The alerts were acknowledged.", nil)
 }

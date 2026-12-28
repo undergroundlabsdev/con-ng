@@ -2,7 +2,8 @@
 <body class="admin">
 {{template "top" .}}
 <main>
-<h2>Alerts</h2>
+<h2>Alerts{{with .Of}} of {{.}}{{end}}</h2>
+{{if .Only}}<p><a href="/alerts">All alerts</a> · <a href="/d/{{.Only}}">The unit's page</a></p>{{end}}
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 {{if .Notice}}<p class="ok" role="status">{{.Notice}}</p>{{end}}
 {{/* alerts.js makes this button turn the browser's notifications on and off: it asks the
@@ -12,7 +13,7 @@
 {{else if .Groups}}
 {{range .Groups}}
 <section class="alertgroup" aria-label="{{.Label}}">
-<h3><span class="alertcount bad">{{.Count}}</span> {{.Label}}{{with .History}} <a class="small" href="{{.}}">events</a>{{end}}</h3>
+<h3><span class="alertcount bad">{{.Count}}</span> {{.Label}}{{with .History}} <a class="small" href="{{.}}">events</a>{{end}}{{if .Open}} <a class="button small" href="/?open={{.Device}}:{{.Ref}}">{{.Open}}</a>{{end}}</h3>
 <table class="ports alerts">
 <thead><tr><th>Time</th><th>Alert</th></tr></thead>
 <tbody>
@@ -23,9 +24,10 @@
 {{if .Held}}<p class="dim">{{.Held}} being acknowledged on the unit: closed here when it says so, or in a minute.</p>{{end}}
 {{if and .CanAck .IDs}}<form class="ackform" method="post" action="/alerts/ack">
 <input type="hidden" name="device" value="{{.Device}}">
-<input type="hidden" name="port" value="{{.Port}}">
+<input type="hidden" name="port" value="{{.Ref}}">
 <input type="hidden" name="ids" value="{{.IDs}}">
-<button type="submit">Acknowledge</button>
+{{if $.Only}}<input type="hidden" name="only" value="{{$.Only}}">
+{{end}}<button type="submit">Acknowledge</button>
 </form>{{else if not .CanAck}}<p class="dim">{{.Why}}</p>{{end}}
 </section>
 {{end}}

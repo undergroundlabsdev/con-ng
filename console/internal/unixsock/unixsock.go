@@ -6,10 +6,12 @@
 package unixsock
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"os"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -36,12 +38,29 @@ func Listen(path string, mode os.FileMode) (net.Listener, error) {
 			return nil, err
 		}
 	}
-	// The umask is the process's: nothing else should create files meanwhile (the services
-	// make their sockets as they start).
-	old := unix.Umask(int(^mode.Perm() & 0o777))
-	l, err := net.Listen("unix", path)
-	unix.Umask(old)
+	return Bind(path, mode)
+}
+
+// Bind is Listen without its look at what is at path. The socket never has more than mode: it is given
+// it before it has its name. (Not by the umask, which is the whole process's: a port log's folder made in
+// that moment had no x for its owner, and the port was never logged.)
+func Bind(path string, mode os.FileMode) (net.Listener, error) {
+	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
+		var serr error
+		err := c.Control(func(fd uintptr) { serr = unix.Fchmod(int(fd), uint32(mode.Perm())) })
+		return errors.Join(err, serr)
+	}}
+	l, err := lc.Listen(context.Background(), "unix", path)
 	if err != nil {
+		return nil, err
+	}
+	// What the umask took from it (never from a socket of its owner's alone: no change by path there).
+	fi, err := os.Lstat(path)
+	if err == nil && fi.Mode()&os.ModeSocket != 0 && fi.Mode().Perm() != mode.Perm() {
+		err = os.Chmod(path, mode.Perm())
+	}
+	if err != nil {
+		l.Close()
 		return nil, err
 	}
 	return l, nil

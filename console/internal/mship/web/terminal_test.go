@@ -22,6 +22,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/hashicorp/yamux"
 
+	"con-ng/console/internal/guard"
 	"con-ng/console/internal/mship/link"
 	"con-ng/console/internal/mship/store"
 	"con-ng/console/internal/portops"
@@ -79,6 +80,7 @@ type fakeUnits struct {
 	mu      sync.Mutex
 	ports   map[string][]portops.Port // by device id
 	asked   []link.Msg                // the requests, in order
+	known   map[string]*[]string      // usb_known in the answer to ports, by device id
 	refuse  string                    // a refusal of every port stream, if set
 	mode    portMode                  // how the unit serves the next streams
 	streams []net.Conn                // the unit's ends
@@ -115,7 +117,7 @@ func (u *fakeUnits) Control(deviceID string, req link.Msg) (link.Msg, error) {
 		return link.Msg{}, errors.New("the unit is not linked")
 	}
 	b, _ := json.Marshal(ps)
-	return link.Msg{ID: req.ID, Op: req.Op, OK: true, Ports: b}, nil
+	return link.Msg{ID: req.ID, Op: req.Op, OK: true, Ports: b, USBKnown: u.known[deviceID]}, nil
 }
 
 func (u *fakeUnits) requests() []link.Msg {
@@ -148,13 +150,13 @@ func (u *fakeUnits) link() (*yamux.Session, error) {
 			if err != nil {
 				return
 			}
-			u.headers <- h.PortHeader
 			u.mu.Lock()
 			refuse, mode := u.refuse, u.mode
 			if refuse == "" {
 				u.streams = append(u.streams, c)
 			}
 			u.mu.Unlock()
+			u.headers <- h.PortHeader // last: a test that has it may change the mode for the next
 			if refuse != "" {
 				link.Answer(c, refuse)
 				continue
@@ -276,12 +278,12 @@ type logs struct {
 
 func (f *fixture) logs() *logs {
 	l := &logs{}
-	t := f.t
+	say := logTo(f.t)
 	f.srv.Logf = func(format string, args ...any) {
 		l.mu.Lock()
 		l.lines = append(l.lines, fmt.Sprintf(format, args...))
 		l.mu.Unlock()
-		t.Logf(format, args...)
+		say(format, args...)
 	}
 	return l
 }
@@ -306,6 +308,14 @@ func (l *logs) eventually(t *testing.T, sub string) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// shortWrites makes termWriteTimeout short for the test: called before the test's server is
+// made, whose terminals still read it until its cleanup, so that this one's comes after.
+func shortWrites(t *testing.T) {
+	was := termWriteTimeout
+	termWriteTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { termWriteTimeout = was })
 }
 
 // served is the web UI over TLS on loopback, for WebSockets. At the test's end, once its
@@ -341,6 +351,7 @@ func dial(t *testing.T, ts *httptest.Server, b *browser, path, origin string) (*
 	h := http.Header{"Origin": {origin}}
 	if b != nil && b.cookie != "" {
 		h.Set("Cookie", "__Host-mothership="+b.cookie)
+		h.Set(guard.KeyHeader, b.f.srv.guard.Key(b.cookie))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), wsWait)
 	defer cancel()
@@ -648,9 +659,9 @@ func TestTerminalNewerTabReplacesOlder(t *testing.T) {
 	other := mustDial(t, ts, oscar, "/ws/d/"+p.id+"/p/2")
 	<-p.units.headers
 	mustRead(t, other, "login: ")
-	hers := mustDial(t, ts, olga, "/ws/d/"+p.id+"/p/1")
+	olgas := mustDial(t, ts, olga, "/ws/d/"+p.id+"/p/1")
 	<-p.units.headers
-	mustRead(t, hers, "login: ")
+	mustRead(t, olgas, "login: ")
 
 	second := mustDial(t, ts, oscar, "/ws/d/"+p.id+"/p/1")
 	closedWith(t, first, "opened in another tab")
@@ -662,17 +673,52 @@ func TestTerminalNewerTabReplacesOlder(t *testing.T) {
 	}
 	mustRead(t, second, "login: ")
 	l.eventually(t, "oscar closed unit-1 port 1 (use): opened in another tab")
-	for _, c := range []*websocket.Conn{second, other, hers} {
+	for _, c := range []*websocket.Conn{second, other, olgas} {
 		send(t, c, websocket.MessageBinary, "still here\r")
 		mustRead(t, c, "still here\r")
+	}
+}
+
+// Why a terminal ends when its WebSocket fails: the last write to the browser ran out of
+// time, or the browser closed it. A write that went well, however late, blames nobody.
+func TestBrowserGoneSaysWhy(t *testing.T) {
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	open, cancelOpen := context.WithTimeout(context.Background(), time.Hour)
+	defer cancelOpen()
+	cancelled, cancelNow := context.WithTimeout(context.Background(), time.Hour)
+	cancelNow()
+	for _, c := range []struct {
+		what  string
+		write func(b *bridge)
+		slow  bool
+	}{
+		{"nothing written yet", func(*bridge) {}, false},
+		{"a write out of time", func(b *bridge) { b.wrote(expired, func() error { return expired.Err() }) }, true},
+		{"a write out of time, not back yet", func(b *bridge) {
+			b.wrote(expired, func() error { b.browserGone(); return expired.Err() }) // the reader sees it first
+		}, true},
+		{"a write in time", func(b *bridge) { b.wrote(open, func() error { return nil }) }, false},
+		{"a write that went, its time run out since", func(b *bridge) { b.wrote(expired, func() error { return nil }) }, false},
+		{"a write cut by the closing", func(b *bridge) { b.wrote(cancelled, func() error { return cancelled.Err() }) }, false},
+	} {
+		b := &bridge{name: "oscar", done: make(chan struct{})}
+		c.write(b)
+		b.browserGone()
+		why, tell := "closed in the browser", "closed by oscar"
+		if c.slow {
+			why, tell = "the browser did not keep up", "ended on mothership: the browser did not keep up"
+		}
+		if b.why != why || b.tell != tell {
+			t.Errorf("%s: %q, the unit told %q", c.what, b.why, b.tell)
+		}
 	}
 }
 
 // A browser that does not read its terminal loses it once a write has waited too long;
 // another terminal of the same unit goes on meanwhile.
 func TestStalledBrowserDoesNotStallOthers(t *testing.T) {
-	defer func(d time.Duration) { termWriteTimeout = d }(termWriteTimeout)
-	termWriteTimeout = 500 * time.Millisecond
+	shortWrites(t)
 	f := newFixture(t)
 	p := f.portsUnit("unit-1", "use", "control", "port", "manage")
 	ts := f.served()
@@ -691,21 +737,39 @@ func TestStalledBrowserDoesNotStallOthers(t *testing.T) {
 	c := mustDial(t, ts, olga, "/ws/d/"+p.id+"/p/2")
 	<-p.units.headers
 	mustRead(t, c, "login: ")
-	deadline := time.Now().Add(3 * time.Second)
-	for i := 0; time.Now().Before(deadline); i++ {
+	// Olga's terminal goes on while the other one waits, until it is ended: how long the
+	// flood takes to fill its connection is the machine's affair.
+	deadline := time.Now().Add(3 * wsWait)
+	for i, ended := 0, false; i < 10 || !ended; i++ {
+		if time.Now().After(deadline) {
+			t.Fatal("the stalled terminal is not ended")
+		}
 		line := fmt.Sprintf("line %d\r", i)
 		send(t, c, websocket.MessageBinary, line)
 		mustRead(t, c, line)
-		time.Sleep(50 * time.Millisecond)
+		for len(p.units.frames) > 0 { // Olga's lines, and the end of the other one's stream
+			if f := <-p.units.frames; f.Kind == link.FrameEnd {
+				if string(f.Data) != "ended on mothership: the browser did not keep up" {
+					t.Fatalf("the unit was told %q", f.Data)
+				}
+				ended = true
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	// By now the stalled one is ended: its stream was closed (the unit's flood stops).
+	// Its stream is closed (the unit's flood stops).
 	p.units.mu.Lock()
 	first := p.units.streams[0]
 	p.units.mu.Unlock()
-	first.SetWriteDeadline(time.Now().Add(time.Second))
-	if err := link.WriteFrame(first, link.Frame{Kind: link.FrameData, Data: []byte("x")}); err == nil ||
-		errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Fatalf("the stalled terminal's stream is still open (%v)", err)
+	for {
+		first.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+		err := link.WriteFrame(first, link.Frame{Kind: link.FrameData, Data: []byte("x")})
+		if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the stalled terminal's stream is still open (%v)", err)
+		}
 	}
 	_ = stalled
 }
@@ -734,14 +798,13 @@ func TestPortLinkOpensAWindow(t *testing.T) {
 	wantStatus(t, oscar.get("/d/nosuchunit/p/1"), http.StatusNotFound)
 	old := f.portsUnit("unit-o", "", "control")
 	wantRedirect(t, f.person("ada", old.admins).get("/d/"+old.id+"/p/1"), "/?open="+old.id+":1")
-	if w := f.browser("192.0.2.9").get("/d/" + p.id + "/p/1"); w.Code != http.StatusSeeOther ||
-		!strings.HasPrefix(w.Header().Get("Location"), "/login") {
-		t.Fatalf("not logged in: %d to %q", w.Code, w.Header().Get("Location"))
+	if w := f.browser("192.0.2.9").get("/d/" + p.id + "/p/1"); next(w) != "/login" {
+		t.Fatalf("not logged in: %d to %q", w.Code, next(w))
 	}
 
 	// The files, byte for byte webterm's, with the headers mothership gives its own.
 	err := fs.WalkDir(webterm.Files(), ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil || d.IsDir() || strings.HasSuffix(name, ".gz") {
 			return err
 		}
 		want, _ := fs.ReadFile(webterm.Files(), name)
@@ -899,8 +962,7 @@ func TestUnitTextAndCloseReason(t *testing.T) {
 // logout: the end frame cannot be written, and the handler returns soon after (a yamux
 // stream's Close alone would leave its read waiting up to the link's 30 s).
 func TestTerminalWaitsForAUnitThatTakesNothing(t *testing.T) {
-	defer func(d time.Duration) { termWriteTimeout = d }(termWriteTimeout)
-	termWriteTimeout = 500 * time.Millisecond
+	shortWrites(t)
 	f := newFixture(t)
 	f.srv.Recheck = 50 * time.Millisecond
 	p := f.portsUnit("unit-1", "use", "control", "port", "manage")
@@ -1091,4 +1153,24 @@ func TestPortsNoteAndEmptyList(t *testing.T) {
 	wantIn(t, w.Body.String(), "this unit's policy offers no ports to mothership")
 	rows := portRows(t, ana.get("/d/"+none.id).Body.String())
 	wantNotIn(t, rows, "<table") // device.js shows the API's reason
+}
+
+// A user who must change the password opens no terminal.
+func TestTerminalRefusedUntilPasswordChanged(t *testing.T) {
+	f := newFixture(t)
+	p := f.portsUnit("unit-1", "use", "control", "port", "manage")
+	ts := f.served()
+	id, _ := f.addUser("admin", "admin", []string{f.admins}, false)
+	f.mustChange(id)
+	b := f.browser("198.51.100.90")
+	wantRedirect(t, b.login("admin", "admin", ""), "/password")
+	_, resp, err := dial(t, ts, b, "/ws/d/"+p.id+"/p/1", "")
+	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("must change: %v %v, want 403", resp, err)
+	}
+	select {
+	case h := <-p.units.headers:
+		t.Fatalf("a stream was asked for: %+v", h)
+	default:
+	}
 }

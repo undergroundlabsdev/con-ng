@@ -1,0 +1,29 @@
+ash: "read" comes back after a signal that a trap has caught
+
+signal_handler() sets bb_got_signal, by which "read" notices, before it
+polls, that a signal has come. Nothing clears it again when the trap has
+run. From then on every "read", in this shell and in the subshells it
+forks, gets EINTR at once; pending_sig is 0, so readcmd() tries again, for
+ever, at full load:
+
+	trap 'x=1' USR1; kill -USR1 $$; echo a | while read l; do echo $l; done
+
+Before each try it is made to say what is still pending. The order matters:
+a signal that comes before the store has set pending_sig, which is looked at
+after it; one that comes later sets bb_got_signal itself.
+
+--- a/shell/ash.c
++++ b/shell/ash.c
+@@ -14653,6 +14653,12 @@
+ 	 */
+  again:
+ 	INTOFF;
++	/* Signals whose traps have run are no reason to stop reading.
++	 * (signal_handler() sets bb_got_signal, then pending_sig) */
++	bb_got_signal = 0;
++	barrier();
++	if (pending_sig)
++		bb_got_signal = pending_sig;
+ 	r = shell_builtin_read(&params);
+ 	INTON;
+ 

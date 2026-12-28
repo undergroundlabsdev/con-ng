@@ -14,6 +14,8 @@ import (
 	"con-ng/console/internal/mship/rights"
 	"con-ng/console/internal/mship/store"
 	"con-ng/console/internal/mship/tags"
+	"con-ng/console/internal/portops"
+	"con-ng/console/internal/portset"
 )
 
 // The Branches tree (mothership layout design, point 1), per person: GET /api/tree/{id}
@@ -35,6 +37,8 @@ type treePort struct {
 	Access     string    `json:"access"`
 	Tags       []tagJSON `json:"tags"`
 	Bookmarked bool      `json:"bookmarked"`
+	Kind       string    `json:"kind,omitempty"` // "system" for a defined system (101-116): no tags, no bookmark; "usb" for a USB console
+	USB        string    `json:"usb,omitempty"`  // a USB console's id: pages name it by that ("usb-ID")
 }
 
 // treeBranch is a sub-branch in the tree; Count is "online/total" of the ports of the
@@ -87,18 +91,25 @@ const noAnswer = "no answer yet"
 // device, its link, whether to ask its unit and at which level, its ports' tags, the
 // person's bookmarks of them, and the ports with alerts open on mothership (openPorts).
 type unitView struct {
-	d     store.Device
-	live  registry.Live
-	ask   constDevice
-	tags  map[int][]tagJSON
-	marks map[int]bool
-	open  map[int]int
+	d       store.Device
+	live    registry.Live
+	ask     constDevice
+	tags    map[int][]tagJSON
+	usbTags map[string][]tagJSON
+	marks   portMarks
+	open    openCount
 }
 
-func unitViewOf(v *store.View, sc *scope, d store.Device, live registry.Live, marks map[int]bool, open map[int]int) unitView {
-	u := unitView{d: d, live: live, ask: constDeviceOf(d, live, sc.level[d.Branch]), tags: map[int][]tagJSON{}, marks: marks,
-		open: open}
-	for n, ids := range d.PortTags {
+// portMarks is a person's bookmarks on a device: of ports by number, of USB consoles by id.
+type portMarks struct {
+	ports map[int]bool
+	usb   map[string]bool
+}
+
+func unitViewOf(v *store.View, sc *scope, d store.Device, live registry.Live, marks portMarks, open openCount) unitView {
+	u := unitView{d: d, live: live, ask: constDeviceOf(d, live, sc.level[d.Branch]), tags: map[int][]tagJSON{},
+		usbTags: map[string][]tagJSON{}, marks: marks, open: open}
+	tagsOf := func(ids []uint16) (out []tagJSON) {
 		var chips []chip
 		for _, id := range ids {
 			if t, ok := v.Tag(id); ok {
@@ -107,20 +118,37 @@ func unitViewOf(v *store.View, sc *scope, d store.Device, live registry.Live, ma
 		}
 		sortChips(chips)
 		for _, c := range chips {
-			u.tags[n] = append(u.tags[n], tagJSON{Name: c.Name, Color: c.Color, Ink: c.Ink})
+			out = append(out, tagJSON{Name: c.Name, Color: c.Color, Ink: c.Ink})
+		}
+		return out
+	}
+	for n, ids := range d.PortTags {
+		if t := tagsOf(ids); t != nil {
+			u.tags[n] = t
+		}
+	}
+	for _, p := range d.USB {
+		if t := tagsOf(p.Tags); t != nil {
+			u.usbTags[p.ID] = t
 		}
 	}
 	return u
 }
 
-// bookmarksOf is the person's bookmarks, by device and port.
-func bookmarksOf(v *store.View, userID string) map[string]map[int]bool {
-	out := map[string]map[int]bool{}
-	for _, b := range bookmarks.Visible(v, userID) {
-		if out[b.Device] == nil {
-			out[b.Device] = map[int]bool{}
+// bookmarksOf is the person's bookmarks, by device.
+func bookmarksOf(v *store.View, userID string) map[string]portMarks {
+	out := map[string]portMarks{}
+	of := func(dev string) portMarks {
+		if _, ok := out[dev]; !ok {
+			out[dev] = portMarks{ports: map[int]bool{}, usb: map[string]bool{}}
 		}
-		out[b.Device][b.Port] = true
+		return out[dev]
+	}
+	for _, b := range bookmarks.Visible(v, userID) {
+		of(b.Device).ports[b.Port] = true
+	}
+	for _, b := range bookmarks.VisibleUSB(v, userID) {
+		of(b.Device).usb[b.USB] = true
 	}
 	return out
 }
@@ -147,7 +175,7 @@ func (u unitView) knownPorts() []int {
 			out = append(out, p)
 		}
 	}
-	for p := range u.open {
+	for p := range u.open.ports {
 		if p > n && p <= maxUnitPorts && u.tags[p] == nil {
 			out = append(out, p)
 		}
@@ -163,8 +191,36 @@ func (u unitView) port(n int, name, state string, alert bool, access string) tre
 	if t == nil {
 		t = []tagJSON{}
 	}
-	return treePort{N: n, Name: name, Label: portLabel(u.d.Name, n, name), State: state, Alert: alert || u.open[n] > 0,
-		Access: access, Tags: t, Bookmarked: u.marks[n]}
+	p := treePort{N: n, Name: name, Label: portLabel(u.d.Name, n, name), State: state, Alert: alert || u.open.ports[n] > 0,
+		Access: access, Tags: t, Bookmarked: u.marks.ports[n]}
+	if portset.IsSystem(n) {
+		p.Kind = portops.System
+	}
+	return p
+}
+
+// usbPort is a USB console of the unit's answer in the tree.
+func (u unitView) usbPort(p portops.Port) treePort {
+	t := treePort{N: p.N, Name: p.Name, Label: portLabel(u.d.Name, p.N, p.Name), State: p.State,
+		Alert: p.Alert.Count > 0 || u.open.usb[p.ID] > 0, Access: p.Access, Tags: u.usbTags[p.ID],
+		Bookmarked: u.marks.usb[p.ID], Kind: portops.USBKind, USB: p.ID}
+	if t.Tags == nil {
+		t.Tags = []tagJSON{}
+	}
+	return t
+}
+
+// usbPortOf is the USB console of the id in the unit's answer; false when it is not there, or
+// there is no answer.
+func (u unitView) usbPortOf(a portsAnswer, got bool, usb string) (treePort, bool) {
+	if unansweredWhy(u, a, got) != "" {
+		return treePort{}, false
+	}
+	p, ok := usbByID(a.ports, usb)
+	if !ok {
+		return treePort{}, false
+	}
+	return u.usbPort(p), true
 }
 
 // unansweredWhy is why the unit's ports are not as it answered (a is its answer, got
@@ -192,6 +248,10 @@ func (s *Server) treePortsOf(u unitView, a portsAnswer, got bool) ([]treePort, b
 	why := unansweredWhy(u, a, got)
 	if why == "" {
 		for _, p := range a.ports {
+			if p.Kind == portops.USBKind {
+				out = append(out, u.usbPort(p))
+				continue
+			}
 			out = append(out, u.port(p.N, unitText(p.Name), unitText(p.State), p.Alert.Count > 0, p.Access))
 		}
 		return out, true
@@ -270,7 +330,7 @@ func (s *Server) treeNodeOf(v *store.View, sc *scope, id string) (treeNode, []un
 		for _, c := range v.Constellations() {
 			if sc.constBranch(c) == id {
 				n.Constellations = append(n.Constellations, treeConst{ID: c.ID, Name: c.Name,
-					Count: count(len(tags.MatchingPorts(v, sc.user, c)), "port")})
+					Count: count(len(tags.MatchingPorts(v, sc.user, c, s.usbThere)), "port")})
 			}
 		}
 	}

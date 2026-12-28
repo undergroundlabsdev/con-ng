@@ -16,11 +16,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	mrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -31,6 +33,7 @@ import (
 	"time"
 
 	"con-ng/console/internal/auth"
+	"con-ng/console/internal/guard/guardtest"
 	"con-ng/console/internal/mship/ca"
 	"con-ng/console/internal/mship/link"
 	"con-ng/console/internal/mship/registry"
@@ -42,15 +45,19 @@ import (
 
 // ---- helpers ----
 
-// freePort is a local TCP address nobody listens on just now.
+// freePort is a local TCP address nobody listens on just now, below the ports that the system
+// gives to connections: another test's could take one of those before it is used.
 func freePort(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 100 {
+		a := fmt.Sprintf("127.0.0.1:%d", 15000+mrand.IntN(17000))
+		if l, err := net.Listen("tcp", a); err == nil {
+			l.Close()
+			return a
+		}
 	}
-	defer l.Close()
-	return l.Addr().String()
+	t.Fatal("no free port")
+	return ""
 }
 
 // newConfig is a configuration over a new private state directory, with free local ports.
@@ -198,7 +205,7 @@ func webClient(t *testing.T, cfg config, tweak func(*tls.Config)) *http.Client {
 	if tweak != nil {
 		tweak(tc)
 	}
-	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: tc}}
+	return &http.Client{Timeout: 10 * time.Second, Transport: guardtest.Transport{Transport: &http.Transport{TLSClientConfig: tc}}}
 }
 
 // ---- init and serve ----
@@ -376,6 +383,122 @@ func TestInitTwiceRefused(t *testing.T) {
 	}
 }
 
+// A fresh init makes the user admin, password admin, one of mothership's administrators,
+// who must change the password; it says so, and the change log records it as init's.
+func TestInitMakesDefaultAdmin(t *testing.T) {
+	cfg := newConfig(t)
+	out, err := cmd(cfg, "", "init")
+	if err != nil {
+		t.Fatalf("init: %v (%s)", err, out)
+	}
+	if !strings.Contains(out, "\nLog in as admin with the password admin at once: the first login makes you change it.\n") {
+		t.Fatalf("init said:\n%s", out)
+	}
+	if strings.Contains(out, "useradd") || strings.Contains(out, "first administrator") {
+		t.Fatalf("init still asks for useradd:\n%s", out)
+	}
+	countUsers := func() int {
+		db := openDB(t, cfg)
+		defer db.Close()
+		var n int
+		db.View(func(v *store.View) {
+			n = len(v.Users())
+			u, ok := v.UserByName("admin")
+			if !ok {
+				t.Fatal("no user admin")
+			}
+			if !auth.VerifyPassword(u.Hash, "admin") || !u.MustChange || u.TOTPEnabled {
+				t.Errorf("admin %+v", u)
+			}
+			if got := rights.LevelOn(v, u.ID, v.Meta().RootID); got != rights.Admin {
+				t.Errorf("admin on Root: %v", got)
+			}
+			if g, err := adminGroups(v); err != nil || !slices.Equal(u.Groups, g) {
+				t.Errorf("admin's groups %v, want administrators %v (%v)", u.Groups, g, err)
+			}
+		})
+		return n
+	}
+	if n := countUsers(); n != 1 {
+		t.Fatalf("%d users after init", n)
+	}
+	logged, _ := os.ReadFile(filepath.Join(cfg.state, "db", "changes.log"))
+	var byInit bool
+	for _, line := range strings.Split(strings.TrimSpace(string(logged)), "\n") {
+		var raw struct {
+			By  string `json:"by"`
+			Ops []struct {
+				Kind   string          `json:"kind"`
+				Record json.RawMessage `json:"record"`
+			} `json:"ops"`
+		}
+		if json.Unmarshal([]byte(line), &raw) != nil {
+			continue
+		}
+		for _, o := range raw.Ops {
+			if raw.By == "init" && o.Kind == store.KindUser && strings.Contains(string(o.Record), `"Name":"admin"`) {
+				byInit = true
+			}
+		}
+	}
+	if !byInit {
+		t.Fatalf("the change log has no user admin made by init:\n%s", logged)
+	}
+
+	// A second init is refused and makes no user.
+	if _, err := cmd(cfg, "", "init"); err == nil {
+		t.Fatal("second init accepted")
+	}
+	if n := countUsers(); n != 1 {
+		t.Fatalf("%d users after a second init", n)
+	}
+}
+
+// The default admin is made only in a database with no users.
+func TestDefaultAdminOnlyWithoutUsers(t *testing.T) {
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := rights.Bootstrap(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Update("test", func(tx *store.Tx) error {
+		return tx.Put(store.User{ID: store.NewID(), Name: "amy", Hash: "x"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	made, err := makeDefaultAdmin(db)
+	if err != nil || made {
+		t.Fatalf("made %v, %v", made, err)
+	}
+	db.View(func(v *store.View) {
+		if _, ok := v.UserByName("admin"); ok || len(v.Users()) != 1 {
+			t.Fatalf("users %+v", v.Users())
+		}
+	})
+}
+
+// passwd at the terminal clears MustChange: the default admin can be given a password there.
+func TestPasswdClearsMustChange(t *testing.T) {
+	cfg := initialised(t)
+	r := serve(t, cfg)
+	if out, err := cmd(cfg, "terminal password\nterminal password\n", "passwd", "admin"); err != nil {
+		t.Fatalf("passwd: %v (%s)", err, out)
+	}
+	if err := r.stop(); err != nil {
+		t.Fatal(err)
+	}
+	db := openDB(t, cfg)
+	db.View(func(v *store.View) {
+		u, _ := v.UserByName("admin")
+		if u.MustChange || !auth.VerifyPassword(u.Hash, "terminal password") {
+			t.Fatalf("admin after passwd: %+v", u)
+		}
+	})
+}
+
 func TestStateMustBePrivate(t *testing.T) {
 	cfg := initialised(t)
 	if err := os.Chmod(cfg.state, 0o750); err != nil {
@@ -524,36 +647,38 @@ func TestOwnCertsRenewAtHalfLife(t *testing.T) {
 func TestUseraddAdmin(t *testing.T) {
 	cfg := initialised(t)
 	r := serve(t, cfg)
-	if out, err := cmd(cfg, "first pass 1\nfirst pass 1\n", "useradd", "admin", "-admin"); err != nil {
+	if out, err := cmd(cfg, "first password 1\nfirst password 1\n", "useradd", "ada", "-admin"); err != nil {
 		t.Fatalf("useradd -admin: %v", err)
-	} else if !strings.Contains(out, "admin") {
+	} else if !strings.Contains(out, "ada") {
 		t.Fatalf("useradd said %q", out)
 	}
-	if _, err := cmd(cfg, "x1\nx1\n", "useradd", "-admin", "carol"); err != nil {
+	if _, err := cmd(cfg, "a new password\na new password\n", "useradd", "-admin", "carol"); err != nil {
 		t.Fatalf("useradd -admin before the name: %v", err)
 	}
-	if _, err := cmd(cfg, "pw\npw\n", "useradd", "bob"); err != nil {
+	if _, err := cmd(cfg, "a new password\na new password\n", "useradd", "bob"); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
 		in   string
 		args []string
 	}{
-		{"a\nb\n", []string{"useradd", "dave"}},       // not the same twice
-		{"a\n", []string{"useradd", "dave"}},          // only once
-		{"\n\n", []string{"useradd", "dave"}},         // empty
-		{"a\na\n", []string{"useradd", "admin"}},      // taken
-		{"a\na\n", []string{"useradd", "Bad Name"}},   // bad name
-		{"a\na\n", []string{"useradd"}},               // no name
-		{"a\na\n", []string{"useradd", "x", "-root"}}, // unknown flag
-		{"a\na\n", []string{"passwd", "nobody"}},      // no such user
+		{"a\nb\n", []string{"useradd", "dave"}},                         // not the same twice
+		{"a\n", []string{"useradd", "dave"}},                            // only once
+		{"thirteen char\nthirteen char\n", []string{"useradd", "dave"}}, // too short
+		{"thirteen char\nthirteen char\n", []string{"passwd", "bob"}},
+		{"\n\n", []string{"useradd", "dave"}},                                   // empty
+		{"a new password\na new password\n", []string{"useradd", "ada"}},        // taken
+		{"a new password\na new password\n", []string{"useradd", "Bad Name"}},   // bad name
+		{"a new password\na new password\n", []string{"useradd"}},               // no name
+		{"a new password\na new password\n", []string{"useradd", "x", "-root"}}, // unknown flag
+		{"a new password\na new password\n", []string{"passwd", "nobody"}},      // no such user
 		{"", []string{"totp-reset", "nobody"}},
 	} {
 		if _, err := cmd(cfg, c.in, c.args...); err == nil {
 			t.Errorf("%q with %q accepted", c.args, c.in)
 		}
 	}
-	if _, err := cmd(cfg, "second pass\nsecond pass\n", "passwd", "bob"); err != nil {
+	if _, err := cmd(cfg, "second password\nsecond password\n", "passwd", "bob"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.stop(); err != nil {
@@ -563,7 +688,7 @@ func TestUseraddAdmin(t *testing.T) {
 	db := openDB(t, cfg)
 	db.View(func(v *store.View) {
 		root := v.Meta().RootID
-		for name, want := range map[string]rights.Level{"admin": rights.Admin, "carol": rights.Admin, "bob": rights.None} {
+		for name, want := range map[string]rights.Level{"ada": rights.Admin, "carol": rights.Admin, "bob": rights.None} {
 			u, ok := v.UserByName(name)
 			if !ok {
 				t.Fatalf("no user %s", name)
@@ -575,12 +700,12 @@ func TestUseraddAdmin(t *testing.T) {
 		if _, ok := v.UserByName("dave"); ok {
 			t.Error("dave made")
 		}
-		a, _ := v.UserByName("admin")
-		if !auth.VerifyPassword(a.Hash, "first pass 1") {
-			t.Error("admin's password")
+		a, _ := v.UserByName("ada")
+		if !auth.VerifyPassword(a.Hash, "first password 1") || a.MustChange {
+			t.Error("ada's password")
 		}
 		b, _ := v.UserByName("bob")
-		if !auth.VerifyPassword(b.Hash, "second pass") {
+		if !auth.VerifyPassword(b.Hash, "second password") || b.MustChange {
 			t.Error("bob's new password")
 		}
 	})
@@ -589,28 +714,28 @@ func TestUseraddAdmin(t *testing.T) {
 func TestTOTPReset(t *testing.T) {
 	cfg := initialised(t)
 	r := serve(t, cfg)
-	if _, err := cmd(cfg, "pw\npw\n", "useradd", "admin", "-admin"); err != nil {
+	if _, err := cmd(cfg, "a new password\na new password\n", "useradd", "ada", "-admin"); err != nil {
 		t.Fatal(err)
 	}
 	r.stop()
 	db := openDB(t, cfg)
 	db.Update("test", func(tx *store.Tx) error {
-		u, _ := tx.UserByName("admin")
+		u, _ := tx.UserByName("ada")
 		u.TOTPSecret, u.TOTPEnabled = []byte("0123456789abcdef0123"), true
 		return tx.Put(u)
 	})
 	db.Close()
 
 	r = serve(t, cfg)
-	if out, err := cmd(cfg, "", "totp-reset", "admin"); err != nil {
+	if out, err := cmd(cfg, "", "totp-reset", "ada"); err != nil {
 		t.Fatal(err)
-	} else if !strings.Contains(out, "admin") {
+	} else if !strings.Contains(out, "ada") {
 		t.Fatalf("totp-reset said %q", out)
 	}
 	r.stop()
 	db = openDB(t, cfg)
 	db.View(func(v *store.View) {
-		if u, _ := v.UserByName("admin"); u.TOTPEnabled || u.TOTPSecret != nil {
+		if u, _ := v.UserByName("ada"); u.TOTPEnabled || u.TOTPSecret != nil {
 			t.Fatalf("TOTP still set: %+v", u)
 		}
 	})
@@ -660,7 +785,7 @@ func TestAddDeviceOutput(t *testing.T) {
 	}
 	// the line the unit's administrator types, as the web page gives it
 	want := "doas con-mothership join " + cfg.link + " sim1 " + f["code"] + " " + fp
-	if !strings.Contains(out, "\n"+want+"\n") {
+	if !strings.Contains(out, "\n"+want+"\nOn an Opengear: log in as root and leave out doas.\n") {
 		t.Fatalf("no line %q in\n%s", want, out)
 	}
 
@@ -725,7 +850,7 @@ func TestDevicesOnlineAndRemoveDrops(t *testing.T) {
 	done := make(chan error, 1)
 	status := filepath.Join(t.TempDir(), "uplink.json")
 	go func() {
-		done <- uplink.Run(ctx, unit, status, "", "", func() link.Unit { return link.Unit{Model: "SLC16", Ports: 16} },
+		done <- uplink.Run(ctx, unit, status, "", "", nil, func() link.Unit { return link.Unit{Model: "SLC16", Ports: 16} },
 			func() link.Health { return link.Health{} }, func(string, ...any) {})
 	}()
 	t.Cleanup(func() { cancel(); <-done })
@@ -768,7 +893,7 @@ func TestNewCodeRejoins(t *testing.T) {
 	done := make(chan error, 1)
 	status := filepath.Join(t.TempDir(), "uplink.json")
 	go func() {
-		done <- uplink.Run(ctx, unit, status, "", "", func() link.Unit { return link.Unit{Model: "SLC16", Ports: 16} },
+		done <- uplink.Run(ctx, unit, status, "", "", nil, func() link.Unit { return link.Unit{Model: "SLC16", Ports: 16} },
 			func() link.Health { return link.Health{} }, func(string, ...any) {})
 	}()
 	t.Cleanup(func() { cancel(); <-done })
@@ -1078,9 +1203,14 @@ func TestCertificatesRenewedWhileRunning(t *testing.T) {
 	}
 
 	fc.advance(340 * 24 * time.Hour) // past half their life
-	eventually(t, "the link's certificate renewed", func() bool { return !linkLeaf().Equal(link0) })
+	// Waited for on the web UI alone: the link listener takes 10 connections a minute from a
+	// source (linkserver.Limits), fewer than a wait on a slow disk would make. A check puts
+	// the link's certificate in use before the web UI's, so one look at the link then does.
 	eventually(t, "the web certificate renewed", func() bool { return !webLeaf().Equal(web0) })
 	l := linkLeaf()
+	if l.Equal(link0) {
+		t.Fatal("the link's certificate not renewed")
+	}
 	if left := l.NotAfter.Sub(fc.now()); left < 300*24*time.Hour {
 		t.Fatalf("the new link certificate has %v left", left)
 	}
@@ -1112,7 +1242,7 @@ func TestEventsPrunedWhileRunning(t *testing.T) {
 func TestPasswdClearsLockout(t *testing.T) {
 	cfg := initialised(t)
 	r := serve(t, cfg)
-	if _, err := cmd(cfg, "old pass\nold pass\n", "useradd", "lena"); err != nil {
+	if _, err := cmd(cfg, "an old password\nan old password\n", "useradd", "lena"); err != nil {
 		t.Fatal(err)
 	}
 	client := webClient(t, cfg, nil)
@@ -1136,7 +1266,7 @@ func TestPasswdClearsLockout(t *testing.T) {
 	if got := login(); got != http.StatusTooManyRequests {
 		t.Fatalf("after three failures: status %d, want 429", got)
 	}
-	if _, err := cmd(cfg, "new pass\nnew pass\n", "passwd", "lena"); err != nil {
+	if _, err := cmd(cfg, "a new password\na new password\n", "passwd", "lena"); err != nil {
 		t.Fatal(err)
 	}
 	if got := login(); got != http.StatusUnauthorized {
@@ -1144,11 +1274,18 @@ func TestPasswdClearsLockout(t *testing.T) {
 	}
 }
 
+// goesTo is where an answer sends the browser; its body can be read again.
+func goesTo(resp *http.Response) string {
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body = io.NopCloser(bytes.NewReader(b))
+	return guardtest.Next(resp.StatusCode, resp.Header, string(b))
+}
+
 // passwd ends the user's web sessions: a session begun with the old password is gone.
 func TestPasswdEndsWebSessions(t *testing.T) {
 	cfg := initialised(t)
 	r := serve(t, cfg)
-	if _, err := cmd(cfg, "old pass\nold pass\n", "useradd", "amy"); err != nil {
+	if _, err := cmd(cfg, "an old password\nan old password\n", "useradd", "amy"); err != nil {
 		t.Fatal(err)
 	}
 	client := webClient(t, cfg, nil)
@@ -1163,21 +1300,21 @@ func TestPasswdEndsWebSessions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		goesTo(resp) // the whole body, kept
 		return resp
 	}
 	// A password login of a user without TOTP: a session.
-	if resp := do("POST", "/login", url.Values{"name": {"amy"}, "password": {"old pass"}}); resp.Header.Get("Location") != "/" {
-		t.Fatalf("login: %d to %q", resp.StatusCode, resp.Header.Get("Location"))
+	if resp := do("POST", "/login", url.Values{"name": {"amy"}, "password": {"an old password"}}); goesTo(resp) != "/" {
+		t.Fatalf("login: %d to %q", resp.StatusCode, goesTo(resp))
 	}
 	if resp := do("GET", "/totp", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("before passwd: status %d", resp.StatusCode)
 	}
-	if _, err := cmd(cfg, "new pass\nnew pass\n", "passwd", "amy"); err != nil {
+	if _, err := cmd(cfg, "a new password\na new password\n", "passwd", "amy"); err != nil {
 		t.Fatal(err)
 	}
-	if resp := do("GET", "/totp", nil); resp.Header.Get("Location") != "/login" {
-		t.Fatalf("after passwd: %d to %q, want a redirect to /login", resp.StatusCode, resp.Header.Get("Location"))
+	if resp := do("GET", "/totp", nil); goesTo(resp) != "/login" {
+		t.Fatalf("after passwd: %d to %q, want a redirect to /login", resp.StatusCode, goesTo(resp))
 	}
 }
 
@@ -1218,7 +1355,7 @@ func TestRenameDeviceKeepsLink(t *testing.T) {
 	done := make(chan error, 1)
 	status := filepath.Join(t.TempDir(), "uplink.json")
 	go func() {
-		done <- uplink.Run(ctx, unit, status, "", "", func() link.Unit { return link.Unit{Model: "SLC16", Ports: 16} },
+		done <- uplink.Run(ctx, unit, status, "", "", nil, func() link.Unit { return link.Unit{Model: "SLC16", Ports: 16} },
 			func() link.Health { return link.Health{} }, func(string, ...any) {})
 	}()
 	t.Cleanup(func() { cancel(); <-done })
@@ -1284,7 +1421,7 @@ func TestRenameUser(t *testing.T) {
 	cfg := initialised(t)
 	r := serve(t, cfg)
 	for _, name := range []string{"amy", "bob"} {
-		if _, err := cmd(cfg, "pass word\npass word\n", "useradd", name); err != nil {
+		if _, err := cmd(cfg, "pass word and more\npass word and more\n", "useradd", name); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1300,12 +1437,12 @@ func TestRenameUser(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		goesTo(resp) // the whole body, kept
 		return resp
 	}
 	// A password login of a user without TOTP: a session.
-	if resp := do("POST", "/login", url.Values{"name": {"amy"}, "password": {"pass word"}}); resp.Header.Get("Location") != "/" {
-		t.Fatalf("login: %d to %q", resp.StatusCode, resp.Header.Get("Location"))
+	if resp := do("POST", "/login", url.Values{"name": {"amy"}, "password": {"pass word and more"}}); goesTo(resp) != "/" {
+		t.Fatalf("login: %d to %q", resp.StatusCode, goesTo(resp))
 	}
 	for i := 0; i < 2; i++ {
 		if resp := do("POST", "/login", url.Values{"name": {"amy"}, "password": {"bad pass"}}); resp.StatusCode != http.StatusUnauthorized {
@@ -1334,16 +1471,16 @@ func TestRenameUser(t *testing.T) {
 	if out != "user amy renamed to amy2\n" {
 		t.Fatalf("renameuser said %q", out)
 	}
-	if resp := do("GET", "/totp", nil); resp.Header.Get("Location") != "/login" {
-		t.Fatalf("after renameuser: %d to %q, want a redirect to /login", resp.StatusCode, resp.Header.Get("Location"))
+	if resp := do("GET", "/totp", nil); goesTo(resp) != "/login" {
+		t.Fatalf("after renameuser: %d to %q, want a redirect to /login", resp.StatusCode, goesTo(resp))
 	}
 	if resp := do("POST", "/login", url.Values{"name": {"amy2"}, "password": {"bad pass"}}); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("a third failure: status %d", resp.StatusCode)
 	}
-	if resp := do("POST", "/login", url.Values{"name": {"amy2"}, "password": {"pass word"}}); resp.StatusCode != http.StatusTooManyRequests {
+	if resp := do("POST", "/login", url.Values{"name": {"amy2"}, "password": {"pass word and more"}}); resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("after three failures under two names: status %d, want 429", resp.StatusCode)
 	}
-	if resp := do("POST", "/login", url.Values{"name": {"amy"}, "password": {"pass word"}}); resp.StatusCode != http.StatusUnauthorized {
+	if resp := do("POST", "/login", url.Values{"name": {"amy"}, "password": {"pass word and more"}}); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("the old name: status %d, want 401", resp.StatusCode)
 	}
 	if !strings.Contains(r.log.String(), "cli: user amy renamed to amy2") {
@@ -2006,5 +2143,246 @@ func TestRenameRefusals(t *testing.T) {
 	serve(t, cfg)
 	if _, err := cmd(to, "", "rename"); err == nil || !strings.Contains(err.Error(), "running") {
 		t.Fatalf("rename while mothership runs: %v", err)
+	}
+}
+
+// The login notice from the command line: notice shows it, setnotice takes it from
+// standard input (blank: none), and the login page shows what was set.
+func TestNoticeCommands(t *testing.T) {
+	cfg := initialised(t)
+	r := serve(t, cfg)
+	if out, err := cmd(cfg, "", "notice"); err != nil || out != "there is no login notice\n" {
+		t.Fatalf("notice with none: %q, %v", out, err)
+	}
+	text := "NOTICE: authorized users only.\nActivity is recorded.\n"
+	if out, err := cmd(cfg, text+"\n\n", "setnotice"); err != nil || out != "the login notice is set (2 lines)\n" {
+		t.Fatalf("setnotice: %q, %v", out, err)
+	}
+	if out, err := cmd(cfg, "", "notice"); err != nil || out != text {
+		t.Fatalf("notice: %q, %v", out, err)
+	}
+	resp, err := webClient(t, cfg, nil).Get("https://" + r.web + "/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(page), "NOTICE: authorized users only.") {
+		t.Fatalf("the login page lacks the notice:\n%s", page)
+	}
+	for _, c := range []struct{ in, want string }{
+		{"café\n", "plain letters"},
+		{strings.Repeat("x", 2049), "at most 2048"},
+		{strings.Repeat("x", 70<<10), "too long"},
+	} {
+		if _, err := cmd(cfg, c.in, "setnotice"); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("setnotice of a bad text: %v, want %q", err, c.want)
+		}
+	}
+	if out, _ := cmd(cfg, "", "notice"); out != text {
+		t.Fatalf("a refused notice changed it: %q", out)
+	}
+	for _, args := range [][]string{{"notice", "x"}, {"setnotice", "x"}} {
+		if _, err := cmd(cfg, "", args...); err == nil || !strings.Contains(err.Error(), "takes no arguments") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if out, err := cmd(cfg, " \n", "setnotice"); err != nil || out != "the login notice is removed\n" {
+		t.Fatalf("setnotice of a blank text: %q, %v", out, err)
+	}
+	if out, _ := cmd(cfg, "", "notice"); out != "there is no login notice\n" {
+		t.Fatalf("after the removal: %q", out)
+	}
+}
+
+func TestVersionCommand(t *testing.T) {
+	if version != "dev" {
+		t.Fatalf("version = %q in a test build, want dev", version)
+	}
+	if got, want := versionLine(), "mothership "+version+"\n"; got != want {
+		t.Fatalf("versionLine() = %q, want %q", got, want)
+	}
+}
+
+// The version command needs no -state: main prints the line and exits 0.
+func TestVersionNeedsNoState(t *testing.T) {
+	if os.Getenv("MOTHERSHIP_TEST_VERSION") == "1" {
+		os.Args = []string{"mothership", "version"}
+		main()
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestVersionNeedsNoState$")
+	cmd.Env = append(os.Environ(), "MOTHERSHIP_TEST_VERSION=1")
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("mothership version: %v: %s", err, errb.String())
+	}
+	if !strings.HasPrefix(out.String(), "mothership dev\n") {
+		t.Fatalf("output = %q", out.String())
+	}
+}
+
+// asMain runs main with args in a process of its own.
+func asMain(t *testing.T, args ...string) (out, errs string, code int) {
+	t.Helper()
+	c := exec.Command(os.Args[0], "-test.run=^TestMainAlone$")
+	c.Env = append(os.Environ(), "MOTHERSHIP_TEST_ARGS="+strings.Join(args, "\n"), "MOTHERSHIP_TEST_MAIN=1")
+	var o, e bytes.Buffer
+	c.Stdout, c.Stderr = &o, &e
+	if err := c.Run(); err != nil && c.ProcessState == nil {
+		t.Fatal(err)
+	}
+	return o.String(), e.String(), c.ProcessState.ExitCode()
+}
+
+func TestMainAlone(t *testing.T) {
+	if os.Getenv("MOTHERSHIP_TEST_MAIN") != "1" {
+		t.Skip("only as another test's program")
+	}
+	os.Args = []string{"mothership"}
+	if a := os.Getenv("MOTHERSHIP_TEST_ARGS"); a != "" {
+		os.Args = append(os.Args, strings.Split(a, "\n")...)
+	}
+	main()
+	os.Exit(0)
+}
+
+func TestHelp(t *testing.T) {
+	for _, args := range [][]string{{"help"}, {"-h"}, {"--help"}, {"-state", "/nonexistent", "help"}} {
+		out, errs, code := asMain(t, args...)
+		if code != 0 || errs != "" || !strings.HasPrefix(out, "usage: mothership ") {
+			t.Fatalf("%v: %d, %q, %q", args, code, out, errs)
+		}
+		for c := range commandFields {
+			if !strings.Contains(out, "\n  "+c) {
+				t.Errorf("the help lacks %s", c)
+			}
+		}
+	}
+}
+
+// Serving needs -state; a command without it is for the installed service.
+func TestWithoutState(t *testing.T) {
+	for _, args := range [][]string{nil, {"-listen", "127.0.0.1:0"}} {
+		if out, errs, code := asMain(t, args...); code != 2 || out != "" || !strings.HasPrefix(errs, "usage: ") {
+			t.Fatalf("%v: %d, %q, %q", args, code, out, errs)
+		}
+	}
+	if _, err := os.Stat(defaultState); err == nil {
+		t.Skip("a mothership is installed here")
+	}
+	if _, errs, code := asMain(t, "users"); code != 1 || !strings.Contains(errs, defaultState) {
+		t.Fatalf("a command: %d, %q", code, errs)
+	}
+}
+
+func TestUsersCommand(t *testing.T) {
+	cfg := initialised(t)
+	serve(t, cfg)
+	if _, err := cmd(cfg, "a long password\na long password\n", "useradd", "zoe"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd(cfg, "", "users")
+	if want := "admin\tadministrators\tadministrator\tTOTP off\nzoe\tno groups\tnot an administrator\tTOTP off\n"; err != nil || out != want {
+		t.Fatalf("users: %q, %v", out, err)
+	}
+	if _, err := cmd(cfg, "", "users", "zoe"); err == nil {
+		t.Fatal("users takes a name")
+	}
+}
+
+// Idle connections, as many as there may be and from many addresses, keep nobody out of the
+// web UI, do not push out who is logged in, and do not touch a unit's link.
+func TestIdleConnectionsKeepNobodyOut(t *testing.T) {
+	cfg := initialised(t)
+	r := serve(t, cfg)
+	out, err := cmd(cfg, "", "adddevice", "sim1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := fields(out)
+	unit := t.TempDir()
+	if err := uplink.Join(unit, dev["address"], "sim1", dev["code"], dev["fingerprint"], false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- uplink.Run(ctx, unit, filepath.Join(t.TempDir(), "uplink.json"), "", "", nil, func() link.Unit { return link.Unit{Model: "SLC16", Ports: 16} },
+			func() link.Health { return link.Health{} }, func(string, ...any) {})
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	online := func() bool {
+		got, _ := cmd(cfg, "", "devices")
+		return strings.HasPrefix(got, "sim1 Root online ")
+	}
+	eventually(t, "sim1 online", online)
+	links := strings.Count(r.log.String(), "ended")
+
+	if _, err := cmd(cfg, "pass word and more\npass word and more\n", "useradd", "amy"); err != nil {
+		t.Fatal(err)
+	}
+	from := func(ip string) *net.Dialer {
+		return &net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(ip)}, Timeout: 10 * time.Second}
+	}
+	person := func(ip string) (get func(method, path string, form url.Values) *http.Response, dials *atomic.Int32) {
+		dials = new(atomic.Int32)
+		c := webClient(t, cfg, nil)
+		c.Timeout = 30 * time.Second
+		c.Jar, _ = cookiejar.New(nil)
+		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		tr := c.Transport.(guardtest.Transport).Transport
+		tr.ForceAttemptHTTP2 = true
+		tr.DialContext = func(ctx context.Context, network, a string) (net.Conn, error) {
+			dials.Add(1)
+			return from(ip).DialContext(ctx, network, a)
+		}
+		return func(method, path string, form url.Values) *http.Response {
+			t.Helper()
+			req, _ := http.NewRequest(method, "https://"+r.web+path, strings.NewReader(form.Encode()))
+			req.Header.Set("Origin", "https://"+r.web)
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			resp, err := c.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			goesTo(resp) // the whole body, kept
+			return resp
+		}, dials
+	}
+	amy := url.Values{"name": {"amy"}, "password": {"pass word and more"}}
+	first, dials := person("127.0.0.2")
+	if resp := first("POST", "/login", amy); goesTo(resp) != "/" {
+		t.Fatalf("the first login: %d", resp.StatusCode)
+	}
+	var idle []net.Conn
+	for i := range maxConns + maxConnsPerIP {
+		c, err := from(fmt.Sprintf("127.0.1.%d", i%8+1)).Dial("tcp", r.web)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		idle = append(idle, c)
+	}
+	second, _ := person("127.0.0.3")
+	if resp := second("POST", "/login", amy); goesTo(resp) != "/" {
+		t.Errorf("a login beside them: %d", resp.StatusCode)
+	}
+	if resp := first("GET", "/totp", nil); resp.StatusCode != http.StatusOK || dials.Load() != 1 {
+		t.Errorf("who was logged in: %d, %d connections", resp.StatusCode, dials.Load())
+	}
+	open := 0
+	for _, c := range idle {
+		c.SetReadDeadline(time.Now().Add(5 * time.Millisecond))
+		if _, err := c.Read(make([]byte, 1)); errors.Is(err, os.ErrDeadlineExceeded) {
+			open++
+		}
+	}
+	if open > maxConns-2 || open < maxConns/2 {
+		t.Errorf("%d idle connections open", open)
+	}
+	if !online() || strings.Count(r.log.String(), "ended") != links {
+		t.Errorf("the unit's link was touched:\n%s", r.log)
 	}
 }

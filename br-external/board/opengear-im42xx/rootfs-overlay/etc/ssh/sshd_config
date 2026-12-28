@@ -1,0 +1,71 @@
+# con-ng (Opengear): the whole configuration of the unit's own SSH server, port 22: the
+# package's (package/openssh-lean/sshd_config) with the Opengear's root, the administrator.
+# Keys, and the administrators' passwords when the SSH passwords switch (web UI, Users) is
+# on; one choice of each algorithm except the key exchange, where plain Curve25519 serves a
+# client that lacks the post-quantum hybrid. The cipher is AES-256 in counter mode with an
+# HMAC-SHA2-256 check (the owner ruled the stream cipher this build would otherwise prefer
+# out, 2026-12-02). No forwarding of any kind, one session per connection.
+Port 22
+# The unit's key, made at the first start (S50sshd); a factory reset makes a new one.
+HostKey /var/lib/con-ng/ssh/ssh_host_ed25519_key
+PidFile /var/run/sshd.pid
+# Root is a console user here (the store's root, uid 0): its password is the one the
+# console service holds (pam_slc), refused while it must still be changed, and its keys
+# are the store's (/run/con-ng/accounts/keys/root) or /root/.ssh/authorized_keys.
+PermitRootLogin yes
+# console-sync writes "PasswordAuthentication yes" or "no" there from the switch and has
+# sshd read it again; the first value given wins, so with no such file it is "no" below.
+Include /run/con-ng/sshd-passwords.conf
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+# Passwords through PAM: pam_slc asks the console service.
+UsePAM yes
+PubkeyAcceptedAlgorithms ssh-ed25519
+HostKeyAlgorithms ssh-ed25519
+# The Crypto panel's choice (a later plan); given first, it wins; without it, the defaults
+# below.
+Include /run/con-ng/sshd-crypto.conf
+KexAlgorithms mlkem768x25519-sha256,curve25519-sha256
+Ciphers aes256-ctr
+MACs hmac-sha2-256-etm@openssh.com
+DisableForwarding yes
+PermitTunnel no
+MaxSessions 1
+MaxAuthTries 3
+# Connections not yet logged in: one for an address (an IPv4 address, or an IPv6 network of
+# /64: a host has as many addresses there as it likes), five in all. Each takes about 400 kB of the unit's 48 MB (measured), so a
+# flood can take 2 MB at most, and from fewer than five addresses less: it must not push the
+# port logs out of the RAM (PORTLOG_RAM_LOW_KB in console-c/src/portlog.h), nor keep the
+# password checks (pam_slc, the console service's queue of 16) full (ruling R21). And an
+# administrator gets in meanwhile, against 40 such addresses within three minutes (tests/ssh_flood.py):
+# with all places taken a newcomer gets the place of the oldest that has had it for 20 s, or at
+# once when somebody has logged in from their address since sshd last read its settings (our patch 0002 to
+# openssh-lean, make_room; without it five addresses shut everybody out). Who opens two connections at once from one address has the
+# second refused until the first has logged in; after that there may be more.
+# sshd's penalties for failed logins go by the same
+# blocks: a host that earns one shares it with its IPv6 network. Each connection has 45 s
+# to log in: when the TACACS+ or RADIUS servers are silent, the console service waits for
+# them, up to 27 s with its own work, before the unit's own password decides (console-c/src/pamd.h); with 15 s
+# that password would never be heard in the outage it is for.
+MaxStartups 5
+PerSourceMaxStartups 1
+PerSourceNetBlockSize 32:64
+LoginGraceTime 45
+# The unit's own SSH is root's and the administrators' (the group wheel): an
+# administrator's keys are those the console service holds, in the accounts. Ordinary
+# console users have system accounts for SSH to the device ports (sshd_config_ports) and
+# must not log in here.
+AuthorizedKeysFile .ssh/authorized_keys /run/con-ng/accounts/keys/%u
+# recovery is the device account of the recovery store (only while scp and sftp are on).
+AllowGroups root wheel recovery
+# The login notice (console-sync keeps root's copy of the service's) before the password,
+# and not again after it (the console port's getty shows the same text before its prompt).
+Banner /run/con-ng/notice
+PrintMotd no
+# sftp in the server itself (no sftp-server program), without the requests that make folders,
+# links or rename. Only the recovery account reaches it (the store holds plain files with plain
+# names); -u 0002: its files are 0664, the service's group may read them.
+Subsystem sftp internal-sftp -u 0002 -P mkdir,rmdir,symlink,hardlink,posix-rename,rename
+# The recovery account's Match block: closed (no sessions) until recovery-store writes it
+# open. Last: a Match block goes on to the end.
+Include /run/con-ng/sshd-recovery.conf

@@ -3,6 +3,9 @@
 # none (owner, 2026-12-03: root never logs in at the console port); everyone else with their
 # own password, as before. This is the last way in: keep it plain.
 auth     required pam_securetty.so
+# pam_con_console only tells the console service, for the activity record: it decides nothing.
+auth     optional pam_con_console.so
 auth     required pam_unix.so
 account  required pam_unix.so
 session  required pam_unix.so
+session  optional pam_con_console.so

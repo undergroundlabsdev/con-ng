@@ -307,7 +307,7 @@ func TestPortZeroAckAdmins(t *testing.T) {
 	w := oscar.post("/alerts/ack", ackForm(p.id, 0, ids))
 	wantStatus(t, w, http.StatusForbidden)
 	wantIn(t, w.Body.String(), "administrators of the device's branch")
-	// Not Root's admin: mothership's own alert is not hers.
+	// Not Root's admin: mothership's own alert is not theirs.
 	wantStatus(t, alice.post("/alerts/ack", ackForm("", 0, openIDs(st, "", 0))), http.StatusForbidden)
 
 	wantRedirect(t, alice.post("/alerts/ack", ackForm(p.id, 0, ids)), "/alerts")
@@ -317,8 +317,21 @@ func TestPortZeroAckAdmins(t *testing.T) {
 	if len(p.units.sent()) != 0 {
 		t.Fatalf("port 0 went to the unit: %+v", p.units.sent())
 	}
-	// Port 1 of the watch-only unit is not hers to acknowledge.
-	unitAlert(t, st, p.id, "a1", 2, 1, "port 1")
+	// A defined system's too: the unit keeps no mark for one, so it is asked nothing.
+	unitAlert(t, st, p.id, "a1", 3, 101, "%LINK-DOWN")
+	ids = openIDs(st, p.id, 101)
+	if len(ids) != 1 {
+		t.Fatalf("open %v", ids)
+	}
+	wantIn(t, alice.get("/alerts").Body.String(), "NET-A")
+	wantStatus(t, oscar.post("/alerts/ack", ackForm(p.id, 101, ids)), http.StatusForbidden)
+	wantRedirect(t, alice.post("/alerts/ack", ackForm(p.id, 101, ids)), "/alerts")
+	if len(openIDs(st, p.id, 101)) != 0 || len(p.units.sent()) != 0 {
+		t.Fatalf("open %v, sent %+v", openIDs(st, p.id, 101), p.units.sent())
+	}
+	wantStatus(t, alice.post("/alerts/ack", ackForm(p.id, 117, ids)), http.StatusBadRequest)
+	// Port 1 of the watch-only unit is not theirs to acknowledge.
+	unitAlert(t, st, p.id, "a1", 4, 1, "port 1")
 	w = alice.post("/alerts/ack", ackForm(p.id, 1, openIDs(st, p.id, 1)))
 	wantStatus(t, w, http.StatusForbidden)
 	wantIn(t, w.Body.String(), "watch only")
@@ -523,7 +536,7 @@ func TestMarksFromOpenAlerts(t *testing.T) {
 	}
 	wantIn(t, b.get("/").Body.String(), "mtile port up bad", "mtile port closed down bad")
 	devs := b.get("/devices").Body.String()
-	wantIn(t, devs, `href="/alerts" class="alertcount bad">1 alert<`)
+	wantIn(t, devs, `" class="alertcount bad">1 alert<`, `href="/alerts?device=`)
 	// Acknowledged: the marks go.
 	for _, id := range []string{on, off} {
 		wantRedirect(t, b.post("/alerts/ack", ackForm(id, 2, openIDs(st, id, 2))), "/alerts")
@@ -612,7 +625,7 @@ func TestSecondAckDoesNotResend(t *testing.T) {
 	if s := summaryOf(t, alice, 0); s.Count != 0 || s.Newest != nil {
 		t.Fatalf("summary %+v", s)
 	}
-	if marked := f.srv.openPorts()[p.id][1]; marked != 0 {
+	if marked := f.srv.openPorts()[p.id].ports[1]; marked != 0 {
 		t.Fatalf("port 1 still marked from the held alert: %d", marked)
 	}
 
@@ -655,7 +668,7 @@ func TestHeldAckClosesAfterTimeout(t *testing.T) {
 	if len(openIDs(st, p.id, 1)) != 1 {
 		t.Fatal("closed before its time")
 	}
-	// No ack event from the unit within the wait: closed on mothership, in her name.
+	// No ack event from the unit within the wait: closed on mothership, in the name of who acknowledged.
 	f.clk.Add(2 * time.Second)
 	wantNotIn(t, alice.get("/alerts").Body.String(), "being acknowledged on the unit", "kernel panic")
 	if len(openIDs(st, p.id, 1)) != 0 {

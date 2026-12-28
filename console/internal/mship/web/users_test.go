@@ -118,11 +118,11 @@ func TestCreateUser(t *testing.T) {
 	ops := f.group("operators")
 
 	for _, bad := range []url.Values{
-		{"name": {"sam"}, "password": {""}, "again": {""}},          // empty
-		{"name": {"sam"}, "password": {"one"}, "again": {"two"}},    // not the same twice
-		{"name": {"Bad Name"}, "password": {"pw"}, "again": {"pw"}}, // not a user name
-		{"name": {"root1"}, "password": {"pw"}, "again": {"pw"}},    // taken
-		{"name": {"sam"}, "password": {"pw"}, "again": {"pw"}, "groups": {"nosuchgroup"}},
+		{"name": {"sam"}, "password": {""}, "again": {""}},                                  // empty
+		{"name": {"sam"}, "password": {"one"}, "again": {"two"}},                            // not the same twice
+		{"name": {"Bad Name"}, "password": {"a new password"}, "again": {"a new password"}}, // not a user name
+		{"name": {"root1"}, "password": {"a new password"}, "again": {"a new password"}},    // taken
+		{"name": {"sam"}, "password": {"a new password"}, "again": {"a new password"}, "groups": {"nosuchgroup"}},
 	} {
 		wantStatus(t, b.post("/users", bad), http.StatusBadRequest)
 	}
@@ -130,15 +130,15 @@ func TestCreateUser(t *testing.T) {
 		t.Fatal("a refused form created a user")
 	}
 
-	wantRedirect(t, b.post("/users", url.Values{"name": {"sam"}, "password": {"sam pass"}, "again": {"sam pass"},
+	wantRedirect(t, b.post("/users", url.Values{"name": {"sam"}, "password": {"sam has this pass"}, "again": {"sam has this pass"},
 		"groups": {ops}}), "/users")
 	u, ok := f.userByName("sam")
-	if !ok || !auth.VerifyPassword(u.Hash, "sam pass") || len(u.Groups) != 1 || u.Groups[0] != ops ||
+	if !ok || !auth.VerifyPassword(u.Hash, "sam has this pass") || len(u.Groups) != 1 || u.Groups[0] != ops ||
 		u.TOTPEnabled || len(u.TOTPSecret) != 0 {
 		t.Fatalf("created user %+v", u)
 	}
 	// The new user logs in with the password alone (TOTP is the user's choice).
-	wantRedirect(t, f.browser("192.0.2.21").login("sam", "sam pass", ""), "/")
+	wantRedirect(t, f.browser("192.0.2.21").login("sam", "sam has this pass", ""), "/")
 }
 
 func TestResetPassword(t *testing.T) {
@@ -150,14 +150,14 @@ func TestResetPassword(t *testing.T) {
 
 	wantStatus(t, b.post("/users/"+id+"/password", url.Values{"password": {"a"}, "again": {"b"}}), http.StatusBadRequest)
 	wantStatus(t, b.post("/users/"+id+"/password", url.Values{"password": {""}, "again": {""}}), http.StatusBadRequest)
-	wantStatus(t, b.post("/users/nosuchuser/password", url.Values{"password": {"x"}, "again": {"x"}}), http.StatusNotFound)
-	wantRedirect(t, b.post("/users/"+id+"/password", url.Values{"password": {"new pass"}, "again": {"new pass"}}), "/users")
+	wantStatus(t, b.post("/users/nosuchuser/password", url.Values{"password": {"a new password"}, "again": {"a new password"}}), http.StatusNotFound)
+	wantRedirect(t, b.post("/users/"+id+"/password", url.Values{"password": {"a new password"}, "again": {"a new password"}}), "/users")
 
-	// Her session ended; the new password works, the old not.
+	// The session ended; the new password works, the old not.
 	wantRedirect(t, tb.get("/"), "/login")
 	f.clk.Add(30 * time.Second)
 	wantStatus(t, tb.login("tina", "old pass", f.code(secret)), http.StatusUnauthorized)
-	tb.loggedIn("tina", "new pass", secret)
+	tb.loggedIn("tina", "a new password", secret)
 }
 
 func TestPasswordResetClearsLockout(t *testing.T) {
@@ -169,8 +169,8 @@ func TestPasswordResetClearsLockout(t *testing.T) {
 		wantStatus(t, tb.login("amy", "bad pass", ""), http.StatusUnauthorized)
 	}
 	wantStatus(t, tb.login("amy", "old pass", f.code(secret)), http.StatusTooManyRequests)
-	wantRedirect(t, b.post("/users/"+id+"/password", url.Values{"password": {"new pass"}, "again": {"new pass"}}), "/users")
-	tb.loggedIn("amy", "new pass", secret)
+	wantRedirect(t, b.post("/users/"+id+"/password", url.Values{"password": {"a new password"}, "again": {"a new password"}}), "/users")
+	tb.loggedIn("amy", "a new password", secret)
 }
 
 func TestResetTOTP(t *testing.T) {
@@ -186,7 +186,7 @@ func TestResetTOTP(t *testing.T) {
 	if u.TOTPEnabled || len(u.TOTPSecret) != 0 {
 		t.Fatalf("after a reset: %+v", u)
 	}
-	// Her session ended; her next login takes the password alone, and setting TOTP up
+	// The session ended; the next login takes the password alone, and setting TOTP up
 	// again offers a new secret.
 	wantRedirect(t, ub.get("/users"), "/login")
 	wantRedirect(t, ub.login("uma", "her pass", ""), "/")
@@ -420,7 +420,7 @@ func TestRenameUserEndsSessionsAndMovesLockout(t *testing.T) {
 }
 
 // Failures at the new name before the rename were at a name nobody had: they are not the
-// user's, and do not add to the count that follows her.
+// user's, and do not add to the count that follows the user.
 func TestRenameUserDropsNewNamesCount(t *testing.T) {
 	f := newFixture(t)
 	b, _ := f.admin("root1")
@@ -473,4 +473,140 @@ func TestSessionEndsWhenNameChanges(t *testing.T) {
 	}
 	wantRedirect(t, full.get("/users"), "/login")
 	wantRedirect(t, half.get("/totp"), "/login")
+}
+
+// mustChange marks a user as one who must change the password (as init makes admin).
+func (f *fixture) mustChange(id string) {
+	f.t.Helper()
+	err := f.db.Update("test", func(tx *store.Tx) error {
+		u, _ := tx.User(id)
+		u.MustChange = true
+		return tx.Put(u)
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// The default admin (admin/admin, MustChange) gets the password page and logout only, until
+// the password is changed; then every page opens.
+func TestMustChangePassword(t *testing.T) {
+	f := newFixture(t)
+	id, _ := f.addUser("admin", "admin", []string{f.admins}, false)
+	f.mustChange(id)
+	other := f.browser("192.0.2.61") // a second login of the same user
+	wantRedirect(t, other.login("admin", "admin", ""), "/password")
+
+	b := f.browser("192.0.2.60")
+	wantRedirect(t, b.login("admin", "admin", ""), "/password")
+	for _, p := range []string{"/", "/devices", "/users", "/alerts", "/totp", "/b/" + f.root} {
+		wantRedirect(t, b.get(p), "/password")
+	}
+	for _, p := range []string{"/devices", "/users", "/totp", "/totp/off", "/notice"} {
+		w := b.post(p, url.Values{"name": {"x"}})
+		wantStatus(t, w, http.StatusForbidden)
+		if !strings.Contains(w.Body.String(), "change your password first") {
+			t.Fatalf("POST %s: %q", p, w.Body.String())
+		}
+	}
+	for _, p := range []string{"/api/tree/" + f.root, "/api/alerts/summary", "/api/bookmarks"} {
+		w := b.get(p)
+		wantStatus(t, w, http.StatusForbidden)
+		if strings.TrimSpace(w.Body.String()) != `{"error":"change your password first"}` {
+			t.Fatalf("GET %s: %q", p, w.Body.String())
+		}
+	}
+	w := b.get("/password")
+	wantStatus(t, w, http.StatusOK)
+	if !strings.Contains(w.Body.String(), `action="/password"`) {
+		t.Fatalf("no password form:\n%s", w.Body.String())
+	}
+
+	// The refusals: the same password again, too short, not the same twice, the current one
+	// wrong; none changes anything.
+	for _, c := range []struct {
+		form   url.Values
+		status int
+	}{
+		{url.Values{"current": {"admin"}, "new": {"admin"}, "again": {"admin"}}, http.StatusBadRequest},
+		{url.Values{"current": {"admin"}, "new": {"short"}, "again": {"short"}}, http.StatusBadRequest},
+		{url.Values{"current": {"admin"}, "new": {"long enough now 1"}, "again": {"long enough now 2"}}, http.StatusBadRequest},
+		{url.Values{"current": {"wrong"}, "new": {"long enough now"}, "again": {"long enough now"}}, http.StatusUnauthorized},
+	} {
+		wantStatus(t, b.post("/password", c.form), c.status)
+	}
+	if u, _ := f.user(id); !u.MustChange || !auth.VerifyPassword(u.Hash, "admin") {
+		t.Fatal("a refused change changed the user")
+	}
+	wantStatus(t, b.post("/password", url.Values{"current": {"admin"}, "new": {"admin"}, "again": {"admin"}}),
+		http.StatusBadRequest) // the same password is refused whatever the count of tries
+
+	// Sent from elsewhere: refused.
+	wantStatus(t, b.do("POST", "/password", "https://elsewhere.example",
+		url.Values{"current": {"admin"}, "new": {"new admin pass"}, "again": {"new admin pass"}}), http.StatusForbidden)
+
+	wantRedirect(t, b.post("/password", url.Values{"current": {"admin"}, "new": {"new admin pass"},
+		"again": {"new admin pass"}}), "/")
+	u, _ := f.user(id)
+	if u.MustChange || !auth.VerifyPassword(u.Hash, "new admin pass") {
+		t.Fatalf("after the change: %+v", u)
+	}
+	// This browser stays logged in and every page opens; the other login has ended.
+	for _, p := range []string{"/", "/devices", "/users", "/totp", "/password"} {
+		wantStatus(t, b.get(p), http.StatusOK)
+	}
+	wantStatus(t, b.get("/api/tree/"+f.root), http.StatusOK)
+	if w := b.get("/"); !strings.Contains(w.Body.String(), `href="/password"`) {
+		t.Fatal("the header has no link to the password page")
+	}
+	wantRedirect(t, other.get("/"), "/login")
+
+	// admin no longer logs in; the new password does, straight to the front page.
+	nb := f.browser("192.0.2.62")
+	wantStatus(t, nb.login("admin", "admin", ""), http.StatusUnauthorized)
+	wantRedirect(t, nb.login("admin", "new admin pass", ""), "/")
+}
+
+// Logout works for a user who must change the password.
+func TestMustChangeLogout(t *testing.T) {
+	f := newFixture(t)
+	id, _ := f.addUser("admin", "admin", []string{f.admins}, false)
+	f.mustChange(id)
+	b := f.browser("192.0.2.63")
+	wantRedirect(t, b.login("admin", "admin", ""), "/password")
+	wantRedirect(t, b.post("/logout", nil), "/login")
+	wantRedirect(t, b.get("/password"), "/login")
+}
+
+// A user with TOTP who must change the password lands on the password page after the code.
+func TestMustChangeAfterTOTP(t *testing.T) {
+	f := newFixture(t)
+	id, secret := f.addUser("tom", "tom pass", nil, true)
+	f.mustChange(id)
+	b := f.browser("192.0.2.64")
+	wantRedirect(t, b.login("tom", "tom pass", f.code(secret)), "/password")
+	wantRedirect(t, b.get("/"), "/password")
+}
+
+// Every user changes their own password on /password; the change is logged. An
+// administrator's reset in the web UI does not make the user change it.
+func TestChangeOwnPassword(t *testing.T) {
+	f := newFixture(t)
+	l := f.logs()
+	id, secret := f.addUser("amy", "her pass 1", nil, true)
+	b := f.browser("192.0.2.65")
+	b.loggedIn("amy", "her pass 1", secret)
+	wantRedirect(t, b.post("/password", url.Values{"current": {"her pass 1"}, "new": {"her second password"},
+		"again": {"her second password"}}), "/")
+	wantStatus(t, b.get("/"), http.StatusOK)
+	if u, _ := f.user(id); !auth.VerifyPassword(u.Hash, "her second password") || u.MustChange {
+		t.Fatalf("after the change: %+v", u)
+	}
+	l.eventually(t, "amy changed their password")
+
+	a, _ := f.admin("root1")
+	wantRedirect(t, a.post("/users/"+id+"/password", url.Values{"password": {"a reset password"}, "again": {"a reset password"}}), "/users")
+	if u, _ := f.user(id); u.MustChange {
+		t.Fatal("an administrator's reset set MustChange")
+	}
 }

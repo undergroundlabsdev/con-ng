@@ -83,5 +83,38 @@ type Queuer interface {
 	Queued() (int, error)
 }
 
+// Emptier is a port that can tell whether everything written to it has left it, the bytes in
+// the UART itself too (Queued does not count those) where its driver knows of them.
+type Emptier interface {
+	Empty() (bool, error)
+}
+
+// DTRDropper is a port with a DTR line, or one that may have it: DropDTR drops the line for
+// DTRLength (ErrNoDTR: it has none after all), and calls dropped when it is down.
+type DTRDropper interface {
+	DropDTR(dropped func()) error
+}
+
+// ErrNoDTR is the answer of a port that has no DTR line.
+var ErrNoDTR = errors.New("there is no DTR line on this port")
+
 // Opener opens a port, and is called again to reopen it after a failure.
 type Opener func() (Port, error)
+
+// NoticeError is an error of a port's opener or reader whose text the people attached are
+// told as it is, not as a "port error": a defined system's connection that closed, or a
+// system that cannot be opened now, says why in its own words.
+type NoticeError struct{ Text string }
+
+func (e *NoticeError) Error() string { return e.Text }
+
+// ErrGone is the answer to what was asked of a port that was closed meanwhile.
+var ErrGone = errors.New("the port is closed")
+
+// ErrNoAnswer is an adapter that did not do what it was asked within the limit: whoever says so
+// has given the port up, and closes it.
+var ErrNoAnswer = errors.New("no answer from the adapter")
+
+// ErrNotYet is an opener's answer for a port that is there but cannot be opened yet: it is
+// tried again, and nobody is told.
+var ErrNotYet = errors.New("not open yet")

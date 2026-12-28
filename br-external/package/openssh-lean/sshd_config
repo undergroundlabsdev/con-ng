@@ -15,7 +15,8 @@ Include /run/con-ng/sshd-passwords.conf
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 # Passwords through PAM: pam_slc asks the console service (TACACS+, RADIUS or the unit's
-# own passwords; the account's own hash if the service is not running).
+# own passwords; while the service is not running, the account's own hash, or with an outside
+# check set nobody's).
 UsePAM yes
 PubkeyAcceptedAlgorithms ssh-ed25519
 HostKeyAlgorithms ssh-ed25519
@@ -28,13 +29,42 @@ MACs hmac-sha2-256-etm@openssh.com
 DisableForwarding yes
 PermitTunnel no
 MaxSessions 1
+# Connections that have not logged in: 30 at once in all. With all places taken a newcomer gets
+# the place of one of them (our patch 0002, make_room): of an address with at least two more than
+# their own, else, when they have none, of the oldest after 20 s, or at once when somebody has logged in
+# from their address since sshd last read its settings (one that had to go itself waits 180 s for that). So no such flood keeps an
+# administrator out for long (tests/ssh_flood.py); without the patch eight did. Each takes about 740 kB (measured in the emulated
+# unit), so a flood can take 22 MB of the unit's 128; sshd's own 100 took 77 MB. One IPv4
+# address, or one IPv6 network (/64: a host has as many addresses there as it likes), may hold
+# 4 of them: several copies started at once from one machine, or people behind one router, get
+# in. Who has
+# logged in counts no more. sshd's penalties for failed logins go by the same blocks: a host
+# that earns one shares it with its IPv6 network. The device ports' SSH (sshd -i, one for each
+# connection) has neither: ssh-gate counts there.
+MaxStartups 30
+PerSourceMaxStartups 4
+PerSourceNetBlockSize 32:64
+# The time to log in, the typing in it: with every login server (TACACS+, RADIUS) silent the
+# unit's own password decides only after up to 90 s, and 10 s more when the console service
+# was away (console/internal/aaa: a test there holds the sum against this).
+LoginGraceTime 120
 # The unit's own SSH is root's and the administrators' (the group wheel, which may become
 # root, the superuser, with doas): an administrator's keys are those the web UI's Users
 # panel holds, in the accounts; root takes keys only. Ordinary console users have system accounts
 # for SSH to the device ports (sshd_config_ports) and must not log in here.
 AuthorizedKeysFile .ssh/authorized_keys /run/con-ng/accounts/keys/%u
-AllowGroups root wheel
+# recovery is the device account of the recovery store (only while scp and sftp are on).
+AllowGroups root wheel recovery
 # The login notice (set in the web UI; console-sync keeps root's copy) before the password,
-# and not again after it (/etc/motd is the same text, for the console port).
+# and not again after it (the console port's getty shows the same text before its prompt).
 Banner /run/con-ng/notice
 PrintMotd no
+# sftp is the server's own (there is no sftp-server program), with group-writable files
+# (-u masks only the mode a client asks for: console-sync makes every stored file 0664).
+# Only the recovery account reaches it, and the store holds plain files with plain names:
+# it may make no folders or links and rename nothing (the request names are sftp-server's
+# own, as its -Q requests lists them). Other bad names console-sync removes.
+Subsystem sftp internal-sftp -u 0002 -P mkdir,rmdir,symlink,hardlink,posix-rename,rename
+# The recovery account's Match block: closed (no sessions) until console-sync writes it open.
+# This Include stays the last line: a Match block runs to the end of the configuration.
+Include /run/con-ng/sshd-recovery.conf

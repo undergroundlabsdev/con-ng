@@ -136,3 +136,29 @@ func TestServerTextIsCleaned(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// A login a server decided is marked so whether or not the server gives the rights too: the
+// expiry of the unit's own password has no part in it.
+func TestServerLoginIsOutside(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		dir := t.TempDir()
+		users, err := auth.OpenStore(filepath.Join(dir, "users.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		users.Create("root1", "local password", auth.RoleAdmin, nil, nil, false)
+		users.Create("alice", "local password", auth.RoleUser, nil, nil, false)
+		ch := &Checker{Users: users, Path: filepath.Join(dir, File)}
+		c := Config{Mode: "tacacs", Servers: []string{"10.0.0.9:49"}, Secret: "k"}
+		if on {
+			c.Rights = &auth.Rule{On: true, Level: "use", Ports: "all", Except: []string{"root1"}}
+		}
+		if err := ch.Change(ch.Users, c); err != nil {
+			t.Fatal(err)
+		}
+		ch.ask = func(context.Context, Config, string, string, string) Result { return Result{Reached: true, OK: true} }
+		if u, ok, how := ch.Login(context.Background(), "alice", "x", ""); !ok || !u.Outside {
+			t.Errorf("rights %v: %v, outside %v (%s)", on, ok, u.Outside, how)
+		}
+	}
+}

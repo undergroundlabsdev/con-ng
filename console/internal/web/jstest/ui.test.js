@@ -90,7 +90,7 @@ test("settings loaders do not show their pane themselves", () => {
 // may avoid lowering the policy while people work, believing it cuts them off.
 test("saving the mothership policy says the links and terminals go on", () => {
   const src = require("fs").readFileSync(require("path").join(__dirname, "../static/console.js"), "utf8");
-  const m = /"mship-pol-save"[\s\S]*?show\("mship-note", "([^"]+)"\)/.exec(src);
+  const m = /show\("mship-note", joined \? "([^"]+)"/.exec(src);
   assert.ok(m, "the note after saving the policy not found");
   assert.doesNotMatch(m[1], /made again/);
   assert.match(m[1], /go on/);

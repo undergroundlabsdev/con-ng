@@ -1,0 +1,76 @@
+login: no session is closed after a login that was refused
+
+With LOGIN_SESSION_AS_CHILD every refused try ends in login_pam_end(), which
+closes a PAM session that was never opened. pam_unix then logs
+
+	pam_unix(login:session): session closed for user NAME
+
+with NAME as it was typed: also when there is no such user, and what was
+typed is a password, one line too early. Everything else that is logged of a
+refused login leaves such a name out (login itself says "UNKNOWN", pam_unix
+"user unknown"). The session is now closed only when it was opened.
+
+--- a/loginutils/login.c
++++ b/loginutils/login.c
+@@ -230,10 +230,16 @@
+ #endif
+ 
+ #if ENABLE_LOGIN_SESSION_AS_CHILD && ENABLE_PAM
+-static void login_pam_end(pam_handle_t *pamh)
++static void login_pam_end(pam_handle_t *pamh, int opened)
+ {
+ 	int pamret;
+ 
++	if (!opened) {
++		/* Refused: there is no session to close. pam_unix would log
++		 * "session closed for user NAME", whatever was typed as the name */
++		pam_end(pamh, PAM_AUTH_ERR);
++		return;
++	}
+ 	pamret = pam_setcred(pamh, PAM_DELETE_CRED);
+ 	if (pamret != PAM_SUCCESS) {
+ 		bb_error_msg("pam_%s failed: %s (%d)", "setcred",
+@@ -251,7 +257,7 @@
+ 	}
+ }
+ #else
+-# define login_pam_end(pamh) ((void)0)
++# define login_pam_end(pamh, opened) ((void)(opened))
+ #endif
+ 
+ static void get_username_or_die(char *buf, int size_buf)
+@@ -336,6 +342,7 @@
+ 	IF_SELINUX(security_context_t user_sid = NULL;)
+ #if ENABLE_PAM
+ 	int pamret;
++	int opened = 0;
+ 	pam_handle_t *pamh;
+ 	const char *pamuser;
+ 	const char *failed_msg;
+@@ -472,6 +479,7 @@
+ 			failed_msg = "open_session";
+ 			goto pam_auth_failed;
+ 		}
++		opened = 1;
+ 		pamret = pam_setcred(pamh, PAM_ESTABLISH_CRED);
+ 		if (pamret != PAM_SUCCESS) {
+ 			failed_msg = "setcred";
+@@ -484,7 +492,8 @@
+ 		 * to know _why_ login failed */
+ 		syslog(LOG_WARNING, "pam_%s call failed: %s (%d)", failed_msg,
+ 					pam_strerror(pamh, pamret), pamret);
+-		login_pam_end(pamh);
++		login_pam_end(pamh, opened);
++		opened = 0;
+ 		safe_strncpy(username, "UNKNOWN", sizeof(username));
+ #else /* not PAM */
+ 		pw = getpwnam(username);
+@@ -546,7 +555,7 @@
+ 			wait_for_exitstatus(child_pid);
+ 		}
+ 		update_utmp_DEAD_PROCESS(my_pid);
+-		login_pam_end(pamh);
++		login_pam_end(pamh, 1);
+ 		return 0;
+ 	}
+ #endif

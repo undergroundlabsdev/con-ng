@@ -13,7 +13,7 @@
 <table class="ports">
 <thead><tr><th>Device</th><th>Branch</th><th class="num">Port</th><th>Name</th><th>Tags</th><th>State</th><th>Alerts</th><th></th></tr></thead>
 <tbody>
-{{range .Ports}}<tr id="p-{{.DeviceID}}-{{.N}}"><td><a href="/d/{{.DeviceID}}">{{.Device}}</a></td><td>{{.Branch}}</td><td class="num">{{.N}}</td><td>{{.Name}}</td><td>{{range .Tags}}<span class="tagchip" style="background:{{.Color}};color:{{.Ink}}"{{with .Comment}} title="{{.}}"{{end}}>{{.Name}}</span> {{end}}</td><td>{{.State}}</td><td>{{.Alerts}}</td><td class="open">{{if .Link}}<a class="button small" href="/?open={{.DeviceID}}:{{.N}}">{{.Link}}</a>{{end}}</td></tr>
+{{range .Ports}}<tr id="p-{{.DeviceID}}-{{.Ref}}"><td><a href="/d/{{.DeviceID}}">{{.Device}}</a></td><td>{{.Branch}}</td><td class="num">{{.Called}}</td><td>{{.Name}}</td><td>{{range .Tags}}<span class="tagchip" style="background:{{.Color}};color:{{.Ink}}"{{with .Comment}} title="{{.}}"{{end}}>{{.Name}}</span> {{end}}</td><td>{{.State}}</td><td>{{.Alerts}}</td><td class="open">{{if .Link}}<a class="button small" href="/?open={{.DeviceID}}:{{.Ref}}">{{.Link}}</a>{{end}}</td></tr>
 {{end}}</tbody>
 </table>
 {{else if .Rule}}<p class="dim">No port you may see carries these tags.</p>{{end}}

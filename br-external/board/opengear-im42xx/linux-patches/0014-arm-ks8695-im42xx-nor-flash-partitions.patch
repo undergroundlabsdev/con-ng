@@ -1,0 +1,410 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Wed, 23 Dec 2026 00:00:02 +0000
+Subject: [PATCH] ARM: ks8695: IM42xx: the NOR flash and its partitions
+
+The IM42xx's flash is an Intel 28F128J3A (16 MiB, 128 blocks of 128
+KiB) on an 8-bit bus. U-Boot 1.1.1 leaves its four chip selects as four
+consecutive 4 MiB windows from 0x03000000 (ROMCON0, ROMCON1, EXTACON0,
+EXTACON1; ERGCON gives all four 8-bit width), so the whole chip shows
+contiguously there, up to 0x03fdffff, where external bank 1's window
+ends. The stock kernel overlaid all four at 0x03800000 and switched
+banks with ERGCON's width fields; a backup read through U-Boot's
+contiguous window and one read by the stock kernel through its map are
+byte-identical in every block both read, in all four banks, and
+nothing in this kernel moves those windows.
+
+Map that window, 0x03000000-0x03fdffff (the last block, under external
+bank 2 and the SoC's registers, is not used), in the board's own
+map_info of exactly 0xfe0000 bytes, probe it with cfi_probe at
+late_initcall (after the chip driver registers), and register the
+board's partitions only (no parser, so the command line, which U-Boot
+reads from the flash, cannot redefine them):
+
+  u-boot           0x000000  128 KiB  read only
+  boot-config      0x020000  128 KiB  read only (MACs, boot arguments)
+  con-ng-settings  0x040000    2 MiB  JFFS2
+  con-ng-image     0x240000  0xd40000 image.bin, where the normal boot's
+                                      "gofsk 0x03240000 0x00da0000" reads it
+  con-ng-key       0xf80000  256 KiB  the unit's master key, two copies
+  con-ng-bootrec   0xfc0000  128 KiB  the boot record
+
+The last two were the end of con-ng-image once. They are partitions of
+their own so that an image's erase, which is of its whole partition,
+does not reach the key.
+
+Not the generic physmap driver: it sizes its map to the largest power
+of two in its resource, 8 MiB, and the CFI layer cuts the device to the
+map's size, which left the image partition 0x5c0000 bytes long on the
+unit (hardware gate 1). With the 0xfe0000 map the CFI layer cuts the 16
+MiB chip to the window instead.
+
+The flash is mapped only if the bank registers still hold U-Boot's
+layout. After registration, a con-ng partition whose size or erase
+block is not the board's is made read only, with an ALERT.
+
+Before each access, read the address and three near it and throw the
+values away, as the stock kernel's map does. Without that the first
+write on the unit gave up on buffers the chip had stored: the ready bit
+was not seen in time.
+
+The CFI driver's give-up limits come from the chip's table. Log
+the chip's times and raise the limits to at least 0.5 s for a write and
+16 s for an erase, what the driver uses for a chip that names none. A
+write or erase still ends as soon as the chip is seen ready. The erase
+limit is rounded so that the driver's unsigned count meets zero.
+
+The boot loader runs from the flash after the watchdog reset, which
+does not reset the chip; the CFI driver puts it in read-array mode from
+its reboot notifier, which a panic or emergency restart skips. So the
+board's restart writes the read-array command first.
+
+---
+--- a/arch/arm/mach-ks8695/board-og.c
++++ b/arch/arm/mach-ks8695/board-og.c
+@@ -19,6 +19,11 @@
+ #include <linux/usb/sl811.h>
+ #include <linux/i2c.h>
+ #include <linux/i2c-algo-bit.h>
++#include <linux/reboot.h>
++#include <linux/mtd/mtd.h>
++#include <linux/mtd/partitions.h>
++#include <linux/mtd/map.h>
++#include <linux/mtd/cfi.h>
+ #include <asm/mach-types.h>
+ #include <asm/mach/arch.h>
+ #include <asm/mach/map.h>
+@@ -241,6 +246,312 @@
+ 	og_im42xx_mac(KS8695_WAN_VA, "eth1 (WAN)", mac + 6);
+ }
+ 
++#if IS_BUILTIN(CONFIG_MTD) && IS_BUILTIN(CONFIG_MTD_CFI)
++#ifndef CONFIG_MTD_COMPLEX_MAPPINGS
++#error the IM42xx flash needs its own access functions: CONFIG_MTD_COMPLEX_MAPPINGS
++#endif
++
++/*
++ * IM42xx NOR flash: an Intel 28F128J3A, 16 MiB in 128 blocks of 128 KiB,
++ * on an 8-bit bus.  U-Boot 1.1.1 leaves its four chip selects as four
++ * consecutive 4 MiB windows, so the whole chip shows contiguously from
++ * 0x03000000: ROM bank 0 (0x03000000, above the SDRAM, see
++ * og_im42xx_flash_window), ROM bank 1 (0x03400000), external bank 0
++ * (0x03800000) and external bank 1 (0x03c00000, whose last block field
++ * ends it at 0x03fdffff), all 8 bits wide (ERGCON 0x30050005).  The
++ * stock kernel put all four at 0x03800000 and switched them with ERGCON's
++ * width fields; a backup read through U-Boot's contiguous window and one
++ * read by the stock kernel are byte-identical in every block both read, in
++ * all four banks.  Nothing in this kernel moves those windows (the SL811
++ * init only adds bank 2's width).
++ *
++ * The window stops at 0x03fe0000: the chip's last block (127) is half under
++ * external bank 2 (the SL811) and half under the SoC's registers, and is
++ * not used.  The map is this board's own, of exactly 0xfe0000 bytes: the
++ * generic physmap driver sizes its map to the largest power of two in its
++ * resource (8 MiB here), and the CFI layer cuts the device down to the
++ * map's size, which left the image partition 0x5c0000 bytes long on the
++ * unit.  With 0xfe0000 the chip (16 MiB) is cut to the window ("Reducing
++ * visibility"), so nothing at or past 0xfe0000 is addressed.  The
++ * partitions: U-Boot and the sector with the MAC addresses and the boot
++ * arguments read only, then con-ng's settings (JFFS2), its image
++ * (image.bin's format, where the boot loader's "gofsk 0x03240000
++ * 0x00da0000" reads it: that length is what gofsk may copy, not what is
++ * there), the unit's master key and the boot record.  No partition parser runs: the command line, which
++ * the boot loader takes from the flash, cannot change these.  After they
++ * are registered, a partition of con-ng's whose size or erase block is not
++ * the board's is made read only, with an ALERT.
++ */
++#define OG_IM42XX_FLASH_BASE	0x03000000
++#define OG_IM42XX_FLASH_SIZE	0x00fe0000
++
++static struct mtd_partition og_im42xx_flash_parts[] = {
++	{
++		.name		= "u-boot",
++		.offset		= 0,
++		.size		= SZ_128K,
++		.mask_flags	= MTD_WRITEABLE,
++	}, {
++		.name		= "boot-config",
++		.offset		= 0x00020000,
++		.size		= SZ_128K,
++		.mask_flags	= MTD_WRITEABLE,
++	}, {
++		.name		= "con-ng-settings",
++		.offset		= 0x00040000,
++		.size		= SZ_2M,
++	}, {
++		.name		= "con-ng-image",
++		.offset		= 0x00240000,
++		.size		= 0x00d40000,
++	}, {
++		.name		= "con-ng-key",
++		.offset		= 0x00f80000,
++		.size		= SZ_256K,
++	}, {
++		.name		= "con-ng-bootrec",
++		.offset		= 0x00fc0000,
++		.size		= SZ_128K,
++	},
++};
++
++static const char * const og_im42xx_flash_parsers[] = { NULL };
++
++static struct map_info og_im42xx_flash_map = {
++	.name		= "og-im42xx-flash",
++	.phys		= OG_IM42XX_FLASH_BASE,
++	.size		= OG_IM42XX_FLASH_SIZE,
++	.bankwidth	= 1,
++};
++
++/* The bank registers hold the boot loader's layout (og_init). */
++static bool og_im42xx_flash_layout_ok;
++/* The flash's first byte, mapped once the flash is registered (restart). */
++static void __iomem *og_im42xx_flash_cmd;
++
++/* A bank register's window: its base and its end (exclusive), from the
++ * pointer fields (bits 21:12 and 31:22, in 64 KiB units). */
++static void __init og_im42xx_bank(u32 reg, u32 *base, u32 *end)
++{
++	*base = ((reg >> 12) & 0x3ff) << 16;
++	*end = (((reg >> 22) & 0x3ff) + 1) << 16;
++}
++
++#define OG_IM42XX_ERGCON_WIDTHS	(ERGCON_DSR0 | ERGCON_DSR1 | ERGCON_DSX0 | ERGCON_DSX1)
++#define OG_IM42XX_ERGCON_8BIT	0x00050005	/* each of the four: 01, 8 bits */
++
++/* From og_init: the registers, before anything moves them. */
++static void __init og_im42xx_flash_init(void)
++{
++	u32 romcon0 = readl_relaxed(KS8695_MEM_VA + KS8695_ROMCON0);
++	u32 romcon1 = readl_relaxed(KS8695_MEM_VA + KS8695_ROMCON1);
++	u32 extacon0 = readl_relaxed(KS8695_MEM_VA + KS8695_EXTACON0);
++	u32 extacon1 = readl_relaxed(KS8695_MEM_VA + KS8695_EXTACON1);
++	u32 ergcon = readl_relaxed(KS8695_MEM_VA + KS8695_ERGCON);
++	u32 b1, e1, b2, e2, b3, e3;
++
++	og_im42xx_bank(romcon1, &b1, &e1);
++	og_im42xx_bank(extacon0, &b2, &e2);
++	og_im42xx_bank(extacon1, &b3, &e3);
++	og_im42xx_flash_layout_ok =
++		og_im42xx_flash_window(romcon0) == OG_IM42XX_FLASH_BASE &&
++		b1 == OG_IM42XX_FLASH_BASE + SZ_4M && e1 == b1 + SZ_4M &&
++		b2 == e1 && e2 == b2 + SZ_4M &&
++		b3 == e2 && e3 >= OG_IM42XX_FLASH_BASE + OG_IM42XX_FLASH_SIZE &&
++		(ergcon & OG_IM42XX_ERGCON_WIDTHS) == OG_IM42XX_ERGCON_8BIT;
++	if (!og_im42xx_flash_layout_ok)
++		pr_warn("og: the flash banks are not the boot loader's contiguous 16 MiB (ROMCON0 %08x ROMCON1 %08x EXTACON0 %08x EXTACON1 %08x ERGCON %08x): no flash device\n",
++			romcon0, romcon1, extacon0, extacon1, ergcon);
++}
++
++/*
++ * The self-check: each of con-ng's partitions must have the board's size
++ * and 128 KiB erase blocks, or nothing may write it (a misdescribed layout
++ * must never be written).
++ */
++static void __init og_im42xx_flash_selfcheck(void)
++{
++	static const struct {
++		const char *name;
++		u64 size;
++	} want[] = {
++		{ "con-ng-settings", SZ_2M },
++		{ "con-ng-image", 0x00d40000 },
++		{ "con-ng-key", SZ_256K },
++		{ "con-ng-bootrec", SZ_128K },
++	};
++	struct mtd_info *mtd;
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(want); i++) {
++		mtd = get_mtd_device_nm(want[i].name);
++		if (IS_ERR(mtd)) {
++			pr_alert("og: ALERT: the flash partition %s is missing\n",
++				 want[i].name);
++			continue;
++		}
++		if (mtd->size != want[i].size || mtd->erasesize != SZ_128K) {
++			mtd->flags &= ~MTD_WRITEABLE;
++			pr_alert("og: ALERT: the flash partition %s is %llx bytes in blocks of %x, not %llx in blocks of 20000: it is read only\n",
++				 want[i].name, (unsigned long long)mtd->size,
++				 mtd->erasesize,
++				 (unsigned long long)want[i].size);
++		}
++		put_mtd_device(mtd);
++	}
++}
++
++/*
++ * The accesses.  Before each one the stock kernel's map reads the address,
++ * then three others near it (the address with bit 2, bits 0 and 3, and bit
++ * 8 flipped), and throws the values away; it changes nothing else in the
++ * banks' timing.  Without that, this kernel's first write on the unit gave
++ * up ("buffer write error (status timeout)") on buffers the chip had
++ * stored: polling one address, it did not see the ready bit in time.  The
++ * chip latches its status at the start of a read cycle, so a status that
++ * stays old while nothing but one address is read fits both.  So do what
++ * stock does.  The reads have no side effect in any of the chip's modes.
++ */
++static void og_im42xx_flash_settle(void __iomem *p)
++{
++	unsigned long a = (unsigned long)p;
++
++	readb_relaxed(p);
++	readb_relaxed((void __iomem *)(a ^ 0x4));
++	readb_relaxed((void __iomem *)(a ^ 0x9));
++	readb_relaxed((void __iomem *)(a ^ 0x100));
++}
++
++static map_word og_im42xx_flash_read(struct map_info *map, unsigned long ofs)
++{
++	og_im42xx_flash_settle(map->virt + ofs);
++	return inline_map_read(map, ofs);
++}
++
++static void og_im42xx_flash_write(struct map_info *map, const map_word datum,
++				  unsigned long ofs)
++{
++	og_im42xx_flash_settle(map->virt + ofs);
++	inline_map_write(map, datum, ofs);
++}
++
++static void og_im42xx_flash_copy_from(struct map_info *map, void *to,
++				      unsigned long from, ssize_t len)
++{
++	og_im42xx_flash_settle(map->virt + from);
++	inline_map_copy_from(map, to, from, len);
++}
++
++/*
++ * How long the CFI driver waits for the chip before it gives a write or an
++ * erase up, in microseconds (its own unit; it counts a poll as one).  It
++ * takes these limits from the chip's CFI table.  They are only give-up
++ * limits: a write still ends at the first poll that shows the chip ready.
++ * Should the ready bit come late in spite of the reads above, a write must
++ * become slow, not fail: use at least the limits the driver itself takes
++ * for a chip that names none, 0.5 s for a write (50 ticks; the data sheet's
++ * maximum is under 1 ms) and 16 s for an erase (it sleeps meanwhile; the
++ * data sheet's maximum is 5 s).  Both are well inside the watchdog's 60 s,
++ * and the driver lets other processes run between polls.
++ *
++ * The erase limit is also rounded: the driver first sleeps half the typical
++ * time and then takes a tick's 10 ms at a time off an unsigned count, which
++ * must meet zero exactly or it wraps, and a chip that never answers would
++ * be waited for more than an hour (the table's own values do that).
++ */
++#define OG_IM42XX_WRITE_MAX_US	500000
++#define OG_IM42XX_ERASE_MAX_US	16000000
++
++static void __init og_im42xx_flash_times(struct map_info *map)
++{
++	struct cfi_private *cfi = map->fldrv_priv;
++	struct flchip *chip;
++	int i;
++
++	for (i = 0; i < cfi->numchips; i++) {
++		chip = &cfi->chips[i];
++		pr_info("og: flash times from the chip (typical/maximum): word %d/%d us, buffer of %d bytes %d/%d us, block erase %d/%d ms\n",
++			chip->word_write_time, chip->word_write_time_max,
++			1 << cfi->cfiq->MaxBufWriteSize,
++			chip->buffer_write_time, chip->buffer_write_time_max,
++			chip->erase_time / 1000, chip->erase_time_max / 1000);
++		chip->word_write_time_max =
++			max(chip->word_write_time_max, OG_IM42XX_WRITE_MAX_US);
++		chip->buffer_write_time_max =
++			max(chip->buffer_write_time_max, OG_IM42XX_WRITE_MAX_US);
++		chip->erase_time_max =
++			max(chip->erase_time_max, OG_IM42XX_ERASE_MAX_US);
++		if (chip->erase_time / 2 >= USEC_PER_SEC / HZ)
++			chip->erase_time_max = chip->erase_time / 2 +
++				roundup(chip->erase_time_max - chip->erase_time / 2,
++					(int)(USEC_PER_SEC / HZ));
++		pr_info("og: flash limits used: word %d us, buffer %d us, block erase %d ms\n",
++			chip->word_write_time_max, chip->buffer_write_time_max,
++			chip->erase_time_max / 1000);
++	}
++}
++
++/* After the CFI chip driver has registered itself (device_initcall). */
++static int __init og_im42xx_flash_probe(void)
++{
++	struct map_info *map = &og_im42xx_flash_map;
++	struct mtd_info *mtd;
++
++	if (!machine_is_im42xx() || !og_im42xx_flash_layout_ok)
++		return 0;
++	map->virt = ioremap(map->phys, map->size);
++	if (!map->virt) {
++		pr_warn("og: cannot map the flash at %08lx\n", (unsigned long)map->phys);
++		return 0;
++	}
++	simple_map_init(map);
++	map->read = og_im42xx_flash_read;
++	map->write = og_im42xx_flash_write;
++	map->copy_from = og_im42xx_flash_copy_from;
++	mtd = do_map_probe("cfi_probe", map);
++	if (!mtd) {
++		pr_warn("og: no CFI flash answered at %08lx: no flash device\n",
++			(unsigned long)map->phys);
++		iounmap(map->virt);
++		return 0;
++	}
++	og_im42xx_flash_times(map);
++	mtd->owner = THIS_MODULE;
++	if (mtd->size != OG_IM42XX_FLASH_SIZE)
++		pr_alert("og: ALERT: the flash device is %llx bytes, not the window's %x\n",
++			 (unsigned long long)mtd->size, OG_IM42XX_FLASH_SIZE);
++	if (mtd_device_parse_register(mtd, og_im42xx_flash_parsers, NULL,
++				      og_im42xx_flash_parts,
++				      ARRAY_SIZE(og_im42xx_flash_parts))) {
++		pr_warn("og: the flash partitions were not registered\n");
++		map_destroy(mtd);
++		iounmap(map->virt);
++		return 0;
++	}
++	og_im42xx_flash_cmd = map->virt;
++	pr_info("og: flash at %08lx-%08lx (4 banks of 4 MiB, 8 bits, a map of %lx bytes), partitions u-boot and boot-config read only\n",
++		(unsigned long)map->phys,
++		(unsigned long)map->phys + map->size - 1, map->size);
++	og_im42xx_flash_selfcheck();
++	return 0;
++}
++late_initcall(og_im42xx_flash_probe);
++
++/*
++ * The boot loader runs from the flash after the watchdog's reset, which
++ * does not reset the chip: it must be in read-array mode then.  The CFI
++ * driver's reboot notifier sees to that in an ordinary restart; a panic or
++ * emergency restart skips the notifiers, so write the read-array command
++ * (0xff, a command cycle: nothing stored changes) before the reset.
++ */
++static void og_im42xx_restart(enum reboot_mode mode, const char *cmd)
++{
++	if (og_im42xx_flash_cmd)
++		writeb(0xff, og_im42xx_flash_cmd);
++	ks8695_restart(mode, cmd);
++}
++#endif
++
+ /*
+  * IM42xx external USB port: a Cypress SL811HS host controller on the
+  * KS8695's external I/O bank 2, its address register at 0x03fe0100 and its
+@@ -408,6 +719,9 @@
+ #ifdef CONFIG_MACH_IM42xx
+ 	if (machine_is_im42xx()) {
+ 		og_im42xx_macs_init();
++#if IS_BUILTIN(CONFIG_MTD) && IS_BUILTIN(CONFIG_MTD_CFI)
++		og_im42xx_flash_init();
++#endif
+ 		if (IS_ENABLED(CONFIG_USB_SL811_HCD))
+ 			og_im42xx_sl811_init();
+ #if IS_BUILTIN(CONFIG_I2C_ALGOBIT)
+@@ -474,6 +788,10 @@
+ 	.init_irq	= ks8695_init_irq,
+ 	.init_machine	= og_init,
+ 	.init_time	= ks8695_timer_init,
++#if IS_BUILTIN(CONFIG_MTD) && IS_BUILTIN(CONFIG_MTD_CFI)
++	.restart        = og_im42xx_restart,
++#else
+ 	.restart        = ks8695_restart,
++#endif
+ MACHINE_END
+ #endif

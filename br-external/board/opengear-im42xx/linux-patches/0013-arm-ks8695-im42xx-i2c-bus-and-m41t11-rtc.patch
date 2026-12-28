@@ -1,0 +1,142 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Wed, 23 Dec 2026 00:00:01 +0000
+Subject: [PATCH] ARM: ks8695: IM42xx: the I2C bus on GPIO6-8 and its M41T11
+ RTC
+
+The IM42xx's clock is an ST M41T11 at address 0x68 on an I2C bus the
+stock kernel bit-bangs on GPIO lines (its own i2c-og-gpio driver): SDA
+is split in two pins, GPIO6 driving it (1 releases, 0 pulls low) and
+GPIO7 reading it, and SCL is GPIO8. Its probe sets GPIO6 and GPIO8 high
+and makes them outputs, makes GPIO7 an input, and adds an i2c-algo-bit
+bus 0 whose setsda/setscl write the data register's GPIO6/GPIO8 bits,
+getsda reads GPIO7 and getscl reads GPIO8 back, with udelay 40 and a
+timeout of 100 jiffies (100 ms at its HZ 1000). og_init registers the
+board info "m41t11" at 0x68 on bus 0.
+
+Do the same through gpiolib: the three lines requested (GPIO6 and GPIO8
+high outputs, GPIO7 an input), an i2c-algo-bit adapter numbered 0 with
+udelay 40 and a timeout of HZ / 10, added at device_initcall, once the
+I2C core is up; the board info registered from og_init, before it. The
+5.3 rtc-ds1307 driver handles the m41t11. All of it only when
+i2c-algo-bit is built in.
+
+---
+--- a/arch/arm/mach-ks8695/board-og.c
++++ b/arch/arm/mach-ks8695/board-og.c
+@@ -17,6 +17,8 @@
+ #include <linux/sizes.h>
+ #include <linux/etherdevice.h>
+ #include <linux/usb/sl811.h>
++#include <linux/i2c.h>
++#include <linux/i2c-algo-bit.h>
+ #include <asm/mach-types.h>
+ #include <asm/mach/arch.h>
+ #include <asm/mach/map.h>
+@@ -299,6 +301,92 @@
+ 	ks8695_gpio_interrupt(KS8695_GPIO_1, IRQ_TYPE_LEVEL_HIGH);
+ 	platform_device_register(&og_im42xx_sl811);
+ }
++
++#if IS_BUILTIN(CONFIG_I2C_ALGOBIT)
++/*
++ * IM42xx I2C bus, with the RTC on it (an ST M41T11 at 0x68): bit-banged on
++ * GPIO lines, as the stock kernel's i2c-og-gpio does it.  SDA is split in
++ * two pins: GPIO6 drives it (an output: 1 releases it, 0 pulls it low) and
++ * GPIO7 reads it (an input); SCL is GPIO8, an output.  The stock driver
++ * sets both outputs high before it starts, reads SCL back from the data
++ * register, and runs i2c-algo-bit with udelay 40 (about 12 kHz) and a
++ * timeout of 100 ms, as bus 0.  The same here, through gpiolib.
++ */
++#define OG_IM42XX_I2C_SDA_OUT	6
++#define OG_IM42XX_I2C_SDA_IN	7
++#define OG_IM42XX_I2C_SCL	8
++
++static void og_im42xx_i2c_setsda(void *data, int state)
++{
++	gpio_set_value(OG_IM42XX_I2C_SDA_OUT, state);
++}
++
++static void og_im42xx_i2c_setscl(void *data, int state)
++{
++	gpio_set_value(OG_IM42XX_I2C_SCL, state);
++}
++
++static int og_im42xx_i2c_getsda(void *data)
++{
++	return gpio_get_value(OG_IM42XX_I2C_SDA_IN);
++}
++
++static int og_im42xx_i2c_getscl(void *data)
++{
++	return gpio_get_value(OG_IM42XX_I2C_SCL);
++}
++
++static struct i2c_algo_bit_data og_im42xx_i2c_bit = {
++	.setsda		= og_im42xx_i2c_setsda,
++	.setscl		= og_im42xx_i2c_setscl,
++	.getsda		= og_im42xx_i2c_getsda,
++	.getscl		= og_im42xx_i2c_getscl,
++	.udelay		= 40,
++	.timeout	= HZ / 10,
++};
++
++static struct i2c_adapter og_im42xx_i2c_adapter = {
++	.owner		= THIS_MODULE,
++	.name		= "i2c-og-gpio0",
++	.algo_data	= &og_im42xx_i2c_bit,
++	.nr		= 0,
++};
++
++static struct i2c_board_info og_im42xx_i2c_devices[] __initdata = {
++	{ I2C_BOARD_INFO("m41t11", 0x68) },
++};
++
++static const struct gpio og_im42xx_i2c_gpios[] __initconst = {
++	{ OG_IM42XX_I2C_SDA_OUT, GPIOF_OUT_INIT_HIGH, "I2C SDA out" },
++	{ OG_IM42XX_I2C_SDA_IN, GPIOF_IN, "I2C SDA in" },
++	{ OG_IM42XX_I2C_SCL, GPIOF_OUT_INIT_HIGH, "I2C SCL" },
++};
++
++/* The bus, once the I2C core is up (the board's devices are known by then). */
++static int __init og_im42xx_i2c_init(void)
++{
++	int ret;
++
++	if (!machine_is_im42xx())
++		return 0;
++	ret = gpio_request_array(og_im42xx_i2c_gpios,
++				 ARRAY_SIZE(og_im42xx_i2c_gpios));
++	if (ret) {
++		pr_warn("og: I2C bus: GPIO6-8 not available (%d)\n", ret);
++		return ret;
++	}
++	ret = i2c_bit_add_numbered_bus(&og_im42xx_i2c_adapter);
++	if (ret) {
++		pr_warn("og: I2C bus 0 not added (%d)\n", ret);
++		gpio_free_array(og_im42xx_i2c_gpios,
++				ARRAY_SIZE(og_im42xx_i2c_gpios));
++		return ret;
++	}
++	pr_info("og: I2C bus 0 on GPIO6 (SDA out), GPIO7 (SDA in), GPIO8 (SCL); RTC m41t11 at 0x68\n");
++	return 0;
++}
++device_initcall(og_im42xx_i2c_init);
++#endif
+ #endif
+ 
+ static void __init og_init(void)
+@@ -322,6 +410,10 @@
+ 		og_im42xx_macs_init();
+ 		if (IS_ENABLED(CONFIG_USB_SL811_HCD))
+ 			og_im42xx_sl811_init();
++#if IS_BUILTIN(CONFIG_I2C_ALGOBIT)
++		i2c_register_board_info(0, og_im42xx_i2c_devices,
++					ARRAY_SIZE(og_im42xx_i2c_devices));
++#endif
+ 	}
+ #endif
+ }
+-- 
+2.47.3
+

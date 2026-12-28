@@ -1,0 +1,184 @@
+{
+  "ports": [
+    {
+      "n": 1,
+      "name": "rtr-a",
+      "line": {
+        "baud": 115200,
+        "data_bits": 8,
+        "parity": "N",
+        "stop_bits": 1,
+        "rtscts": false
+      }
+    },
+    {
+      "n": 2,
+      "name": "sw-core.lab_2",
+      "off": true,
+      "line": {
+        "baud": 9600,
+        "data_bits": 7,
+        "parity": "E",
+        "stop_bits": 2,
+        "rtscts": true
+      }
+    },
+    {
+      "n": 3,
+      "name": "fw1",
+      "line": {
+        "baud": 9600,
+        "data_bits": 8,
+        "parity": "N",
+        "stop_bits": 1,
+        "rtscts": false
+      },
+      "ssh_port": 2222,
+      "alerts": [
+        "Kernel panic - not syncing",
+        "\u003ca\u003e\u0026b \u2028\u2029 \" \\ / é 😀",
+        "%SYS-2-"
+      ],
+      "device": "cisco-ios"
+    },
+    {
+      "n": 4,
+      "line": {
+        "baud": 9600,
+        "data_bits": 8,
+        "parity": "N",
+        "stop_bits": 1,
+        "rtscts": false
+      }
+    },
+    {
+      "n": 5,
+      "line": {
+        "baud": 300,
+        "data_bits": 8,
+        "parity": "O",
+        "stop_bits": 1,
+        "rtscts": false
+      },
+      "ssh_off": true,
+      "log_off": true
+    },
+    {
+      "n": 6,
+      "line": {
+        "baud": 9600,
+        "data_bits": 8,
+        "parity": "N",
+        "stop_bits": 1,
+        "rtscts": false
+      }
+    },
+    {
+      "n": 7,
+      "name": "srv7",
+      "line": {
+        "baud": 9600,
+        "data_bits": 8,
+        "parity": "N",
+        "stop_bits": 1,
+        "rtscts": false
+      },
+      "idle_min": 1440,
+      "device": "linux"
+    },
+    {
+      "n": 8,
+      "line": {
+        "baud": 9600,
+        "data_bits": 8,
+        "parity": "N",
+        "stop_bits": 1,
+        "rtscts": false
+      }
+    },
+    {
+      "n": 9,
+      "line": {
+        "baud": 9600,
+        "data_bits": 8,
+        "parity": "N",
+        "stop_bits": 1,
+        "rtscts": false
+      }
+    },
+    {
+      "n": 10,
+      "line": {
+        "baud": 230400,
+        "data_bits": 8,
+        "parity": "N",
+        "stop_bits": 1,
+        "rtscts": true
+      },
+      "ssh_port": 3016
+    },
+    {
+      "n": 11,
+      "line": {
+        "baud": 9600,
+        "data_bits": 8,
+        "parity": "N",
+        "stop_bits": 1,
+        "rtscts": false
+      }
+    },
+    {
+      "n": 12,
+      "line": {
+        "baud": 9600,
+        "data_bits": 8,
+        "parity": "N",
+        "stop_bits": 1,
+        "rtscts": false
+      }
+    },
+    {
+      "n": 13,
+      "line": {
+        "baud": 9600,
+        "data_bits": 8,
+        "parity": "N",
+        "stop_bits": 1,
+        "rtscts": false
+      }
+    },
+    {
+      "n": 14,
+      "line": {
+        "baud": 9600,
+        "data_bits": 8,
+        "parity": "N",
+        "stop_bits": 1,
+        "rtscts": false
+      }
+    },
+    {
+      "n": 15,
+      "line": {
+        "baud": 9600,
+        "data_bits": 8,
+        "parity": "N",
+        "stop_bits": 1,
+        "rtscts": false
+      }
+    },
+    {
+      "n": 16,
+      "name": "X",
+      "line": {
+        "baud": 9600,
+        "data_bits": 8,
+        "parity": "N",
+        "stop_bits": 1,
+        "rtscts": false
+      },
+      "ssh_port": 3010,
+      "idle_min": 1
+    }
+  ]
+}

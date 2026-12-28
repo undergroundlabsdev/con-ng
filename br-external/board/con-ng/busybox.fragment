@@ -6,12 +6,24 @@ CONFIG_SWITCH_ROOT=y
 CONFIG_SHA256SUM=y
 CONFIG_HEXDUMP=y
 CONFIG_CMP=y
-# boot-confirm reads the SSH server's greeting from a local connection.
-CONFIG_NC=y
 # con-uplink's loop is started in a session of its own (S70console uplink), and the runs
 # that start or stop it take turns with flock.
 CONFIG_SETSID=y
 CONFIG_FLOCK=y
+# S70console counts a state file's names (stat -c %h) before giving it to the service.
+CONFIG_STAT=y
+CONFIG_FEATURE_STAT_FORMAT=y
+# console-sync gives the space of deleted files back: the recovery store, the log card, the
+# settings partition (fstrim; nothing is mounted with -o discard).
+CONFIG_FSTRIM=y
+# udhcpd: a DHCP server on eth1 for an emergency management port, off unless set
+# (console-sync runs it on the configuration con-consoled network-files makes, which names its
+# lease file). The same options as the Opengear's.
+CONFIG_UDHCPD=y
+# CONFIG_FEATURE_UDHCPD_BOOTP is not set
+# CONFIG_FEATURE_UDHCPD_BASE_IP_ON_MAC is not set
+# CONFIG_FEATURE_UDHCPD_WRITE_LEASES_EARLY is not set
+CONFIG_DHCPD_LEASES_FILE="/run/con-ng/udhcpd.leases"
 # No I2C tools: the kernel has no /dev/i2c-N either. The clock, the sensor and the boot
 # record are reached through their drivers (design section 16).
 # CONFIG_I2CGET is not set
@@ -29,3 +41,12 @@ CONFIG_NTPD=y
 # kept: the unit comes back at the address it had. (A socket whose link comes back after
 # being down still lets go and asks again: console-sync, links.)
 CONFIG_IFUPDOWN_UDHCPC_CMD_OPTIONS="-t1 -A3 -b -O search -O staticroutes"
+# login stays while the shell runs, to tell PAM of the logout (pam_con_console: the activity
+# record's "logout at the serial console").
+CONFIG_LOGIN_SESSION_AS_CHILD=y
+# The clock nobody sets, which udhcpd's leases go by (patch 0102; without this the patch does
+# nothing). Buildroot's setting, named because the image depends on it.
+CONFIG_MONOTONIC_SYSCALL=y
+# ping for IPv6: net-join asks an IPv6 gateway with it, by a socket it names (the network of
+# joined sockets; ping alone knows only IPv4 here).
+CONFIG_PING6=y

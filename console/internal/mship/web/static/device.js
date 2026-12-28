@@ -10,6 +10,25 @@
   const why = section.querySelector("p.why");
   const fail = section.querySelector("p.error");
   const asking = section.querySelector("p.asking"); // until the first answer
+  // The ports' tags as the page was drawn: shown in the list; what the list lacks (all of it,
+  // while the unit gives none) stays in its own section, with the form that asks for a number.
+  const tagSection = document.getElementById("porttags");
+  const tagRows = {};
+  if (tagSection) tagSection.querySelectorAll("tr").forEach(function (tr) { if (tr.dataset.ref) tagRows[tr.dataset.ref] = tr; });
+  const tagForm = tagSection && tagSection.querySelector("form");
+
+  function drawTagSection(ports) {
+    if (!tagSection) return;
+    const listed = {};
+    ports.forEach(function (p) { listed[M.portRef(p.n, p.kind === "usb" ? p.id : "")] = true; });
+    let left = 0;
+    for (const ref in tagRows) {
+      tagRows[ref].hidden = !!listed[ref];
+      if (!listed[ref]) left++;
+    }
+    if (tagForm) tagForm.hidden = ports.length > 0;
+    tagSection.hidden = ports.length > 0 && !left;
+  }
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -32,25 +51,44 @@
       alerts = n + (n > 1 ? " alerts" : " alert");
       if (p.alert.last) alerts += ": " + p.alert.last;
     }
-    tr.append(el("td", "num", String(p.n)), el("td", "", p.label || ""), el("td", "line", p.line || ""),
+    // A defined system (101-116): its host where the unit told it (administrators), in place
+    // of a serial line; nothing but its terminal is offered.
+    const system = p.kind === "system";
+    const line = system ? ["network system", p.protocol === "telnet" ? "Telnet, not encrypted" : "", p.host || ""].filter(Boolean).join(" · ") : p.line || "";
+    const ref = M.portRef(p.n, p.kind === "usb" ? p.id : "");
+    const name = el("td", "", p.label || "");
+    if (tagRows[ref]) {
+      tagRows[ref].querySelectorAll(".tagchip").forEach(function (c) { name.append(" ", c.cloneNode(true)); });
+    }
+    // A system's number is shown as its label, NET-A to NET-P, as on the unit's page.
+    tr.append(el("td", "num", M.portNumberLabel(p.n, p.kind)), name, el("td", "line", line),
       el("td", "", p.state || ""), el("td", "", who), el("td", "", alerts));
     const open = el("td", "open");
     // The access is mothership's answer: within the person's rights and the unit's policy.
     const link = p.access === "watch" ? "watch" : p.access === "use" || p.access === "manage" ? "open" : "";
     if (link) {
       const a = el("a", "button small", link);
-      a.href = "/?open=" + encodeURIComponent(device) + ":" + p.n;
+      a.href = "/?open=" + encodeURIComponent(device) + ":" + ref;
       open.append(a);
     }
-    // Every port the person is offered has its settings page (read-only unless they manage it).
-    const set = el("a", "button small", "settings");
-    set.href = "/d/" + encodeURIComponent(device) + "/p/" + p.n + "/settings";
-    open.append(" ", set);
+    // Every serial port the person is offered has its settings page (read-only unless they
+    // manage it); a system's are on the unit.
+    if (!system) {
+      const set = el("a", "button small", "settings");
+      set.href = "/d/" + encodeURIComponent(device) + "/p/" + ref + "/settings";
+      open.append(" ", set);
+      if (section.dataset.admin) {
+        const t = el("a", "button small", "tags");
+        t.href = "/d/" + encodeURIComponent(device) + "/tags?port=" + ref;
+        open.append(" ", t);
+      }
+    }
     tr.append(open);
     return tr;
   }
 
   function draw(ports) {
+    drawTagSection(ports);
     let table = section.querySelector("table.ports");
     if (!ports.length) {
       if (table) table.remove();

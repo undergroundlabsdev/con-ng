@@ -37,6 +37,7 @@ button, .button { font: inherit; display: inline-block; padding: .35rem .9rem; b
   border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); text-decoration: none; }
 button.plain { background: none; color: var(--accent); border-color: var(--line); }
 button:focus-visible, .button:focus-visible, input:focus-visible { outline: 3px solid #9cc0f5; outline-offset: 1px; }
+button:disabled { opacity: .45; cursor: default; }
 select, textarea, input { background: var(--input-bg); color: var(--ink); }
 
 table.ports { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
@@ -67,9 +68,9 @@ body.login button { width: 100%; padding: .55rem; }
 a.plain { color: var(--accent); margin-right: .4rem; }
 body.login .note { margin: 0 0 1rem; color: var(--ink); }
 /* The login notice (legal text): wrapped to the box, the form under it. */
-body.login main:has(.notice) { width: min(38rem, 94vw); }
+body.login main:has(.notice) { width: fit-content; min-width: min(20rem, 94vw); max-width: 94vw; } /* the box follows the notice: as wide as its longest line, never past the screen */
 body.login main:has(.notice) form { max-width: 20rem; margin: 0 auto; }
-body.login .notice { margin: 0 0 1.4rem; padding: .7rem .8rem; white-space: pre-wrap; font-size: .8rem; text-align: left;
+body.login .notice { margin: 0 0 1.4rem; padding: .7rem .8rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; text-align: left;
   color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 body.login .back { margin: 1rem 0 0; text-align: center; font-size: .9rem; }
 
@@ -80,6 +81,8 @@ body.console header { flex: none; padding: .4rem 1rem; }
 header form.user { display: flex; align-items: center; gap: .5rem; }
 button.small, a.small { padding: .1rem .45rem; font-size: .85rem; line-height: 1.3; }
 .dim { color: var(--dim); }
+#ldap-steps { list-style: none; margin: .4rem 0; padding: 0; }
+#ldap-steps li { overflow-wrap: anywhere; }
 
 /* 16 tiles in a row on a very wide screen, 8 (two rows) on most, 4 on a phone: a tile must
    have room for a host name. */
@@ -87,7 +90,18 @@ button.small, a.small { padding: .1rem .45rem; font-size: .85rem; line-height: 1
   padding: .4rem 1rem; background: var(--panel); border-bottom: 1px solid var(--line); }
 @media (max-width: 1800px) { .strip { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .strip { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+/* The systems reached through a port of the unit that this login has open: a line for each. */
+.openings { flex: none; display: grid; gap: .3rem; padding: .4rem 1rem; background: var(--panel); border-bottom: 1px solid var(--line); }
+.openings[hidden] { display: none; }
+.opening { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; font-size: .9rem; }
+.opening span, .opening code { min-width: 0; overflow-wrap: anywhere; }
+.opening .badge { padding: .05rem .4rem; border-radius: 999px; font-size: .72rem; background: var(--warn-bg); color: var(--warn-ink); }
+.opening .bad { color: var(--bad); }
+.opening .acts { margin-left: auto; display: flex; flex-wrap: wrap; gap: .3rem; }
+.opening .asks { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .35rem .6rem; border: 1px solid var(--warn-line); border-radius: 6px; background: var(--warn-bg); color: var(--warn-ink); }
 .strip .noports { margin: .2rem 0; color: var(--bad); }
+/* The heads of the USB consoles and of the systems after them, across the whole strip. */
+.strip .group { grid-column: 1 / -1; margin: .15rem 0 0; font-size: .75rem; font-weight: 600; color: var(--dim); }
 .tile { position: relative; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 .tile .open { all: unset; box-sizing: border-box; display: grid; width: 100%; cursor: pointer;
   grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: .35rem;
@@ -95,6 +109,10 @@ button.small, a.small { padding: .1rem .45rem; font-size: .85rem; line-height: 1
 .tile .open:focus-visible { outline: 3px solid #9cc0f5; }
 .tile .num { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--dim); font-size: .8rem; }
 .tile .mark { justify-self: end; font-size: .9rem; line-height: 1; }
+/* A system reached by Telnet says so beside its number. */
+.tile .open { grid-template-columns: auto auto 1fr; }
+.tile .mark { grid-column: -2; }
+.tile .way { align-self: center; padding: 0 .3rem; border-radius: 999px; font-size: .62rem; line-height: 1.4; background: var(--warn-bg); color: var(--warn-ink); }
 .tile .label { grid-column: 1 / -1; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile .dots { grid-column: 1 / -1; display: flex; gap: 3px; height: 7px; margin-top: 2px; }
@@ -112,12 +130,45 @@ button.small, a.small { padding: .1rem .45rem; font-size: .85rem; line-height: 1
 .tile.st-off { background: repeating-linear-gradient(135deg, var(--off-a) 0 6px, var(--off-b) 6px 12px); }
 .tile.st-off .label { color: var(--dim); }
 .tile.st-bad { border-color: var(--bad); background: var(--bad-bg); }
+/* An unplugged USB console, and an adapter that is no port yet. */
+.tile.st-away { border-style: dashed; } .tile.st-away .label { color: var(--dim); }
+.st-away, .tile.st-away .mark { color: var(--idle); }
+.tile.st-new { border: 1px dashed var(--accent); } .tile.st-new .mark { color: var(--accent); font-weight: 700; }
 .st-up { color: var(--ok); } .st-idle { color: var(--off); } .st-bad { color: var(--bad); } .st-off { color: var(--amber); }
 .tile.st-up .mark { color: var(--ok); } .tile.st-idle .mark { color: var(--idle); }
 .tile.st-bad .mark { color: var(--bad); } .tile.st-off .mark { color: var(--amber); font-weight: 700; }
 .tile .label, .tile .num { color: var(--ink); }
 .tile .label.unnamed, .tlabel.unnamed, .plabel.unnamed { color: var(--dim); font-style: italic; font-weight: 400; }
 .tile.act { animation: act .6s ease-out; }
+
+/* The compact strip (the ▤ button by the views): each tile the port's number or system ID
+   alone, on its state's colour (a bar along its foot; a fault's and an off port's own colours
+   as in the full strip), the alert mark on its corner; the rest is in its title. Tiles and
+   the alert mark stay at least 24 px each way to click or tap. */
+.strip[data-view=compact] { grid-template-columns: repeat(auto-fill, minmax(2.9rem, 1fr)); gap: .5rem .3rem; padding: .5rem 1rem .3rem; }
+.strip[data-view=compact] .tile .open { display: flex; align-items: center; justify-content: center;
+  min-height: 24px; padding: .15rem .2rem; }
+.strip[data-view=compact] .tile .num { font-size: .8rem; white-space: nowrap; }
+.strip[data-view=compact] .tile .mark, .strip[data-view=compact] .tile .label, .strip[data-view=compact] .tile .dots,
+.strip[data-view=compact] .tile .tags, .strip[data-view=compact] .tile .gear { display: none; }
+.strip[data-view=compact] .tile .way { position: absolute; display: flex; align-items: center; height: .65rem; top: -.4rem; left: -.15rem; padding: 0 .2rem; font-size: 0; line-height: 1; }
+.strip[data-view=compact] .tile .way[hidden] { display: none; }
+.strip[data-view=compact] .tile .way[data-short=""] { display: none; }
+.strip[data-view=compact] .tile .way:not([hidden])::before { content: attr(data-short); font-size: .62rem; font-weight: 700; }
+/* The state's bar differs by shape as well as colour: solid for a device there, dashed for
+   nothing seen (and a fault's and an off port's tiles keep their own look). */
+.strip[data-view=compact] .tile.st-up { border-bottom: 3px solid var(--ok); }
+.strip[data-view=compact] .tile.st-idle { border-bottom: 3px dashed var(--idle); }
+.strip[data-view=compact] .tile.st-away { border-bottom: 3px dotted var(--idle); }
+.strip[data-view=compact] .tile.st-bad { border-bottom: 3px solid var(--bad); }
+.strip[data-view=compact] .tile.st-off { border-bottom: 3px solid var(--amber); }
+/* The alert mark on the tile's corner: its hit area (24 px each way) reaches out of the tile
+   up and right only within the gaps, never into another tile or past the strip. */
+.strip[data-view=compact] .tile button.alert { top: -.2rem; right: -.2rem; z-index: 1; min-width: 1rem;
+  padding: 0 .25rem; font-size: .65rem; line-height: 1rem; }
+.strip[data-view=compact] .tile button.alert::before { content: ""; position: absolute; inset: -4px 0 -4px -4px; }
+/* The strip's own button, set a little apart from the panes' views beside it. */
+.views #strip-mode { margin-left: .5rem; }
 @keyframes act { from { box-shadow: 0 0 0 2px #7fc79c; } to { box-shadow: 0 0 0 2px transparent; } }
 
 .bar { flex: none; display: flex; justify-content: space-between; align-items: end; gap: 1rem;
@@ -131,7 +182,7 @@ button.small, a.small { padding: .1rem .45rem; font-size: .85rem; line-height: 1
 .tclose { color: var(--dim); padding: 0 .15rem; border-radius: 3px; }
 .tclose:hover { background: var(--line); color: var(--ink); }
 .views { display: flex; gap: .15rem; padding-bottom: .25rem; }
-.view { font: inherit; padding: .05rem .4rem; border: 1px solid var(--line); border-radius: 4px; background: none;
+.view { font: inherit; min-width: 24px; min-height: 24px; padding: .05rem .4rem; border: 1px solid var(--line); border-radius: 4px; background: none;
   color: var(--dim); cursor: pointer; font-size: 1rem; line-height: 1.2; }
 .view.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 
@@ -163,13 +214,17 @@ button.small, a.small { padding: .1rem .45rem; font-size: .85rem; line-height: 1
 .panel[hidden] { display: none; }
 .panel h2 { margin: 0 0 1rem; font-size: 1.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel label { display: block; margin-bottom: .8rem; color: var(--dim); font-size: .85rem; }
-.panel input:not([type=checkbox]), .panel select { display: block; width: 100%; margin-top: .2rem; padding: .4rem .5rem;
+.panel input:not([type=checkbox], [type=radio]), .panel select { display: block; width: 100%; margin-top: .2rem; padding: .4rem .5rem;
   font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; background: var(--input-bg); }
 .panel input[name=name] { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-.panel label.check { display: flex; align-items: center; gap: .5rem; color: var(--ink); font-size: .95rem; }
+.panel label.check { position: relative; padding-left: 1.55rem; color: var(--ink); font-size: .95rem; }
+.panel label.check > input { position: absolute; left: 0; top: .2rem; margin-top: 0; }
 .panel .row { display: grid; grid-template-columns: 2fr 1fr 1.4fr 1fr; gap: .5rem; }
 .panel .actions { display: flex; gap: .5rem; margin-top: 1rem; }
 .panel .note { color: var(--dim); }
+.panel .listedit, .panel details { margin-bottom: .8rem; }
+#aaa-try { margin-top: 1rem; }
+.panel .row2 > .actions { align-self: end; margin: 0 0 .8rem; }
 
 /* --- The users panel. --- */
 .panel.wide { width: min(40rem, 100%); }
@@ -198,6 +253,11 @@ button.danger { color: var(--bad); border-color: var(--danger-line); }
   border-bottom: 1px solid var(--warn-line); color: var(--warn-ink); font-weight: 600; }
 .trial button { padding: .15rem .7rem; }
 
+/* Settings › Recovery: long file names wrap; the banner sits inside the panel. */
+#recovery td { overflow-wrap: anywhere; }
+#mship-detail dd { overflow-wrap: anywhere; }
+#rec-banner { margin: 0 0 1rem; border: 1px solid var(--warn-line); border-radius: 6px; }
+
 /* --- A port's log. --- */
 pre.logtext { margin: .4rem 0 0; padding: .6rem; height: calc(100vh - 12rem); overflow: auto; background: var(--term); color: #d7dce5;
   font: .8rem/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border-radius: 6px; white-space: pre-wrap; word-break: break-all; }
@@ -209,6 +269,8 @@ header .status { flex: 1; text-align: center; color: var(--dim); font-size: .85r
 @media (max-width: 760px) { header .status { display: none; } }
 a.button { display: inline-block; padding: .45rem .8rem; border-radius: 6px; background: var(--accent);
   color: var(--accent-ink); text-decoration: none; }
+a.button.plain { background: none; color: var(--accent); border-color: var(--line); }
+#logs-snap a { background: none; color: var(--accent); border: 1px solid var(--line); padding: .1rem .45rem; margin: 0; }
 
 
 /* Watch only: nothing typed is sent; the terminal says so. */
@@ -228,6 +290,50 @@ button.alert { border: 1px solid var(--bad); background: var(--bad); color: #fff
 
 /* The Crypto panel. */
 #crypto .cgroup { display: flex; flex-direction: column; gap: .15rem; margin: .4rem 0; }
+#systems .cgroup { display: flex; flex-direction: column; gap: .15rem; margin: .4rem 0; }
+/* Settings › Systems never scrolls sideways at the panel's width (.panel.wide: 40rem, the
+   whole screen when narrower; ruling E-31): the tables lay out to the panel's width, a long
+   value is cut with an ellipsis (its full text in the cell's tooltip), buttons wrap under
+   each other, and every long string of the form wraps. */
+#systems { overflow-x: hidden; }
+#systems table.fit { table-layout: fixed; width: 100%; }
+#systems table.fit td.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#systems table.fit td, #systems table.fit th { overflow-wrap: anywhere; }
+#systems table.fit td.acts button { margin: 0 .25rem .25rem 0; }
+#systems col.k-name { width: 30%; } #systems col.k-type { width: 26%; } #systems col.k-used { width: 18%; } #systems col.k-acts { width: 26%; }
+#systems col.s-port { width: 13%; } #systems col.s-name { width: 18%; } #systems col.s-proto { width: 21%; }
+#systems col.s-pres { width: 20%; } #systems col.s-state { width: 15%; } #systems col.s-acts { width: 13%; }
+#systems form, #systems fieldset, #systems label, #systems p, #systems .cgroup { min-width: 0; overflow-wrap: anywhere; }
+#systems textarea { white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
+#systems .actions { flex-wrap: wrap; }
+#systems .row2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+/* The keys, shut until asked for; the connection's state and button above the sub-tabs. */
+#systems summary { margin: 1.2rem 0 .8rem; font-weight: 700; cursor: pointer; }
+#systems .conn { margin: 0 0 .8rem; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+#systems .connline { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+#systems .connline > span { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+#systems .conn .ok { color: var(--ok); } #systems .conn .bad, #systems .conn .warn { color: var(--bad); }
+#systems .conn p { margin: .4rem 0 0; }
+#systems .conn .actions { margin-top: .5rem; }
+#systems .conn .actions:not(:has(button:not([hidden]))) { display: none; }
+#systems .caution { margin: 0 0 .8rem; padding: .5rem .6rem; border: 1px solid var(--warn-line); border-radius: 6px; background: var(--warn-bg); color: var(--warn-ink); }
+#systems fieldset legend { font-weight: 700; }
+#sys-present label.check { overflow-wrap: break-word; }
+#sys-proxy-at:empty { display: none; }
+#systems table.fit .badge { display: inline-block; margin-left: 0; margin-right: .3rem; overflow-wrap: normal; }
+@media (max-width: 40rem) {
+  #systems table.fit th, #systems table.fit td { padding-left: .2rem; padding-right: .2rem; overflow-wrap: break-word; }
+  #systems table.fit th { font-size: .62rem; letter-spacing: 0; }
+  #systems table.fit td { font-size: .82rem; }
+  #systems table.fit td .badge { padding: .05rem .25rem; font-size: .62rem; white-space: nowrap; }
+  #systems col.s-port { width: 13%; } #systems col.s-name { width: 17%; } #systems col.s-proto { width: 21%; }
+  #systems col.s-pres { width: 19%; } #systems col.s-state { width: 17%; } #systems col.s-acts { width: 13%; }
+}
+/* The form's sub-tabs stay in one row: smaller, and moved sideways where that is not enough. */
+#sys-tabs .tabbar { flex-wrap: nowrap; gap: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+#sys-tabs .tabbar button { flex: none; margin-bottom: 0; padding: .35rem .5rem; font-size: .88rem; white-space: nowrap; }
+#systems .tabbar .badge { margin-left: .3rem; padding: .05rem .4rem; border-radius: 999px; font-size: .7rem; font-weight: 400; background: var(--warn-bg); color: var(--warn-ink); }
+#systems .cgroup .warn { color: var(--bad); }
 .badge.pq { background: #2e7d4f; color: #fff; border-radius: 4px; padding: 0 .3rem; font-size: .7rem; }
 #crypto ul.warn { color: var(--bad); margin: .5rem 0; padding-left: 1.2rem; }
 
@@ -239,11 +345,11 @@ button.alert { border: 1px solid var(--bad); background: var(--bad); color: #fff
 [data-pane] { display: flex; flex-direction: column; gap: .5rem; }
 [data-pane][hidden] { display: none; }
 /* List editors: a row per item with up, down, remove; + add below. */
-.listedit { display: flex; flex-direction: column; gap: .25rem; align-items: flex-start; }
-.listedit .rows { display: flex; flex-direction: column; gap: .25rem; width: 100%; }
-.listedit .lrow { display: flex; gap: .25rem; align-items: center; width: 100%; }
-.listedit .lrow input { flex: 1; min-width: 0; }
-.listedit .lrow button { min-width: 1.9rem; }
+.listedit, .routeedit { display: flex; flex-direction: column; gap: .25rem; align-items: flex-start; }
+.listedit .rows, .routeedit .rows { display: flex; flex-direction: column; gap: .25rem; width: 100%; }
+.listedit .lrow, .routeedit .lrow { display: flex; gap: .25rem; align-items: center; width: 100%; }
+.listedit .lrow input, .routeedit .lrow input { flex: 1; min-width: 0; }
+.listedit .lrow button, .routeedit .lrow button { min-width: 1.9rem; }
 
 .ptitle .tfind { background: #10141b; color: #d7dce5; border-color: #384055; flex: 0 1 6.5rem; width: auto;
   min-width: 2.5rem; transition: flex-basis .15s; }
@@ -267,3 +373,51 @@ a.brand img { vertical-align: -5px; margin-right: .35rem; }
 .panel fieldset.tagpick { display: flex; flex-wrap: wrap; gap: .2rem 1rem; }
 .panel fieldset.tagpick label.check { margin-bottom: .2rem; }
 .panel .actions #tags-state { align-self: center; }
+
+/* --- One system's screen (/screen/N): con-ng's bar, and the locked frame below it. --- */
+body.screen { display: flex; flex-direction: column; height: 100vh; overflow: hidden; background: #000; }
+body.screen header { flex: none; padding: .3rem 1rem; flex-wrap: wrap; gap: .2rem 1rem; }
+body.screen .right { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+body.screen .status { font-size: .85rem; padding: .1rem .5rem; border-radius: 999px; background: var(--off); color: var(--ink); }
+body.screen .status.live { background: var(--ok); color: #fff; }
+body.screen .status.gone { background: var(--bad); color: #fff; }
+body.screen .badge { margin-left: .3rem; font-size: .75rem; padding: .05rem .45rem; border-radius: 999px; background: var(--warn-bg); color: var(--warn-ink); }
+body.screen .caution { margin: 0 0 .8rem; padding: .4rem 1rem; border: 1px solid var(--warn-line); background: var(--warn-bg); color: var(--warn-ink); }
+body.screen #still, body.screen #note { flex: none; margin: 0; }
+#stage { position: relative; flex: 1; min-height: 0; width: 100%; max-width: none; margin: 0; padding: 0; }
+#picture, #picture iframe { width: 100%; height: 100%; border: 0; display: block; }
+/* The virtual keyboard: below the picture, which gives it the room. */
+#keys { flex: none; display: flex; gap: .6rem; padding: .35rem; background: var(--panel); border-top: 1px solid var(--line); touch-action: none; user-select: none; -webkit-user-select: none; }
+#keys[hidden] { display: none; }
+#keys > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+#keys .keys-main { flex: 15 1 0; }
+#keys .keys-side { flex: 3 1 0; }
+#keys > div > div { display: flex; gap: 3px; }
+#keys button, #keys span { flex-basis: 0; min-width: 0; height: clamp(1.6rem, 5vh, 2.5rem); padding: 0; }
+#keys button { overflow: hidden; white-space: nowrap; font-size: .85rem; border-color: var(--line); background: var(--chip); color: var(--ink); border-radius: 5px; }
+#keys button:active { background: var(--sel); border-color: var(--accent); }
+#keys button.once { border-color: var(--accent); box-shadow: inset 0 -3px var(--accent); }
+#keys button.held { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+@media (max-width: 760px) { /* a phone: the keys at the side go below, two rows of them */
+  #keys { flex-direction: column; gap: 3px; padding: 3px; }
+  #keys .keys-main, #keys .keys-side { flex: none; }
+  #keys .keys-side { flex-flow: row wrap; }
+  #keys .keys-side > div { display: contents; }
+  #keys .keys-side span { display: none; }
+  #keys .keys-side button { flex: 1 0 14%; }
+  #keys button { font-size: .72rem; height: clamp(2rem, 6vh, 2.75rem); }
+}
+#stage.gone #picture { filter: grayscale(1) brightness(.5); pointer-events: none; }
+#card { position: absolute; left: 50%; top: 8%; transform: translateX(-50%); width: min(38rem, 94vw); max-height: 84%; overflow: auto;
+  padding: 1rem 1.4rem; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .6); }
+#card h2 { margin: 0 0 .6rem; font-size: 1.15rem; }
+#card h3 { margin: .8rem 0 .2rem; font-size: 1rem; }
+#card label { display: block; margin: .6rem 0; }
+#card label:not(.check) input { display: block; width: 100%; margin-top: .2rem; padding: .45rem .6rem; font: inherit; border: 1px solid var(--line); border-radius: 6px; }
+#card textarea { display: block; width: 100%; margin-top: .2rem; padding: .45rem .6rem; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9rem; border: 1px solid var(--line); border-radius: 6px; }
+#card .way small, #sys-screen-offer .way small { display: block; margin-left: 1.6rem; color: var(--dim); }
+#card .print, #sys-screen-offer .print { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85em; overflow-wrap: anywhere; }
+#card .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+#card a.plain { background: none; }
+#card .places { padding-left: 1.2rem; }
+#card .places li { margin: .5rem 0; }

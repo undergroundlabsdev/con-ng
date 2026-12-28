@@ -14,7 +14,7 @@ sh -n "$tool" || fail "the tool does not parse"
 good() {
     cat > "$T/facts" <<'EOT'
 k1_user=consoled
-k1_state=LABEL="con-ng-state" TYPE="ext2"
+k1_state=LABEL="con-ng-state" TYPE="ext3"
 k1_ssh_ports=16
 k2_aesgcm=TLS_AES_128_GCM_SHA256
 k2_chacha=refused
@@ -60,7 +60,7 @@ k14_pw22_want=let in
 k14_userpw22=refused
 k15_line=NOTICE: a private system.
 k15_banner=seen
-k15_motd=same
+k15_issue=same
 k17_port_on=let in
 k17_22_off=refused
 k17_port_off=refused
@@ -136,7 +136,7 @@ change k14_pw22 refused K14
 change k14_userpw22 "let in" K14
 change k14_pw22_want refused K14
 change k15_banner "not seen" K15
-change k15_motd "" K15
+change k15_issue "" K15
 change k16_show "doas: Authentication failed" K16
 change k17_port_on refused K17
 change k17_22_off "let in" K17

@@ -11,6 +11,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"con-ng/console/internal/audit"
 	"con-ng/console/internal/auth"
 )
 
@@ -41,10 +42,11 @@ func TestWatcherWeb(t *testing.T) {
 	defer c.CloseNow()
 	c.Write(ctx, websocket.MessageBinary, []byte("show version\r"))
 	c.Write(ctx, websocket.MessageText, []byte("break"))
+	c.Write(ctx, websocket.MessageText, []byte("dtr"))
 	f.sims[1].Emit("from the device\r\n")
 	wsUntil(t, ctx, c, "from the device")
 	time.Sleep(50 * time.Millisecond)
-	if w := f.sims[1].Written(); len(w) != 0 || f.sims[1].Breaks() != 0 {
+	if w := f.sims[1].Written(); len(w) != 0 || f.sims[1].Breaks() != 0 || f.sims[1].DTRDrops() != 0 {
 		t.Fatalf("a watcher reached the device: %q, %d breaks", w, f.sims[1].Breaks())
 	}
 	if p := f.hubs[1].Presence(); len(p) != 1 || p[0].Via != "web, watching" {
@@ -124,5 +126,60 @@ func TestPopOutKnowsWatcher(t *testing.T) {
 	f.loginAs(t, "wanda", "wanda's password")
 	if _, body := f.get(t, "/port/2"); !strings.Contains(body, `data-access="watch"`) {
 		t.Fatalf("%s", body)
+	}
+}
+
+// The users API takes and shows the grants of systems ("systems", by number); a user
+// without any shows {}. A request without "systems" leaves them, and its record line is as
+// it always was.
+func TestUsersAPISystems(t *testing.T) {
+	f := setup(t)
+	f.login(t)
+	resp, body := f.send(t, "POST", "/api/users", `{"name":"vic","password":"vic's long password","role":"user","ports":null,"systems":{"101":"use","103":"watch"}}`)
+	if resp.StatusCode != http.StatusCreated || !strings.Contains(body, `"systems":{"101":"use","103":"watch"}`) {
+		t.Fatalf("create: %d %s", resp.StatusCode, body)
+	}
+	if u, _ := f.srv.Users.Lookup("vic"); u.Access(101) != auth.Use || u.Access(103) != auth.Watch || u.Access(102) != auth.None || u.Access(1) != auth.Use {
+		t.Errorf("vic: %v", u.Systems)
+	}
+	resp, body = f.send(t, "PUT", "/api/users/vic", `{"systems":{"102":"manage"}}`)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"systems":{"102":"manage"}`) {
+		t.Fatalf("change: %d %s", resp.StatusCode, body)
+	}
+	resp, body = f.send(t, "PUT", "/api/users/vic", `{"keys":[]}`)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"systems":{"102":"manage"}`) {
+		t.Fatalf("a change without systems: %d %s", resp.StatusCode, body)
+	}
+	for _, bad := range []string{`{"systems":{"117":"use"}}`, `{"systems":{"101":"all"}}`, `{"systems":{"5":"use"}}`, `{"systems":["101"]}`} {
+		if resp, body := f.send(t, "PUT", "/api/users/vic", bad); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", bad, resp.StatusCode, body)
+		}
+	}
+	if resp, _ := f.send(t, "POST", "/api/users", `{"name":"wes","password":"wes's long password","role":"user","systems":{"99":"use"}}`); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("create with system 99: %d", resp.StatusCode)
+	}
+	if _, ok := f.srv.Users.Lookup("wes"); ok {
+		t.Error("wes was made though the grants were refused")
+	}
+	f.send(t, "PUT", "/api/users/vic", `{"systems":{}}`)
+	if u, _ := f.srv.Users.Lookup("vic"); u.Systems != nil {
+		t.Errorf("after {}: %v", u.Systems)
+	}
+	_, body = f.get(t, "/api/users")
+	var list []map[string]any
+	json.Unmarshal([]byte(body), &list)
+	for _, u := range list {
+		if g, ok := u["systems"].(map[string]any); !ok || len(g) != 0 {
+			t.Errorf("%v: systems %v", u["name"], u["systems"])
+		}
+	}
+	f.send(t, "POST", "/api/users", `{"name":"xan","password":"xan's long password","role":"user","ports":[2]}`)
+	got, _ := audit.Tail(f.srv.AuditPath, 20, "")
+	for _, want := range []string{"user vic created: user, ports all, watch [], manage [], 0 keys, systems NET-A use, NET-C watch",
+		"user vic changed: systems NET-B manage", "user vic changed: systems none",
+		"user xan created: user, ports [2], watch [], manage [], 0 keys\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the record lacks %q:\n%s", want, got)
+		}
 	}
 }

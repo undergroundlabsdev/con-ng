@@ -10,11 +10,15 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"con-ng/console/internal/auth"
+	"con-ng/console/internal/recoverycfg"
+	"con-ng/console/internal/sysacct"
+	"con-ng/console/internal/unixsock"
 )
 
 // ListenPAM makes the PAM module's socket: root's alone (0600), replacing one left by a
@@ -28,20 +32,32 @@ func ListenPAM(path string) (net.Listener, error) {
 			return nil, err
 		}
 	}
-	old := unix.Umask(0o177)
-	l, err := net.Listen("unix", path)
-	unix.Umask(old)
-	return l, err
+	return unixsock.Bind(path, 0o600)
 }
 
 // PAMServer answers the PAM module: one question a connection, "USER\0PASSWORD\0RHOST\0",
-// and "OK\n" or "NO\n". Only root (the SSH server's privileged part) is answered.
+// and "OK\n" or "NO\n". Only root (the SSH server's privileged part) is answered. With no
+// user it is a note of the serial console's login (console.go).
 type PAMServer struct {
 	Checker *Checker
 	Limiter *auth.Limiter
-	Record  func(user, msg string) // the activity record (who, what)
+	// Record is the activity record: who, from where, what, and whether it was accepted.
+	Record func(user, rhost, msg string, ok bool)
 
-	peerUID func(net.Conn) (uint32, error) // tests replace it
+	// RecoveryPath is the recovery store's setting, which holds the device account's
+	// password hash; empty: that account takes no password.
+	RecoveryPath string
+
+	// InWheel says whether the system's accounts have name as an administrator now; nil: not
+	// asked. (They follow the rights within seconds; see answer.)
+	InWheel func(name string) bool
+
+	// Note records a line of the serial console's that is no login, accepted or refused.
+	Note func(who, what string)
+
+	peerUID       func(net.Conn) (uint32, error) // tests replace it
+	consoleWindow time.Duration                  // tests shorten it; 0: an hour
+	cons          consoleState
 }
 
 // Serve answers on l until it is closed.
@@ -79,6 +95,9 @@ func peerUID(c net.Conn) (uint32, error) {
 	return cred.Uid, nil
 }
 
+// leftOut is why a user with the name of one of the unit's own accounts is refused.
+const leftOut = "one of the unit's own accounts has this name: this user has the web UI only"
+
 func (p *PAMServer) answer(c net.Conn) {
 	defer c.Close()
 	who := p.peerUID
@@ -105,19 +124,52 @@ func (p *PAMServer) answer(c net.Conn) {
 		return
 	}
 	user, password, rhost := string(f[0]), string(f[1]), string(f[2])
+	if user == "" && strings.HasPrefix(password, "console-") {
+		p.console(password, rhost)
+		c.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		c.Write([]byte("OK\n")) // once recorded: the console's login waits, to keep the order
+		return
+	}
+	if user == "" && password == ldapGone {
+		c.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		if p.Checker.LDAP == nil {
+			c.Write([]byte("NO\n"))
+			return
+		}
+		names := p.Checker.LDAP.ReallyGone(nil)
+		if len(names) != 0 {
+			p.note("root", "LDAP: they are really gone: "+someNames(names))
+		}
+		c.Write([]byte("OK " + strings.Join(names, " ") + "\n"))
+		return
+	}
 	ok := false
 	how := "held off: too many wrong tries"
-	if p.Limiter == nil || p.Limiter.Try(user, rhost) {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	switch {
+	case p.Limiter != nil && !p.Limiter.Try(user, rhost):
+	case user == sysacct.RecoveryName:
+		ok, how = p.recovery(password)
+	default:
 		var u auth.User
-		u, ok, how = p.Checker.Login(ctx, user, password, rhost)
-		cancel()
-		if ok && u.MustChange { // its password is still the one set for it: the web UI first
-			ok, how = false, "the password must be changed in the web UI first"
-		}
-		if ok && p.Limiter != nil {
+		u, ok, how = p.Checker.Login(context.Background(), user, password, rhost)
+		if ok && p.Limiter != nil { // right, whatever comes of it below: not a guess
 			p.Limiter.Success(user, rhost)
 		}
+		if ok && auth.LeftOut(user) { // the account of this name is a service's, not the user's
+			ok, how = false, leftOut
+		} else if ok && u.MustChange { // its password is still the one set for it: the web UI first
+			ok, how = false, "the password must be changed in the web UI first"
+		} else if ok && u.MustRenew() {
+			ok, how = false, "the password has expired: it must be changed in the web UI first"
+		}
+		// The server has just taken the administrator's rights away, and the SSH server
+		// would still open the shell and the groups the account had when it looked it up.
+		if ok && u.Role != auth.RoleAdmin && p.InWheel != nil && p.InWheel(user) {
+			ok, how = false, "no longer an administrator: try again in a few seconds"
+		}
+	}
+	if ok && p.Limiter != nil {
+		p.Limiter.Success(user, rhost)
 	}
 	c.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	if ok {
@@ -127,13 +179,34 @@ func (p *PAMServer) answer(c net.Conn) {
 	}
 	if p.Record != nil {
 		who := user
-		if _, exists := p.Checker.Users.Lookup(user); !exists {
+		if _, exists := p.Checker.Users.Lookup(user); !exists && user != sysacct.RecoveryName {
 			who = "?" // never what was typed
 		}
 		verdict := "refused"
 		if ok {
 			verdict = "accepted"
 		}
-		p.Record(who, fmt.Sprintf("SSH password from %s %s (%s)", rhost, verdict, how))
+		msg := fmt.Sprintf("SSH password from %s %s (%s)", rhost, verdict, how)
+		p.Record(who, rhost, msg, ok)
 	}
+}
+
+// recovery decides the recovery store's device account: by the hash in the store's setting,
+// while scp and sftp are on, and by nothing else (not the unit's users, not an outside
+// server). A user of the unit's with the name (made before it was reserved) is what the
+// system accounts then hold instead of the device account, so nothing is accepted.
+func (p *PAMServer) recovery(password string) (bool, string) {
+	const how = "the recovery account's password"
+	if _, exists := p.Checker.Users.Lookup(sysacct.RecoveryName); exists || p.RecoveryPath == "" {
+		return false, "no recovery account"
+	}
+	c, err := recoverycfg.Load(p.RecoveryPath)
+	if err != nil {
+		p.Checker.note(fmt.Sprintf("the recovery setting: %v; its account takes no password", err))
+		return false, "no recovery account"
+	}
+	if !c.SFTPEnabled || c.SFTPHash == "" {
+		return false, "no recovery account"
+	}
+	return auth.VerifyPassword(c.SFTPHash, password), how
 }

@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The unit's master key, in the board flash: it encrypts the logins con-ng stores for other
+# devices, and is in no backup. For root:
+#
+#   con-key status          whether there is one, its number, and what is encrypted with it
+#   con-key status --chip   also asks the flash chip what it is
+#   con-key create          makes the unit's key (it asks first); once for each unit
+#   con-key encrypt         encrypts the stored logins if that can be done now, or says what is in
+#                           the way (it is done by itself at each start and after each update)
+#:
+# load and reset are for the start script and con-reset. No command shows the key.
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+FORM=${CON_NG_KEYFORM:-/usr/lib/con-ng/key-form}
+case "${1:-}" in
+help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;;
+"") sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0" >&2; exit 1 ;;
+esac
+case "$*" in
+encrypt) exec "$FORM" encrypt ;;
+create) "$BIN" -state "${CON_NG_STATE_DIR:-/var/lib/con-ng/console}" master-key create && "$FORM" created; exit ;;
+esac
+exec "$BIN" -state "${CON_NG_STATE_DIR:-/var/lib/con-ng/console}" master-key "$@"

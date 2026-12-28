@@ -1,0 +1,192 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# A network device's addresses, as root: for net-join, which moves them between eth0 and bond0, and
+# for console-sync (docs/superpowers/specs/2026-12-25-joined-sockets-design.md).
+#
+#   net-addr up|down eth0|eth1|bond0   up with its settings, or without any and down
+#   net-addr renew bond0               eth0 is used again: what eth1's network gave is let go and asked for
+#                                      anew: a DHCP lease that came by eth1 (or none is there), and the
+#                                      addresses and routes of router advertisements. eth0's lease stays.
+#   net-addr dynamic bond0             whether its gateway comes from the network that way
+#   net-addr ipv6 FILE                 every device's IPv6 mode (FILE: network-files' "ipv6") set in
+#                                      the kernel
+#
+# The settings are $NET's, which con-consoled network-files made. While they are for joined sockets they
+# are bond0's, and eth0 gets the same when it is brought up: it is used alone then, before or
+# in place of the joining. eth1 has none: it stays down.
+#
+# $UP is an interfaces file of the devices as they were brought up last, which is what taking them down
+# goes by: console-sync puts it there before it has the sockets joined or taken apart. $HALF.DEVICE is
+# there while that device is brought up or taken down, and names the process at it ("PID START"): ended in
+# between, it is taken down and brought up anew, whatever is done to another device before.
+# (net-join may have been ended, and this left at work: ended too.)
+#
+# No trap, and no reading while a signal is awaited (BusyBox). The surroundings come from variables
+# so that tests can replace them.
+RUN=${CON_NG_RUN:-/run/con-ng}
+NET=${CON_NG_NET:-$RUN/net}
+IP=${CON_NG_IP:-ip}
+V6CONF=${CON_NG_IPV6_CONF:-/proc/sys/net/ipv6/conf}
+PROC=${CON_NG_PROC:-/proc}
+KILL=${CON_NG_KILL:-kill}
+DHCP_PIDS=${CON_NG_DHCP_PIDS:-/var/run} # udhcpc.IFACE.pid, as ifup starts it
+NETROUTES=${CON_NG_NET_ROUTES:-/usr/lib/con-ng/net-routes}
+RESOLV=${CON_NG_RESOLV:-/run/resolv.conf}
+UP=$RUN/net.up
+HALF=$RUN/net-addr.half
+
+# part FILE DEVICE: its lines in an interfaces file.
+part() { awk -v i="$2" '/^(auto|iface) / { on = ($2 == i) } on && NF' "$1" 2> /dev/null; }
+
+# settings DEVICE: its part, in $want, and its IPv6 mode, in $mode ("static ra", "" for none).
+settings() {
+    from=$1
+    want=$(part "$NET/interfaces" "$1")
+    if [ "$1" = eth0 ] && [ -s "$NET/joined" ]; then
+        from=bond0
+        want=$(part "$NET/interfaces" bond0 | sed 's/bond0/eth0/g; /^[ \t]*script /d')
+    fi
+    mode=$(awk -v i="$from" '$1 == i { print $2, $3; exit }' "$NET/ipv6" 2> /dev/null)
+}
+
+# ipv6_mode DEVICE MODE [ra]: off disables it; auto takes addresses and routes from router
+# advertisements; static keeps the fixed address only, and routes from advertisements only when
+# ra is said (no gateway set, advertisements accepted); local is the link-local address only. What
+# advertisements gave before is flushed: a socket whose lines do not change is not taken down,
+# and it would stay until it ran out.
+ipv6_mode() {
+    d=$V6CONF/$1
+    [ -d "$d" ] || return 0
+    case "${2:-}" in
+    off) echo 1 > "$d/disable_ipv6" ;;
+    auto) echo 0 > "$d/disable_ipv6"; echo 1 > "$d/autoconf"; echo 1 > "$d/accept_ra" ;;
+    local)
+        echo 0 > "$d/disable_ipv6"; echo 0 > "$d/autoconf"; echo 0 > "$d/accept_ra"
+        "$IP" -6 addr flush dev "$1" scope global 2> /dev/null
+        "$NETROUTES" flush-ra "$1" ;;
+    static)
+        echo 0 > "$d/disable_ipv6"; echo 0 > "$d/autoconf"
+        if [ "${3:-}" = ra ]; then echo 1 > "$d/accept_ra"; else echo 0 > "$d/accept_ra"; "$NETROUTES" flush-ra "$1"; fi ;;
+    esac
+}
+
+# ipv6_all FILE. Joining failed: bond0 is not there, and its mode is eth0's.
+ipv6_all() {
+    [ -f "$1" ] || return 0
+    alone=
+    ! grep -q '^bond0 ' "$1" || [ -d "$V6CONF/bond0" ] || alone=yes
+    while read -r i mode ra; do
+        case "$alone $i" in "yes bond0") i=eth0 ;; "yes eth0") continue ;; esac
+        ipv6_mode "$i" "$mode" "$ra"
+    done < "$1"
+}
+
+# client DEVICE: the pid of its DHCP client, if its pid file names a running udhcpc.
+client() {
+    pid=$(head -c 16 "$DHCP_PIDS/udhcpc.$1.pid" 2> /dev/null)
+    case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+    [ "$(cat "$PROC/$pid/comm" 2> /dev/null)" = udhcpc ]
+}
+
+# forget DEVICE: it is no longer in $UP.
+forget() {
+    [ -e "$UP" ] || return 0
+    awk -v i="$1" '/^(auto|iface) / { on = ($2 == i) } !on' "$UP" > "$UP.new" && mv "$UP.new" "$UP"
+}
+
+down() {
+    born $$; echo "$$ $born" > "$HALF.$1"
+    was=$(part "$UP" "$1")
+    # (-f, and a part even for a device that has none: ifup keeps its own list of what is up)
+    printf '%s\n' "${was:-iface $1 inet manual}" > "$RUN/net-addr.if"
+    ifdown -f -i "$RUN/net-addr.if" "$1" > /dev/null 2>&1
+    ! client "$1" || "$KILL" "$pid" 2> /dev/null
+    # What its lease gave (the client's hooks mark a name server's line with the device).
+    rm -f "$RUN/ntp-dhcp.$1" "$RUN/net-lease.$1" "$RUN/net-lease.refused" "$RUN/net-lease.again"
+    if grep -q "# $1\$" "$RESOLV" 2> /dev/null; then
+        grep -v "# $1\$" "$RESOLV" > "$RUN/net-addr.resolv"
+        cat "$RUN/net-addr.resolv" > "$RESOLV"
+        rm -f "$RUN/net-addr.resolv"
+    fi
+    "$IP" addr flush dev "$1" 2> /dev/null
+    "$IP" link set "$1" down 2> /dev/null
+    forget "$1"
+    rm -f "$HALF.$1" "$RUN/net-addr.if"
+}
+
+up() {
+    settings "$1"
+    was=$(part "$UP" "$1")
+    half=
+    [ ! -e "$HALF.$1" ] || half=yes
+    [ -n "$half" ] || [ "$want" != "$was" ] || return 0 # as it is
+    [ -z "$half" ] && [ -z "$was" ] || down "$1"
+    [ -n "$want" ] || return 0
+    born $$; echo "$$ $born" > "$HALF.$1"
+    # IPv6 on or off before it comes up: an address cannot be added while it is off.
+    # shellcheck disable=SC2086
+    ipv6_mode "$1" $mode
+    printf '%s\n' "$want" > "$RUN/net-addr.if"
+    ifup -f -i "$RUN/net-addr.if" "$1" > /dev/null 2>&1
+    # Again: autoconf off after ifup, so no SLAAC address slips in.
+    # shellcheck disable=SC2086
+    ipv6_mode "$1" $mode
+    printf '\n%s\n' "$want" >> "$UP"
+    rm -f "$HALF.$1" "$RUN/net-addr.if"
+}
+
+renew() {
+    settings "$1"
+    by=
+    { read -r by _ < "$RUN/net-lease.$1"; } 2> /dev/null
+    [ ! -e "$RUN/net-lease.again" ] || by=-
+    rm -f "$RUN/net-lease.again"
+    if client "$1" && { [ "$by" != eth0 ] || ! "$IP" -4 addr show dev "$1" 2> /dev/null | grep -q "inet "; }; then
+        # Not both at once: the second one's handler may run first, and the client would ask, let go and
+        # then wait for ever.
+        "$KILL" -USR2 "$pid" && sleep 1 && "$KILL" -USR1 "$pid" &&
+            cut -d. -f1 "$PROC/uptime" > "$RUN/lease-asked.$1" # (console-sync asks once more if none comes)
+    fi
+    case "$mode" in
+    auto*) # off and on: the kernel asks for an advertisement when IPv6 comes up
+        echo 1 > "$V6CONF/$1/disable_ipv6"
+        # shellcheck disable=SC2086
+        ipv6_mode "$1" $mode ;;
+    static\ ra*) "$NETROUTES" flush-ra "$1" ;;
+    esac
+}
+
+# (A gateway that is set, of either family, is always there to be asked for.)
+dynamic() {
+    settings "$1"
+    case "$want" in
+    *" inet dhcp"*) return 0 ;;
+    *gateway*) return 1 ;;
+    esac
+    case "$mode" in auto* | static\ ra*) return 0 ;; esac
+    return 1
+}
+
+# born PID: when that process began (clock ticks; "" for none): a number may have gone to another one since.
+born() { { read -r born < "$PROC/$1/stat"; } 2> /dev/null || { born=""; return 0; }; set -- ${born##*) }; born=${20:-}; }
+
+# before: one that is still at work is ended.
+before() {
+    for f in "$HALF".*; do
+        [ -s "$f" ] || continue
+        read -r pid start < "$f"
+        born "$pid"
+        [ -z "$born" ] || [ "$born" != "$start" ] || kill -9 "$pid" 2> /dev/null
+    done
+}
+
+[ -d "$RUN" ] || mkdir -p "$RUN"
+case "$#:${1:-}:${2:-}" in
+2:up:eth[01] | 2:up:bond0) before; up "$2" ;;
+2:down:eth[01] | 2:down:bond0) before; down "$2" ;;
+2:renew:bond0) renew "$2" ;;
+2:dynamic:bond0) dynamic "$2"; exit ;;
+2:ipv6:/*) ipv6_all "$2" ;;
+*) echo "usage: net-addr up|down eth0|eth1|bond0 | renew bond0 | dynamic bond0 | ipv6 FILE" >&2; exit 2 ;;
+esac
+exit 0

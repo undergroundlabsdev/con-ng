@@ -79,6 +79,7 @@ function page(table, opts) {
   };
   r.detached = [];
   r.pastes = [];
+  r.pasteSlow = [];
   function fetch(url, init) {
     const method = (init && init.method) || "GET";
     r.fetched.push({ url, method, init });
@@ -123,7 +124,7 @@ function page(table, opts) {
       r.attached.push(o);
       return { find: function () { }, detach: function () { r.detached.push(o.n); } };
     } },
-    SLCKeys: { attach: function (b, t) { r.keys.push({ button: b, t: t }); }, onPaste: function () { },
+    SLCKeys: { attach: function (b, t) { r.keys.push({ button: b, t: t }); }, onPaste: function (host, paste) { r.pasteSlow.push(paste); },
       slowSend: function (lines, delay, send, progress) {
         const p = { lines: lines, send: send, stopped: false, stop: function () { p.stopped = true; progress(0, lines.length, true); } };
         r.pastes.push(p);
@@ -240,7 +241,13 @@ test("windows: the header shows the label, the tag chips and ☆; ☆ sets ★ t
   assert.equal(chips[0].style.background, "#c0392b");
   assert.equal(chips[1].style.background, undefined, "a colour that is not #rrggbb stays out");
   assert.equal(w.querySelector(".pwho").textContent, "on: bob (ssh), oscar (mothership)");
-  assert.equal(w.querySelector("a.plabel").getAttribute("href"), "/d/d1", "the label leads to the device's page");
+  assert.equal(w.querySelector("a.plabel").getAttribute("href"), "/d/d1", "the label leads to the unit's page");
+  const gear = w.querySelector("a.gear");
+  assert.equal(gear.getAttribute("href"), "/d/d1/p/1/settings", "⚙ leads to the port's settings");
+  for (const a of [w.querySelector("a.plabel"), gear]) { // leaving the page would end every terminal
+    assert.equal(a.target, "_blank");
+    assert.equal(a.rel, "noopener");
+  }
   const star = w.querySelector("button.star");
   assert.equal(star.textContent, "☆");
   assert.equal(star.getAttribute("aria-pressed"), "false");
@@ -293,7 +300,7 @@ function sendAll(r, i) {
   r.click(r.panes.querySelectorAll("button.brk")[i]);
   r.keys[i].t.send("x");
   r.keys[i].t.brk();
-  r.keys[i].t.paste(["a", "b", "c"], 10);
+  r.pasteSlow[i](["a", "b", "c"], 10);
   r.pastes.forEach(function (p) { p.send("pasted"); });
 }
 
@@ -354,7 +361,7 @@ test("windows: Esc stops a slow paste", async () => {
   const r = page(routes());
   r.open("d1", 1, "a");
   await r.settle();
-  r.keys[0].t.paste(["a", "b", "c"], 10);
+  r.pasteSlow[0](["a", "b", "c"], 10);
   assert.equal(r.pastes.length, 1);
   const prog = r.win("d1:1").querySelector("button.pprog");
   assert.equal(prog.hidden, false);
@@ -600,4 +607,102 @@ test("windows: a Watch chosen by hand survives a failed poll and the answer that
   assert.equal(watch.classList.contains("on"), false);
   r.terms[0].data("ls\r");
   assert.equal(Buffer.from(r.sockets[0].sent[0]).toString(), "ls\r");
+});
+
+test("windows: a defined system's window offers no Break (nor in Keys) and no bookmark; it types at use", async () => {
+  const sys = portAnswer("d1", 101, { label: "slc16 – core-router (101)", kind: "system", access: "use" });
+  const r = page(routes({ "/api/d/d1/p/101": answer(200, sys) }));
+  r.open("d1", 101, "slc16 – core-router (101)");
+  await r.settle();
+  const w = r.win("d1:101");
+  assert.ok(w, "no window for the system");
+  assert.equal(w.querySelector("button.brk").hidden, true, "Break offered on a system");
+  assert.equal(w.querySelector("button.star").hidden, true, "a bookmark offered on a system");
+  assert.equal(w.querySelector("button.keys").hidden, false, "Keys hidden at use");
+  assert.equal(r.keys[0].t.brk, null, "Keys offers a break on a system");
+  assert.equal(r.sockets[0].url, "wss://ms.example/ws/d/d1/p/101");
+  r.sockets[0].opened();
+  r.click(w.querySelector("button.brk"));
+  r.terms[0].data("show version\r");
+  assert.equal(r.sockets[0].sent.length, 1, "a break went out");
+  assert.equal(Buffer.from(r.sockets[0].sent[0]).toString(), "show version\r");
+  // Opened without a label (?open=ID:N): named by its label until the answer names it.
+  r.open("d1", 102);
+  assert.equal(r.win("d1:102").querySelector(".plabel").textContent, "NET-B");
+  assert.equal(r.win("d1:102").querySelector("a.gear"), null, "a system's settings are on the unit");
+});
+
+const USB = "usb-0123456789abcdef0123456789abcdef";
+const AWAY = "this USB console is not there";
+
+test("windows: an unplugged USB console's window asks again for the same adapter, and throws away what is typed", async () => {
+  let there = true, status = 200;
+  const url = "/api/d/d1/p/" + USB;
+  const r = page(routes({ [url]: function () {
+    return status !== 200 ? answer(status, { error: "not logged in" }) : answer(200, portAnswer("d1", 201, { usb: USB.slice(4),
+      label: "slc16 – lab (USB-1)", state: there ? "up" : AWAY, access: there ? "use" : "" }));
+  } }));
+  r.open("d1", USB, "slc16 – lab (USB-1)");
+  await r.settle();
+  assert.equal(r.sockets[0].url, "wss://ms.example/ws/d/d1/p/" + USB);
+  r.sockets[0].opened();
+  assert.equal(r.win("d1:" + USB).querySelector("button.brk").hidden, false, "a break, as a serial port");
+  there = false;
+  r.sockets[0].ended("unplugged");
+  const st = r.win("d1:" + USB).querySelector("button.status");
+  assert.match(st.textContent, /^unplugged; goes on when the same adapter is back/);
+  assert.match(r.terms[0].written.join(""), /thrown away/);
+  for (let i = 0; i < 100; i++) r.terms[0].data("k");
+  const asked = r.gets(url);
+  await r.tick(1999);
+  assert.equal(r.gets(url), asked);
+  await r.tick(60001);
+  assert.equal(r.sockets.length, 1, "no socket while it is not there");
+  assert.ok(r.gets(url) > asked + 5);
+  there = true;
+  await r.tick(10000);
+  assert.equal(r.sockets.length, 2);
+  assert.equal(r.sockets[1].url, "wss://ms.example/ws/d/d1/p/" + USB + "?again=1");
+  r.sockets[1].opened();
+  await r.settle();
+  assert.equal(st.textContent, "live");
+  assert.equal(r.sockets[1].sent.length, 0, "what was typed meanwhile arrived");
+  r.terms[0].data("x");
+  assert.equal(r.sockets[1].sent.length, 1);
+
+  // Unplugged again, and the login runs out: the asking stops.
+  there = false;
+  r.sockets[1].ended("unplugged");
+  status = 401;
+  await r.tick(10000);
+  assert.deepEqual(r.assigned, ["/login"]);
+  const n = r.gets(url);
+  await r.tick(60000);
+  assert.equal(r.gets(url), n);
+  assert.equal(r.sockets.length, 2);
+});
+
+test("windows: an unplugged window in the background asks too; closed, it stops; another reason waits for a click", async () => {
+  const url = "/api/d/d1/p/" + USB;
+  const r = page(routes({ [url]: answer(200, portAnswer("d1", 0, { usb: USB.slice(4), state: AWAY, access: "" })) }));
+  r.open("d1", USB, "x");
+  await r.settle();
+  r.sockets[0].opened();
+  r.sockets[0].ended(AWAY, 1013);
+  r.open("d1", 1, "core");
+  await r.settle();
+  const n = r.gets(url);
+  await r.tick(30000);
+  assert.ok(r.gets(url) >= n + 3);
+  r.Windows.close("d1:" + USB);
+  const m = r.gets(url);
+  await r.tick(30000);
+  assert.equal(r.gets(url), m);
+  // A serial port's window never asks by itself, whatever its unit says.
+  const k = r.sockets.length;
+  r.sockets[k - 1].opened();
+  r.sockets[k - 1].ended("unplugged");
+  await r.tick(30000);
+  assert.equal(r.sockets.length, k);
+  assert.match(r.win("d1:1").querySelector("button.status").textContent, /reconnect/);
 });

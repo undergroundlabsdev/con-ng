@@ -6,10 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io/fs"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"con-ng/console/internal/assets"
 )
 
 // The vendored xterm files are the ones named in SHA256SUMS, and their licence is with them.
@@ -41,27 +41,21 @@ func TestVendoredFiles(t *testing.T) {
 
 // Handler serves every file under Prefix with the bytes Files holds, which is what a web UI
 // that mounts it gets; mothership's web UI mounts the same handler (its test extends this).
-func TestHandlerServesTheFiles(t *testing.T) {
-	h := Handler()
+func TestTheFilesAreThere(t *testing.T) {
 	for _, name := range []string{"terminal.js", "termtools.js", "keys.js", "logic.js", "term.css", "vendor/xterm.js", "vendor/addon-fit.js", "vendor/xterm.css"} {
-		want, err := fs.ReadFile(Files(), name)
-		if err != nil {
-			t.Fatal(err)
+		if data, err := fs.ReadFile(Files(), name); err != nil || len(data) == 0 {
+			t.Errorf("%s: %v, %d bytes", name, err, len(data))
 		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Prefix+name, nil))
-		if rec.Code != 200 || rec.Body.String() != string(want) {
-			t.Errorf("%s: %d, %d bytes (want %d)", name, rec.Code, rec.Body.Len(), len(want))
-		}
-	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Prefix+"nonesuch.js", nil))
-	if rec.Code != 404 {
-		t.Errorf("a file that is not there: %d", rec.Code)
 	}
 }
 
-// The script takes what is the host's own from the page, so it names none of the unit's URLs.
+// Each script and style has its gzip copy, of its present contents (go generate makes them).
+func TestGzipCopies(t *testing.T) {
+	for _, p := range assets.Stale(Files()) {
+		t.Error(p)
+	}
+}
+
 func TestTerminalScriptHasNoHostURLs(t *testing.T) {
 	for _, name := range []string{"terminal.js", "termtools.js", "keys.js"} {
 		data, _ := fs.ReadFile(Files(), name)

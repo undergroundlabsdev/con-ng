@@ -1,0 +1,91 @@
+{
+  "systems": [
+    {
+      "n": 101,
+      "name": "ilo",
+      "host": "192.0.2.31",
+      "tcp_port": 443,
+      "username": "web-tls(no-login)",
+      "ssh_off": true,
+      "ssh_port": 3301,
+      "algorithms": {},
+      "protocol": "web-tls",
+      "cert": {
+        "sha384": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "tls": "1.2",
+        "at": "2026-12-24"
+      }
+    },
+    {
+      "n": 102,
+      "name": "old-ilo",
+      "host": "192.0.2.32",
+      "tcp_port": 443,
+      "username": "web-oldtls(no-login)",
+      "ssh_off": true,
+      "ssh_port": 3099,
+      "algorithms": {},
+      "protocol": "web-oldtls",
+      "present": "both",
+      "open_min": 120,
+      "cert": {
+        "sha384": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "tls": "ssl3",
+        "at": "2026-12-24",
+        "via": "mothership"
+      }
+    },
+    {
+      "n": 103,
+      "name": "pdu",
+      "host": "192.0.2.33",
+      "tcp_port": 80,
+      "username": "web-tcp(no-login)",
+      "ssh_off": true,
+      "ssh_port": 3098,
+      "algorithms": {},
+      "protocol": "web-tcp",
+      "present": "port"
+    },
+    {
+      "n": 104,
+      "name": "ldap",
+      "host": "192.0.2.34",
+      "tcp_port": 636,
+      "username": "tls(no-login)",
+      "ssh_off": true,
+      "ssh_port": 3097,
+      "algorithms": {},
+      "protocol": "tls",
+      "open_min": 5
+    },
+    {
+      "n": 105,
+      "name": "bmc",
+      "host": "192.0.2.35",
+      "tcp_port": 443,
+      "username": "oldtls(no-login)",
+      "ssh_off": true,
+      "ssh_port": 3096,
+      "algorithms": {},
+      "protocol": "oldtls",
+      "open_min": 1440,
+      "cert": {
+        "sha384": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "tls": "1.0",
+        "at": "2026-12-24"
+      }
+    },
+    {
+      "n": 106,
+      "name": "plc",
+      "host": "192.0.2.36",
+      "tcp_port": 502,
+      "username": "tcp(no-login)",
+      "ssh_off": true,
+      "ssh_port": 1024,
+      "algorithms": {},
+      "protocol": "tcp"
+    }
+  ]
+}

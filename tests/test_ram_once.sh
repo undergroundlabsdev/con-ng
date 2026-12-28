@@ -59,6 +59,82 @@ othersum=$(sha256sum < "$T/other")
 once set "$T/other"; [ $rc = 1 ] || fail "set on a partition with no filesystem of ours: exit $rc, want 1"
 [ "$(sha256sum < "$T/other")" = "$othersum" ] || fail "set wrote to a partition with no filesystem"
 
+# A SquashFS system image (the system's since 2026-12-09): "hsqs" at byte 0, and its size
+# (bytes_used) as 8 little-endian bytes at 40. The same rule: it must end before the
+# partition's last block. Its superblock is written here byte by byte, so the case runs
+# without mksquashfs; the rest of the partition is random bytes.
+# sq FILE BYTES_USED [HIGH]: a 1 MiB partition with such a superblock; HIGH is the upper
+# 32 bits of the size (0 if not given).
+le32() { printf "$(printf '\\%03o\\%03o\\%03o\\%03o' $(($1 & 255)) $(($1 >> 8 & 255)) $(($1 >> 16 & 255)) $(($1 >> 24 & 255)))"; }
+sq() {
+    head -c 1048576 /dev/urandom > "$1"
+    printf 'hsqs' | dd of="$1" bs=1 conv=notrunc 2>/dev/null
+    { le32 "$2"; le32 "${3:-0}"; } | dd of="$1" bs=1 seek=40 conv=notrunc 2>/dev/null
+    printf '\0\0' | dd of="$1" bs=1 seek=1080 conv=notrunc 2>/dev/null   # no ext2 magic by chance
+}
+[ "$(le32 1044481 | hexdump -v -e '1/1 "%02x"')" = 01f00f00 ] || fail "the test's own little-endian bytes are wrong"
+sq "$T/sq" 524288; sqsum=$(body "$T/sq")
+once check "$T/sq"; [ $rc = 1 ] || fail "SquashFS, fresh: check gave $rc, want 1"
+once set "$T/sq"; [ $rc = 0 ] || fail "set on a SquashFS image that takes half the partition: exit $rc: $out"
+once check "$T/sq"; [ $rc = 0 ] || fail "SquashFS, after set: check gave $rc, want 0"
+[ "$(body "$T/sq")" = "$sqsum" ] || fail "SquashFS: set changed something other than the last 4096 bytes"
+once clear "$T/sq"; [ $rc = 0 ] || fail "SquashFS: clear: exit $rc: $out"
+once check "$T/sq"; [ $rc = 1 ] || fail "SquashFS, after clear: check gave $rc, want 1"
+# Up to the last block exactly is room enough (the last block starts at 1,044,480); a size
+# that is not whole blocks counts as rounded up to 4096, as the image is padded.
+sq "$T/sq" 1044480; once set "$T/sq"; [ $rc = 0 ] || fail "set on a SquashFS image that ends where the last block starts: exit $rc: $out"
+sq "$T/sq" 1040385; once set "$T/sq"; [ $rc = 0 ] || fail "set on a SquashFS image that ends in the block before the last: exit $rc: $out"
+# One byte into the last block, the whole partition, more than the partition: refused,
+# nothing written, and said why.
+for used in 1044481 1048576 2097152; do
+    sq "$T/sq" "$used"; sqsum=$(sha256sum < "$T/sq")
+    once set "$T/sq"; [ $rc = 1 ] || fail "set on a SquashFS image of $used bytes in a 1 MiB partition: exit $rc, want 1"
+    echo "$out" | grep -q 'filesystem.*last block' || fail "SquashFS of $used bytes: does not say why: $out"
+    [ "$(sha256sum < "$T/sq")" = "$sqsum" ] || fail "SquashFS of $used bytes: set wrote to the partition"
+    once check "$T/sq"; [ $rc = 1 ] || fail "SquashFS of $used bytes: the mark is there after a refused set"
+done
+# A size beyond 32 bits is not read as its low half (which here would fit): refused.
+sq "$T/sq" 524288 1; sqsum=$(sha256sum < "$T/sq")
+once set "$T/sq"; [ $rc = 1 ] || fail "set on a SquashFS image of 4 GiB and more: exit $rc, want 1"
+[ "$(sha256sum < "$T/sq")" = "$sqsum" ] || fail "SquashFS of 4 GiB and more: set wrote to the partition"
+sq "$T/sq" 2147483648; sqsum=$(sha256sum < "$T/sq")
+once set "$T/sq"; [ $rc = 1 ] || fail "set on a SquashFS image of 2 GiB: exit $rc, want 1"
+[ "$(sha256sum < "$T/sq")" = "$sqsum" ] || fail "SquashFS of 2 GiB: set wrote to the partition"
+# The largest size under that refusal, 2 GiB less one byte (review M2): refused as too large
+# for the partition, and no number the shell works out on the way passes 31 bits (rounding
+# it up to whole blocks first did: a shell with 32-bit arithmetic then saw a negative size,
+# which "fits"). The shell's own trace shows every value it assigned and compared.
+sq "$T/sq" 2147483647; sqsum=$(sha256sum < "$T/sq")
+once set "$T/sq"; [ $rc = 1 ] || fail "set on a SquashFS image of 2 GiB less a byte: exit $rc, want 1"
+echo "$out" | grep -q 'filesystem.*last block' || fail "SquashFS of 2 GiB less a byte: does not say why: $out"
+[ "$(sha256sum < "$T/sq")" = "$sqsum" ] || fail "SquashFS of 2 GiB less a byte: set wrote to the partition"
+big=$(sh -x "$script" set "$T/sq" 2>&1 | grep '^+' | grep -v "ram-once: the filesystem" | tr -c '0-9\n' ' ' | tr ' ' '\n' | awk 'length($0) >= 10 && $0 + 0 > 2147483647' | sort -u | tr '\n' ' ')
+[ -z "$big" ] || fail "SquashFS of 2 GiB less a byte: the arithmetic passes 31 bits: $big"
+# Just under it and whole blocks (2 GiB less 4096), in a partition far smaller: refused too.
+sq "$T/sq" 2147479552; once set "$T/sq"; [ $rc = 1 ] || fail "set on a SquashFS image of 2 GiB less a block: exit $rc, want 1"
+# A size of nothing is no filesystem.
+sq "$T/sq" 0; once set "$T/sq"; [ $rc = 1 ] || fail "set on a SquashFS superblock of size 0: exit $rc, want 1"
+# The magic elsewhere than at the start, or the other byte order's ("sqsh"): neither
+# SquashFS nor ext2, refused as any other content is.
+sq "$T/sq" 524288; printf 'xhsqs' | dd of="$T/sq" bs=1 conv=notrunc 2>/dev/null; sqsum=$(sha256sum < "$T/sq")
+once set "$T/sq"; [ $rc = 1 ] || fail "set with hsqs one byte in: exit $rc, want 1"
+[ "$(sha256sum < "$T/sq")" = "$sqsum" ] || fail "hsqs one byte in: set wrote to the partition"
+sq "$T/sq" 524288; printf 'sqsh' | dd of="$T/sq" bs=1 conv=notrunc 2>/dev/null
+once set "$T/sq"; [ $rc = 1 ] || fail "set on a big-endian SquashFS magic: exit $rc, want 1"
+echo "$out" | grep -q 'neither a SquashFS nor an ext2 filesystem' || fail "neither: does not say so: $out"
+# A real image, where the workstation can make one: it fits a partition with room after
+# it, and is refused on one it fills.
+if command -v mksquashfs > /dev/null 2>&1; then
+    mkdir -p "$T/tree/etc"; : > "$T/tree/etc/con-ng-root"; head -c 65536 /dev/urandom > "$T/tree/blob"
+    mksquashfs "$T/tree" "$T/real.sqfs" -noappend -all-root > /dev/null 2>&1 || fail "mksquashfs"
+    realsize=$(wc -c < "$T/real.sqfs")
+    cp "$T/real.sqfs" "$T/realfull"                              # the partition is the image, no more
+    once set "$T/realfull"; [ $rc = 1 ] || fail "set on a real SquashFS image that fills its partition ($realsize bytes): exit $rc, want 1"
+    { cat "$T/real.sqfs"; head -c 8192 /dev/zero; } > "$T/realroom"
+    once set "$T/realroom"; [ $rc = 0 ] || fail "set on a real SquashFS image with 8 KiB after it: exit $rc: $out"
+    [ "$(head -c "$realsize" "$T/realroom" | sha256sum)" = "$(sha256sum < "$T/real.sqfs")" ] || fail "set changed a real SquashFS image"
+fi
+
 # Too small to be a partition of ours, missing, and wrong usage.
 head -c 6000 /dev/zero > "$T/small"
 once set "$T/small"; [ $rc = 1 ] || fail "set on a 6000-byte file: exit $rc, want 1"

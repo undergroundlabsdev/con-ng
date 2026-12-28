@@ -97,6 +97,19 @@ func Rename(tmp, path string) error {
 	return d.Sync()
 }
 
+// Remove removes path and flushes its directory, so that a power cut does not bring it back.
+func Remove(path string) error {
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	d, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
 // Write puts data at path with the mode perm, through a flushed temporary file in the same
 // directory and Rename, so that path holds the old or the new content, whole. A symbolic
 // link at path is replaced, never followed. On failure the temporary file is removed.

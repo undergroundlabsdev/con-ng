@@ -31,6 +31,7 @@ function page(answer) {
     Array,
     fetch: async function (url) { r.fetched.push(url); return answer; },
     setTimeout: function (f, ms) { r.timers.push({ f, ms }); },
+    M: require("../../mship/web/static/mlogic.js"), // every mothership page loads it first (layout.html)
   };
   vm.runInNewContext(src, ctx);
   r.settle = function () { return new Promise(function (res) { setImmediate(res); }); };

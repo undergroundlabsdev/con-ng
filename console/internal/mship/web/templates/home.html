@@ -1,8 +1,8 @@
 {{template "head" .Title}}
 <body class="admin home">
 {{template "top" .}}
-{{/* The terminal windows' styles (webterm's), after app.css: links a body may hold. */}}<link rel="stylesheet" href="/static/term/vendor/xterm.css">
-<link rel="stylesheet" href="/static/term/term.css">
+{{/* The terminal windows' styles (webterm's), after app.css: links a body may hold. */}}<link rel="stylesheet" href="{{static "/static/term/vendor/xterm.css"}}">
+<link rel="stylesheet" href="{{static "/static/term/term.css"}}">
 {{/* The tree the Branches button slides down: home.js draws it from /api/tree. */}}
 <div class="treewrap"><nav id="tree" class="tree" aria-label="Branches" data-root="{{.H.Root.ID}}" data-root-name="{{.H.Root.Name}}" data-show="{{if .H.Show}}1{{end}}" data-open="{{.H.Open}}">
 <input id="treeq" type="search" placeholder="🔍 filter: unit, port, tag…" aria-label="Filter the ports by unit, port name or number, or tag" autocomplete="off" spellcheck="false">
@@ -11,6 +11,7 @@
 <ul id="treelist" class="treelist" role="tree" aria-label="Branches"></ul>
 </nav></div>
 <main>
+{{with .Notice}}<p class="note" role="status">{{.}}</p>{{end}}
 <p id="linkwarn" class="warn" role="status"{{if not .H.Warning}} hidden{{end}}>{{.H.Warning}}</p>
 {{/* The bookmarks as home.js draws them again from /api/bookmarks: keep the two alike. */}}
 <section id="strip" class="mstrip" aria-label="Your bookmarked ports and the pinned constellations">
@@ -30,16 +31,16 @@
 </div>
 <div id="panes" class="panes view-1"><p class="hint" id="hint">Open a port from the Branches tree or a bookmark: its terminal shows here.</p></div>
 </section>
-<script src="/static/term/vendor/xterm.js"></script>
-<script src="/static/term/vendor/addon-fit.js"></script>
-<script src="/static/term/logic.js"></script>
-<script src="/static/term/keys.js"></script>
-<script src="/static/term/termtools.js"></script>
-<script src="/static/home.js"></script>
-<script src="/static/windows.js"></script>
+<script src="{{static "/static/term/vendor/xterm.js"}}"></script>
+<script src="{{static "/static/term/vendor/addon-fit.js"}}"></script>
+<script src="{{static "/static/term/logic.js"}}"></script>
+<script src="{{static "/static/term/keys.js"}}"></script>
+<script src="{{static "/static/term/termtools.js"}}"></script>
+<script src="{{static "/static/home.js"}}"></script>
+<script src="{{static "/static/windows.js"}}"></script>
 </body>
 </html>
 {{/* A bookmarked port: a link when it can be opened now (its unit answered with access), else not. */}}
-{{define "marktile"}}{{if .Access}}<a class="mtile port {{if .Online}}up{{else}}down{{end}}{{if .Alert}} bad{{end}}" href="/d/{{.Device}}/p/{{.Port}}" data-device="{{.Device}}" data-port="{{.Port}}">{{template "markbody" .}}</a>{{else}}<div class="mtile port closed {{if .Online}}up{{else}}down{{end}}{{if .Alert}} bad{{end}}" data-device="{{.Device}}" data-port="{{.Port}}" title="This port cannot be opened now.">{{template "markbody" .}}</div>{{end}}{{end}}
+{{define "marktile"}}{{if .Access}}<a class="mtile port {{if .Online}}up{{else}}down{{end}}{{if .Alert}} bad{{end}}" href="/d/{{.Device}}/p/{{.Ref}}" data-device="{{.Device}}" data-port="{{.Ref}}">{{template "markbody" .}}</a>{{else}}<div class="mtile port closed {{if .Online}}up{{else}}down{{end}}{{if .Alert}} bad{{end}}" data-device="{{.Device}}" data-port="{{.Ref}}" title="This port cannot be opened now.">{{template "markbody" .}}</div>{{end}}{{end}}
 {{define "markbody"}}<span class="name">{{.Label}}</span><span class="state">{{.State}}</span>{{if .Tags}}<span class="tags">{{range .Tags}}<span class="tagchip" style="background:{{.Color}};color:{{.Ink}}">{{.Name}}</span>{{end}}</span>{{end}}{{end}}
 {{define "ctile"}}<a class="mtile constellation{{if .Bad}} bad{{end}}" href="/c/{{.ID}}" style="--c: {{.Color}}"><span class="name">{{.Name}}</span><span class="count">{{.Count}}</span></a>{{end}}

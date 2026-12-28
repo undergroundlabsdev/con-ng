@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -47,6 +48,7 @@ import (
 	"con-ng/console/internal/port"
 	"con-ng/console/internal/portcfg"
 	"con-ng/console/internal/portops"
+	"con-ng/console/internal/portset"
 )
 
 // wait bounds every wait in these tests; generous, for -race.
@@ -112,7 +114,9 @@ func setup(t *testing.T) (*env, *server) {
 		if err := tx.Put(store.Mothership{ID: "ms-id-1", Name: "ms-a", Address: a.addr, Role: "primary"}); err != nil {
 			return err
 		}
-		return tx.Put(store.Meta{Generation: 1, UnitDBVersion: 1, RootID: root})
+		m := tx.Meta() // it has the database's run already
+		m.Generation, m.UnitDBVersion, m.RootID = 1, 1, root
+		return tx.Put(m)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +141,7 @@ func (e *env) listen(addr string, cert *tls.Certificate) *server {
 	s := &server{addr: ln.Addr().String(), served: make(chan error, 1)}
 	s.srv = &linkserver.Server{Reg: e.reg, DB: e.db, CA: e.ca, Cert: *cert, Logf: func(string, ...any) {},
 		Now: func() time.Time { return time.Now().Add(time.Duration(e.msOffset.Load())) }}
+	s.srv.Users = givesUsers
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	go func() { s.served <- s.srv.Serve(ctx, &trackListener{Listener: ln, s: s}) }()
@@ -255,6 +260,8 @@ type fakeClock struct {
 	manual  map[string]bool
 	waits   map[string][]time.Duration
 	pending map[string][]chan time.Time
+	moved   func(offset time.Duration) // tells the C program (startRig); nil for Go's
+	looks   bool                       // "poll" is manual only to look at the files at once: the C program does all the time
 }
 
 func newClock(offset time.Duration, manual ...string) *fakeClock {
@@ -269,7 +276,12 @@ func newClock(offset time.Duration, manual ...string) *fakeClock {
 func (c *fakeClock) now() time.Time { return time.Now().Add(time.Duration(c.offset.Load())) }
 
 // advance moves the clock on by d.
-func (c *fakeClock) advance(d time.Duration) { c.offset.Add(int64(d)) }
+func (c *fakeClock) advance(d time.Duration) {
+	c.offset.Add(int64(d))
+	if c.moved != nil {
+		c.moved(time.Duration(c.offset.Load()))
+	}
+}
 
 func (c *fakeClock) after(kind string, d time.Duration) <-chan time.Time {
 	c.mu.Lock()
@@ -312,6 +324,7 @@ type runner struct {
 	statusPath string
 	clock      *fakeClock
 	uptime     atomic.Int64
+	pid        int // the C program's, for the rig
 
 	logMu sync.Mutex
 	logs  []string
@@ -343,6 +356,9 @@ func startWith(t *testing.T, dir string, clock *fakeClock, socket string) *runne
 // startSet is startWith with the configuration changed by set (nil: as it is).
 func startSet(t *testing.T, dir string, clock *fakeClock, socket string, set func(*config)) *runner {
 	t.Helper()
+	if rig := os.Getenv("CON_UPLINK_RIG"); rig != "" { // the C con-uplink, crig_test.go
+		return startRig(t, rig, dir, clock, socket, set)
+	}
 	r := &runner{t: t, statusPath: filepath.Join(t.TempDir(), "uplink.json"), clock: clock}
 	r.uptime.Store(1)
 	cfg := config{now: clock.now, after: clock.after, controlWait: wait, dialTimeout: wait, stableAfter: stableAfter,
@@ -622,7 +638,7 @@ func TestJoinAndLinkOverIPv6(t *testing.T) {
 		t.Fatalf("listening on %q", a.addr)
 	}
 	e.update(func(tx *store.Tx, m *store.Meta) error {
-		return tx.Put(store.Mothership{ID: "ms-a", Name: "ms-a", Address: a.addr, Role: "primary"})
+		return tx.Put(store.Mothership{ID: "ms-id-1", Name: "ms-a", Address: a.addr, Role: "primary"})
 	})
 	dir := t.TempDir()
 	e.join(dir, "unit-6", a)
@@ -1137,7 +1153,10 @@ type fakeLink struct {
 	hello link.Msg
 }
 
-func (e *env) fake() *fakeMothership {
+func (e *env) fake() *fakeMothership { return e.fakeCan("") }
+
+// fakeCan is fake saying can in its control stream's line (link.Header.Can).
+func (e *env) fakeCan(can string) *fakeMothership {
 	e.t.Helper()
 	cert, err := e.ca.ServerCert("ms-id-1", time.Now())
 	if err != nil {
@@ -1171,7 +1190,9 @@ func (e *env) fake() *fakeMothership {
 			mu.Lock()
 			conns = append(conns, c)
 			mu.Unlock()
-			tc := tls.Server(c, tlsprofile.Server(cert, e.ca.Pool()))
+			conf := tlsprofile.Server(cert, e.ca.Pool())
+			conf.Time = func() time.Time { return time.Now().Add(time.Duration(e.msOffset.Load())) }
+			tc := tls.Server(c, conf)
 			c.SetDeadline(time.Now().Add(wait))
 			if tc.Handshake() != nil || tlsprofile.Check(tc.ConnectionState()) != nil {
 				c.Close()
@@ -1183,7 +1204,7 @@ func (e *env) fake() *fakeMothership {
 				c.Close()
 				continue
 			}
-			ctl, err := link.Open(sess, link.Header{Type: "control"})
+			ctl, err := link.Open(sess, link.Header{Type: "control", Can: can})
 			if err != nil {
 				c.Close()
 				continue
@@ -1646,10 +1667,16 @@ func startLinkedClock(t *testing.T, clock *fakeClock, socket string) *asking {
 // startLinkedSet is startLinkedClock with the configuration changed by set.
 func startLinkedSet(t *testing.T, clock *fakeClock, socket string, set func(*config)) *asking {
 	t.Helper()
+	return startLinkedCan(t, clock, socket, "", set)
+}
+
+// startLinkedCan is startLinkedSet with a mothership that says can.
+func startLinkedCan(t *testing.T, clock *fakeClock, socket, can string, set func(*config)) *asking {
+	t.Helper()
 	e, a := setup(t)
 	dir := t.TempDir()
 	e.join(dir, "unit-1", a)
-	f := e.fake()
+	f := e.fakeCan(can)
 	pointAt(t, dir, f.addr)
 	x := &asking{e: e, dir: dir, f: f, r: startSet(t, dir, clock, socket, set)}
 	select {
@@ -1713,6 +1740,59 @@ func TestRenewNowFromSecondaryIgnored(t *testing.T) {
 	noOp(t, x.ms, "renew", 300*time.Millisecond)
 }
 
+// The same with both in one write, so that the unit reads them at once: nothing may come
+// between the new database and the new role.
+func TestRenewNowWithTheDatabaseIgnored(t *testing.T) {
+	x := startLinked(t, 10*24*time.Hour)
+	var both bytes.Buffer
+	for _, m := range []link.Msg{
+		{Op: "db", DB: x.e.signed(x.e.ca, 5, link.MothershipEntry{Name: "ms-f", Address: x.l.conn.LocalAddr().String(), Role: "secondary"})},
+		{Op: "renew-now"},
+	} {
+		if err := link.WriteMsg(&both, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := x.l.ctl.Write(both.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	x.r.waitStatus("the database", func(s Status) bool { return s.DBVersion == 5 })
+	noOp(t, x.ms, "renew", 300*time.Millisecond)
+	if x.r.logged("at its request") {
+		t.Fatal("a renewal was asked of a mothership that is no longer primary")
+	}
+	x.send(t, link.Msg{Op: "db", DB: x.e.signed(x.e.ca, 6, // primary again, on the same link
+		link.MothershipEntry{Name: "ms-f", Address: x.l.conn.LocalAddr().String(), Role: "primary"})})
+	x.send(t, link.Msg{Op: "renew-now"})
+	nextOp(t, x.ms, "renew")
+}
+
+// A link that stays has its mothership's new role together with the new database, before
+// reconcile runs (here it never does): a mothership no longer primary gets no request.
+func TestRoleWithTheDatabase(t *testing.T) {
+	e, a := setup(t)
+	dir := t.TempDir()
+	e.join(dir, "unit-1", a)
+	f, err := readEnrolment(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	en, err := load(dir, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := en.joined.Address
+	l := &linkRun{addr: addr, entry: link.MothershipEntry{Name: "ms-f", Address: addr, Role: "primary"}}
+	u := &uplink{dir: dir, statusPath: filepath.Join(t.TempDir(), "status.json"), logf: func(string, ...any) {},
+		cfg: config{now: time.Now}, links: map[string]*linkRun{addr: l}, changed: make(chan struct{}, 1), en: en}
+	if err := u.offerDB(l, e.signed(e.ca, 5, link.MothershipEntry{Name: "ms-f", Address: addr, Role: "secondary"})); err != nil {
+		t.Fatal(err)
+	}
+	if _, ask := u.renewDue(l, true); ask {
+		t.Fatal("a renewal is asked of a mothership that is no longer primary")
+	}
+}
+
 // renew-now while a renewal awaits its answer asks nothing more; the answer is then taken.
 func TestRenewNowWhilePending(t *testing.T) {
 	x := startAsking(t)
@@ -1723,8 +1803,21 @@ func TestRenewNowWhilePending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x.send(t, link.Msg{ID: x.first.ID, Op: "cert", Cert: der})
-	eventually(t, "the pending answer taken", func() bool { return x.r.logged("certificate renewed") })
+	// The unit ends the link as soon as it has stored the certificate, which may be before
+	// this end's write has returned (it then says "session shutdown", though all was sent):
+	// what counts is that the unit took the answer.
+	sent := link.WriteMsg(x.l.ctl, link.Msg{ID: x.first.ID, Op: "cert", Cert: der})
+	eventually(t, "the pending answer taken", func() bool { return x.r.logged("certificate renewed") },
+		func() string { return fmt.Sprintf("the answer's write: %v", sent) })
+	// the link ended only to present the new certificate: it is back at once
+	select {
+	case <-x.f.links:
+	case <-time.After(wait):
+		t.Fatal("the link was not made again with the renewed certificate")
+	}
+	if n := len(x.r.clock.waitsOf("backoff")); n != 0 {
+		t.Fatalf("%d back-off waits: the link must be made again at once", n)
+	}
 }
 
 func TestReconnectBackoff(t *testing.T) {
@@ -1889,9 +1982,9 @@ func TestLateRenewalAfterRejoin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := link.WriteMsg(l.ctl, link.Msg{ID: m.ID, Op: "cert", Cert: der}); err != nil {
-		t.Fatal(err)
-	}
+	// The unit ends the link as soon as it has stored the certificate, which may be before this
+	// end's write has returned: that write's error says nothing. What counts is that the unit took it.
+	_ = link.WriteMsg(l.ctl, link.Msg{ID: m.ID, Op: "cert", Cert: der})
 	eventually(t, "the answer taken", func() bool {
 		return r.logged("certificate renewed") || r.logged("dropped: the unit's enrolment has changed")
 	})
@@ -2006,6 +2099,8 @@ type fakeSocket struct {
 	evCut   chan struct{}      // closed: the events connections end
 	evEnded chan struct{}      // an events connection ended (the peer closed it, or it was cut)
 	linkEvs chan msock.Request // the link events given
+
+	noSystems atomic.Bool // "offers": the service does not offer its systems (the held wiring)
 }
 
 const (
@@ -2094,6 +2189,9 @@ func (s *fakeSocket) serve(c net.Conn) {
 		return
 	case "events":
 		s.events(c, br, req)
+		return
+	case "offers": // asked at each link: kept apart from the requests tests wait for
+		s.answer(c, msock.Reply{OK: true, Systems: !s.noSystems.Load()})
 		return
 	}
 	s.reqs <- req
@@ -2790,7 +2888,7 @@ func TestThroughTheConsoleServicesSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	auditPath := filepath.Join(dir, "audit.log")
-	srv := &msock.Server{Hubs: hubs, Ports: m, Policy: filepath.Join(dir, mpolicy.File), Audit: audit.New(auditPath, 1<<20)}
+	srv := &msock.Server{Hubs: portset.New(hubs), Ports: m, Policy: filepath.Join(dir, mpolicy.File), Audit: audit.New(auditPath, 1<<20)}
 	sdir, err := os.MkdirTemp("", "msock")
 	if err != nil {
 		t.Fatal(err)
@@ -2918,7 +3016,7 @@ func TestSlowAndStuckPortsThroughTheConsoleServicesSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	auditPath := filepath.Join(dir, "audit.log")
-	srv := &msock.Server{Hubs: hubs, Ports: m, Policy: filepath.Join(dir, mpolicy.File), Audit: audit.New(auditPath, 1<<20),
+	srv := &msock.Server{Hubs: portset.New(hubs), Ports: m, Policy: filepath.Join(dir, mpolicy.File), Audit: audit.New(auditPath, 1<<20),
 		WriteTimeout: 300 * time.Millisecond}
 	sdir, err := os.MkdirTemp("", "msock")
 	if err != nil {
@@ -2968,6 +3066,61 @@ func TestSlowAndStuckPortsThroughTheConsoleServicesSocket(t *testing.T) {
 	b, _ := os.ReadFile(auditPath)
 	if bytes.Contains(b, []byte("terminal on port 1 ended")) {
 		t.Fatalf("the slow port's terminal ended:\n%s", b)
+	}
+}
+
+// With neither side taking anything the ending is over before a newer stream of the same
+// person stops waiting for it.
+func TestRelayEndsWithinReplacedWait(t *testing.T) {
+	s, mothership := net.Pipe()
+	c, service := net.Pipe()
+	defer mothership.Close()
+	defer service.Close()
+	for _, far := range []net.Conn{mothership, service} { // a frame each way, which the other side never takes
+		go far.Write([]byte{link.FrameData, 0, 1, 'x'})
+	}
+	replaced := make(chan struct{})
+	time.AfterFunc(100*time.Millisecond, func() { close(replaced) })
+	from := time.Now()
+	if why := relay(context.Background(), s, c, bufio.NewReader(c), replaced); why != anotherTab {
+		t.Fatalf("relay gives %q", why)
+	}
+	if took := time.Since(from) - 100*time.Millisecond; took >= replacedWait {
+		t.Fatalf("the ending took %v, a newer stream waits %v", took, replacedWait)
+	}
+}
+
+// relay ends only once its ending is done, and gives the ending's reason: both ways see the
+// ending and stop while it is still under way (its reason not set yet, or its end frames
+// not written and the connections open).
+func TestRelayWaitsForItsEnding(t *testing.T) {
+	flood := func(c net.Conn) {
+		b := []byte{link.FrameData, 0, 1, 'x'}
+		for {
+			if _, err := c.Write(b); err != nil {
+				return
+			}
+		}
+	}
+	for i := range 300 {
+		s, mothership := net.Pipe()
+		c, service := net.Pipe()
+		for _, far := range []net.Conn{mothership, service} {
+			go flood(far)
+			go io.Copy(io.Discard, far)
+		}
+		replaced := make(chan struct{})
+		time.AfterFunc(time.Duration(i%10)*20*time.Microsecond, func() { close(replaced) })
+		if why := relay(context.Background(), s, c, bufio.NewReader(c), replaced); why != anotherTab {
+			t.Fatalf("round %d: relay gives %q", i, why)
+		}
+		for _, near := range []net.Conn{s, c} {
+			if _, err := near.Write([]byte{0}); !errors.Is(err, io.ErrClosedPipe) {
+				t.Fatalf("round %d: relay is back with a connection open (%v)", i, err)
+			}
+		}
+		mothership.Close()
+		service.Close()
 	}
 }
 
@@ -3434,7 +3587,9 @@ func askSocket(t *testing.T, path, line string) (a tagAnswer, took time.Duration
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(wait))
-	if _, err := io.WriteString(c, line+"\n"); err != nil {
+	if _, err := io.WriteString(c, line+"\n"); errors.Is(err, syscall.EPIPE) {
+		return tagAnswer{}, time.Since(start), false // closed on already, before the question was there
+	} else if err != nil {
 		t.Fatal(err)
 	}
 	b, err := bufio.NewReader(c).ReadBytes('\n')
@@ -4520,7 +4675,7 @@ func TestLinkByIDNotAddress(t *testing.T) {
 	}
 	s := e.listen("127.0.0.1:0", &elsewhere)
 	e.update(func(tx *store.Tx, m *store.Meta) error {
-		return tx.Put(store.Mothership{ID: "ms-a", Name: "ms-a", Address: s.addr, Role: "primary"})
+		return tx.Put(store.Mothership{ID: "ms-id-1", Name: "ms-a", Address: s.addr, Role: "primary"})
 	})
 	dir := t.TempDir()
 	e.join(dir, "unit-1", s)
@@ -4535,12 +4690,14 @@ func TestLinkByIDNotAddress(t *testing.T) {
 
 // A unit holding no ID links to a mothership before IDs at its address, as before, and
 // pins nothing; at an address not in its certificate it is refused.
+// The database must list that mothership alone (it takes setup's entry, by its ID): setup's
+// server has an ID in its certificate, which a unit linked to it too would rightly pin.
 func TestLinkLegacyByAddress(t *testing.T) {
 	e, _ := setup(t)
 	legacy := caSigned(t, e.caDir, msTemplate("", x509.ExtKeyUsageServerAuth))
 	s := e.listen("127.0.0.1:0", &legacy)
 	e.update(func(tx *store.Tx, m *store.Meta) error {
-		return tx.Put(store.Mothership{ID: "ms-a", Name: "ms-a", Address: s.addr, Role: "primary"})
+		return tx.Put(store.Mothership{ID: "ms-id-1", Name: "ms-a", Address: s.addr, Role: "primary"})
 	})
 	dir := t.TempDir()
 	e.join(dir, "unit-1", s)

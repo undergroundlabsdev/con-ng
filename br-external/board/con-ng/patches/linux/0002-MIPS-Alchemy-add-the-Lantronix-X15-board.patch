@@ -13,7 +13,7 @@ TI PCI1520 CardBus bridge on the Au1500's PCI bus.
 ---
 --- a/arch/mips/alchemy/Kconfig
 +++ b/arch/mips/alchemy/Kconfig
-@@ -34,4 +34,27 @@
+@@ -34,4 +34,31 @@
  	select SYS_SUPPORTS_LITTLE_ENDIAN
  	select SYS_HAS_EARLY_PRINTK
  
@@ -37,19 +37,24 @@ TI PCI1520 CardBus bridge on the Au1500's PCI bus.
 +	depends on I2C
 +	default y
 +
++config X15_KEYFLASH
++	bool "X15: the master key's two places in the board flash"
++	default y
++
 +config X15_HANDOVER
 +	def_bool KEXEC_CORE
 +
 +endif
 --- a/arch/mips/alchemy/Makefile
 +++ b/arch/mips/alchemy/Makefile
-@@ -2,3 +2,7 @@
+@@ -2,3 +2,8 @@
  obj-$(CONFIG_MIPS_GPR) += board-gpr.o
  obj-$(CONFIG_MIPS_MTX1) += board-mtx1.o
  obj-$(CONFIG_MIPS_XXS1500) += board-xxs1500.o
 +obj-$(CONFIG_MIPS_X15) += board-x15.o x15-cmdline.o x15-tlb.o x15-devices.o x15-panel.o x15-panel-core.o x15-info.o x15-info-core.o
 +obj-$(CONFIG_X15_HANDOVER) += x15-handover.o
 +obj-$(CONFIG_X15_BOOTREC) += x15-bootrec.o x15-bootrec-core.o
++obj-$(CONFIG_X15_KEYFLASH) += x15-keyflash.o x15-keyflash-core.o
 +obj-$(CONFIG_X15_FPGA) += x15-jtag.o x15-jtag-core.o x15-serial.o x15-serial-core.o
 --- a/arch/mips/alchemy/Platform
 +++ b/arch/mips/alchemy/Platform

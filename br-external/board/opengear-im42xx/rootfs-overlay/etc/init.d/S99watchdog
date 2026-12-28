@@ -1,0 +1,71 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The KS8695's hardware watchdog (timer 0, the kernel's ks8695_wdt), so
+# that a unit that hangs, its kernel or its programs, resets itself within about a minute: the
+# console server must stay reachable while other equipment is down (owner, 2026-12-23).
+# BusyBox watchdog sets the timeout to 60 s and writes to /dev/watchdog every 10 s, in the
+# background through start-stop-daemon (with its pid file: this BusyBox writes none itself). It
+# is kept from the OOM killer.
+# The kernel has WATCHDOG_NOWAYOUT: once armed, the timer stays armed even if the feeder ends,
+# so a dead feeder resets the unit too. Stopping does nothing: at shutdown the feeder runs until
+# init ends every program, then the reboot itself resets the unit through the same timer (a halt
+# resets it 60 s later; the unit has no power-off).
+# At shutdown (init's rcK calls "stop" here first, this being the last script) a limit is set for
+# the whole of it: should a script, a write or an unmount hang (a drive that does not answer;
+# the feeder runs on meanwhile), force-restart ends it after SHUTDOWN_LIMIT seconds.
+# S00second calls it first, before the other scripts, so that a start that hangs is covered
+# too; at its own place, last, it then finds the feeder running and does nothing.
+# The surroundings come from variables so that tests can replace them.
+WATCHDOG=${CON_NG_WATCHDOG:-/sbin/watchdog}
+SSD=${CON_NG_SSD:-start-stop-daemon}
+DEV=${CON_NG_WATCHDOG_DEV:-/dev/watchdog}
+PIDFILE=${CON_NG_WATCHDOG_PIDFILE:-/var/run/watchdog.pid}
+PROC=${CON_NG_PROC:-/proc}
+LOGGER=${CON_NG_LOGGER:-logger}
+FORCE=${CON_NG_FORCE_RESTART:-/usr/lib/con-ng/force-restart}
+SHUTDOWN_LIMIT=${CON_NG_SHUTDOWN_LIMIT:-300}
+CALLER=${CON_NG_CALLER:-$PPID}
+
+start() {
+    if [ ! -e "$DEV" ]; then
+        echo "watchdog: no watchdog device ($DEV): not armed"
+        "$LOGGER" -t watchdog "no watchdog device ($DEV): not armed"
+        return 0
+    fi
+    p=$(head -c 16 "$PIDFILE" 2> /dev/null)
+    case "$p" in
+    '' | *[!0-9]*) ;;
+    *) [ "$(cat "$PROC/$p/comm" 2> /dev/null)" != watchdog ] || return 0 ;;
+    esac
+    printf 'Starting watchdog: '
+    if ! "$SSD" --start --background --make-pidfile --pidfile "$PIDFILE" --exec "$WATCHDOG" -- -F -T 60 -t 10 "$DEV"; then
+        echo "FAIL"
+        "$LOGGER" -t watchdog "the watchdog could not be armed"
+        return 0
+    fi
+    i=0
+    while [ ! -s "$PIDFILE" ] && [ $i -lt 20 ]; do
+        sleep 0.05
+        i=$((i + 1))
+    done
+    p=$(head -c 16 "$PIDFILE" 2> /dev/null)
+    case "$p" in '' | *[!0-9]*) ;; *) echo -1000 > "$PROC/$p/oom_score_adj" 2> /dev/null ;; esac
+    echo "OK (60 s)"
+}
+
+stop() {
+    # (by hand, "stop" does nothing)
+    tr '\000' ' ' < "$PROC/$CALLER/cmdline" 2> /dev/null | grep -q '/etc/init\.d/rcK' || return 0
+    ( trap '' HUP INT TERM; sleep "$SHUTDOWN_LIMIT"; exec "$FORCE" ) > /dev/null 2>&1 < /dev/null &
+}
+
+case "${1:-}" in
+start) start ;;
+stop) stop ;;
+restart | reload) ;;
+*)
+    echo "Usage: $0 {start|stop|restart|reload}"
+    exit 1
+    ;;
+esac
+exit 0

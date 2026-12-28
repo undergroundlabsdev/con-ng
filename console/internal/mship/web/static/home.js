@@ -123,13 +123,13 @@ var Home = (function () {
     var a;
     if (b.access) {
       a = el("a", cls);
-      a.href = portHref(b.device, b.port);
+      a.href = portHref(b.device, M.portRef(b.port, b.usb));
     } else {
       a = el("div", cls);
       a.title = "This port cannot be opened now.";
     }
     a.setAttribute("data-device", b.device);
-    a.setAttribute("data-port", String(b.port));
+    a.setAttribute("data-port", String(M.portRef(b.port, b.usb)));
     a.appendChild(el("span", "name", b.label));
     a.appendChild(el("span", "state", b.state));
     if (b.tags && b.tags.length) a.appendChild(chips(b.tags));
@@ -166,7 +166,7 @@ var Home = (function () {
     if (!a || !plainClick(ev)) return;
     ev.preventDefault();
     var name = a.querySelector(".name");
-    openPort(a.getAttribute("data-device"), Number(a.getAttribute("data-port")), name ? name.textContent : "");
+    openPort(a.getAttribute("data-device"), M.refOf(a.getAttribute("data-port")), name ? name.textContent : "");
   });
 
   // --- The tree. ---
@@ -234,9 +234,10 @@ var Home = (function () {
   }
 
   function portItem(device, p) {
-    var li = item("p:" + device + ":" + p.n, "tport" + (p.access ? "" : " off"));
+    var ref = M.portRef(p.n, p.usb);
+    var li = item("p:" + device + ":" + ref, "tport" + (p.access ? "" : " off"));
     li.dataset.device = device;
-    li.dataset.port = String(p.n);
+    li.dataset.port = String(ref);
     li.dataset.marked = p.bookmarked ? "1" : "";
     if (p.access) li.dataset.access = p.access;
     var mk = M.portMark(p);
@@ -247,7 +248,7 @@ var Home = (function () {
     var label;
     if (p.access) {
       label = el("a", "plabel", p.label);
-      label.href = portHref(device, p.n);
+      label.href = portHref(device, ref);
       label.tabIndex = -1;
     } else {
       label = el("span", "plabel", p.label);
@@ -256,13 +257,17 @@ var Home = (function () {
     row.appendChild(label);
     row.appendChild(el("span", "pstate", p.state));
     if (p.tags && p.tags.length) row.appendChild(chips(p.tags));
-    var star = el("button", "star plain", p.bookmarked ? "★" : "☆");
-    star.type = "button";
-    star.tabIndex = -1;
-    star.title = p.bookmarked ? "Remove the bookmark (b)" : "Bookmark this port (b)";
-    star.setAttribute("aria-label", star.title);
-    star.setAttribute("aria-pressed", p.bookmarked ? "true" : "false");
-    row.appendChild(star);
+    if (p.kind === "system") {
+      li.dataset.system = "1"; // a defined system: no bookmark
+    } else {
+      var star = el("button", "star plain", p.bookmarked ? "★" : "☆");
+      star.type = "button";
+      star.tabIndex = -1;
+      star.title = p.bookmarked ? "Remove the bookmark (b)" : "Bookmark this port (b)";
+      star.setAttribute("aria-label", star.title);
+      star.setAttribute("aria-pressed", p.bookmarked ? "true" : "false");
+      row.appendChild(star);
+    }
     li.appendChild(row);
     return li;
   }
@@ -421,7 +426,7 @@ var Home = (function () {
 
   // toggleMark sets or clears the port's bookmark; ms:bookmark then shows it everywhere.
   function toggleMark(li) {
-    var device = li.dataset.device, port = Number(li.dataset.port), on = !li.dataset.marked;
+    var device = li.dataset.device, port = M.refOf(li.dataset.port), on = !li.dataset.marked;
     show(msg, "");
     postJSON("/api/bookmarks", { device: device, port: port, on: on }).then(function () {
       document.dispatchEvent(new CustomEvent("ms:bookmark", { detail: { device: device, port: port, on: on } }));
@@ -438,7 +443,7 @@ var Home = (function () {
   });
   // marked notes a bookmark in the answers kept, so that the tree shows it at once.
   function marked(device, port, on) {
-    function each(p) { if (p.n === port) p.bookmarked = on; }
+    function each(p) { if (M.portRef(p.n, p.usb) === port) p.bookmarked = on; }
     Object.keys(nodes).forEach(function (id) {
       nodes[id].units.forEach(function (u) { if (u.id === device) u.ports.forEach(each); });
     });
@@ -455,7 +460,7 @@ var Home = (function () {
       if (!li.dataset.access) return;
       if (ev) ev.preventDefault();
       closeTree();
-      openPort(li.dataset.device, Number(li.dataset.port), li.querySelector(".plabel").textContent);
+      openPort(li.dataset.device, M.refOf(li.dataset.port), li.querySelector(".plabel").textContent);
     } else if (key.indexOf("c:") === 0 && !ev) {
       location.assign(li.querySelector("a.cname").getAttribute("href"));
     }
@@ -525,7 +530,7 @@ var Home = (function () {
         activate(li);
         break;
       case "b":
-        if (key.indexOf("p:") === 0) toggleMark(li);
+        if (key.indexOf("p:") === 0 && !li.dataset.system) toggleMark(li);
         break;
       default:
         return;

@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Thu, 24 Dec 2026 00:00:00 +0000
+Subject: [PATCH] USB: serial: ftdi_sio: a packet size of zero in any form
+
+The driver goes through what it received in steps of the packet size, and
+puts 64 for a size of zero. A high-speed interrupt endpoint that has only
+the bits for more transactions a frame (wMaxPacketSize 0x0800) has a size of
+zero as well, passes the USB core's check, and made the driver loop for ever
+in its completion handler. Only a device made for it does that. Linux 6.18
+has the same; at full speed the USB core cuts such a value to 64.
+---
+--- a/drivers/usb/serial/ftdi_sio.c
++++ b/drivers/usb/serial/ftdi_sio.c
+@@ -1678,7 +1678,7 @@
+ 	 */
+ 	for (i = 0; i < num_endpoints; i++) {
+ 		ep_desc = &interface->cur_altsetting->endpoint[i].desc;
+-		if (!ep_desc->wMaxPacketSize) {
++		if (!usb_endpoint_maxp(ep_desc)) {
+ 			ep_desc->wMaxPacketSize = cpu_to_le16(0x40);
+ 			dev_warn(&port->dev, "Overriding wMaxPacketSize on endpoint %d\n",
+ 					usb_endpoint_num(ep_desc));

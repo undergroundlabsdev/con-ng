@@ -1,0 +1,361 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Restarts the unit, or shuts it down so that it can be unplugged (both makes), as root (an
+# administrator on an SLC: doas con-power ...):
+#
+#   con-power restart [-y]     every session ends, what is to be saved is saved, the unit starts again
+#   con-power shutdown [-y]    the same, but the unit then stays down until its power is unplugged and
+#                              plugged in again. Its serial console (and an SLC's front panel) says
+#                              when it is safe to unplug: con-hold. "restart" typed there, with
+#                              Enter, starts it again.
+#   con-power check            whether either can be done now, or why not
+#   con-power restart|shutdown --without-system
+#                              an Opengear only: although the flash holds no whole system (see below)
+#
+# It asks first (the shutdown for the unit's name), unless -y. halt and poweroff are other names of
+# "con-power shutdown": neither make can switch its own power off, and an Opengear's watchdog would
+# restart a halted unit within a minute. reboot stays the plain restart, which asks and looks at nothing.
+# The UPS: con-ups. An SLC's power supplies: con-supply.
+#:
+# Neither is done while the flash, a bank or a drive is written, or the settings are: the locks of
+# the programs that do it are taken here and kept until the unit is down, so that none begins either.
+#
+# Nor while an Opengear's flash holds no whole system (con-flash's RUN/flash-unsure, after a write that
+# failed): the unit works from memory, but its boot loader would find nothing to start, and the second
+# image does not help (the flash's system starts it). --without-system is for an administrator who is at the
+# unit and will start it over the network: it always asks for the unit's name. A plain reboot, a panic
+# and a power cut do not ask: after them the unit stays at its boot loader.
+#
+#   con-power asked            for console-sync: the web page's request (the service is not root), in
+#                              RUN/power.asked: "ID restart|shutdown UPTIME USER ADDRESS". The answer
+#                              goes into RUN/power.answer: "ID ok", or "ID no WHY". What a request
+#                              says is compared, never run. With shutdown-ups in place of shutdown, and "- -"
+#                              for who: a low battery of the UPS, by the service itself, which tells of a
+#                              refusal and asks again every 30 s (so it is not recorded here each time). With
+#                              shutdown-ups-again con-hold starts the unit again after AGAIN seconds: only
+#                              then is there a RUN/power-again, with that number.
+#   CON_NG_POWER_FROM=panel    the front panel's restart: for the record. Why it is refused goes
+#                              into RUN/power.refused, for the panel, which records it.
+#   CON_NG_POWER_FROM=update   the restart into what an update has written (the SLC's update helper,
+#                              con-flash), which records it, and why it was refused, itself. "the unit
+#                              restarts now." comes when it is sure, PAUSE before anything ends.
+#   CON_NG_POWER_FROM=start    boot-confirm's, of a start that is not good: it says why itself, and
+#                              asks again.
+#
+# None of these confirms the start: S99bootconfirm's and S98bootconfirm's stop do, on the way down, if the
+# start is good then and its image is known to work.
+#
+# Design: docs/superpowers/specs/2026-12-24-power-actions-design.md. The surroundings come from
+# variables so that tests/test_con_power.sh can replace them, everything that ends the unit above all.
+case "${1:-}" in help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;; esac
+RUN=${CON_NG_RUN:-/run/con-ng}
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+HOLD=${CON_NG_HOLD:-/usr/sbin/con-hold}
+REBOOT=${CON_NG_REBOOT:-reboot}
+KILL=${CON_NG_KILL:-kill}
+FORCE=${CON_NG_FORCE_RESTART:-/usr/lib/con-ng/force-restart} # an Opengear only
+UPDATELOCK=${CON_NG_LOCK:-/run/con-update.lock}
+INITTAB=${CON_NG_INITTAB:-/etc/inittab}
+CONSOLE=${CON_NG_CONSOLE:-/dev/console}
+PROC=${CON_NG_PROC:-/proc}
+DUE=$RUN/power-due # who_must_save
+SBIN=${CON_NG_SBIN:-/usr/sbin}
+PAUSE=${CON_NG_POWER_PAUSE:-2}        # for the web page to read the answer
+COPYWAIT=${CON_NG_POWER_COPYWAIT:-5} # for a copy of the settings, or con-key, at work
+AGAIN=1800                            # after a shutdown by the UPS, if that is chosen
+RECORDWAIT=${CON_NG_POWER_RECORDWAIT:-20}
+KEEP=${CON_NG_POWER_KEEP:-600}        # how long a restart that does not come about keeps the locks
+
+usage() {
+    echo "usage: con-power restart|shutdown [-y | --without-system] | con-power check" >&2
+    if [ -e "$SBIN/con-supply" ]; then echo "the UPS: con-ups; the power supplies: con-supply" >&2; else echo "the UPS: con-ups" >&2; fi
+    exit 2
+}
+yes=no id="" start="" from="" panel="" update="" ups="" again="" anyway="" who=${DOAS_USER:-root} how="con-power"
+case "${0##*/}" in
+halt | poweroff)
+    case "$*" in
+    "" | -y) set -- shutdown "$@" ;;
+    *) echo "${0##*/}: only -y is taken: this is con-power shutdown, which shuts the unit down safely. Its other word: con-power shutdown --without-system. (busybox ${0##*/} is the old one: an Opengear restarts a minute after it.)" >&2; exit 2 ;;
+    esac ;;
+esac
+[ "$#:${1:-}" != 2:-y ] || set -- "$2" -y
+action=${1:-}
+case "$action" in
+restart | shutdown)
+    case "$#:${2:-}" in
+    1:) ;;
+    2:-y) yes=yes ;;
+    2:--without-system) anyway=yes ;;
+    *) usage ;;
+    esac ;;
+check | asked) [ $# = 1 ] || usage; yes=yes ;;
+*) usage ;;
+esac
+[ "${CON_NG_UID:-$(id -u)}" = 0 ] || { echo "con-power: this is root's to do: doas con-power" >&2; exit 1; }
+umask 077
+mkdir -p "$RUN"
+
+# Nothing that is said here holds the restart up: a log, a console or a caller that takes nothing (syslogd
+# hangs, a serial line is held, the panel's pipe is full) is waited for two seconds once, then hardly at all.
+# briefly COMMAND...: it runs beside this program, which waits for its end only so long. (No lock of ours
+# stays with one that hangs. The same in con-reset.)
+patience=20
+turn=0
+briefly() {
+    turn=$((turn + 1))
+    told=$RUN/power.told.$$.$turn
+    ( "$@"; : > "$told" ) < /dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- &
+    n=$patience
+    while [ ! -e "$told" ]; do
+        [ $n -gt 0 ] || { patience=2; return 0; }
+        sleep 0.1
+        n=$((n - 1))
+    done
+    rm -f "$told"
+}
+to_log() { briefly logger "$@" > /dev/null 2>&1; }
+to_console() { echo "power: $1" >> "$CONSOLE"; }
+note() { to_log -t console "$1"; briefly to_console "$1" > /dev/null 2>&1; }
+# (more patience: the program is slow to start, and the record is to be written before the unit goes down. But
+# it may be what hangs, and must not keep the unit from restarting.)
+record_patience=$((RECORDWAIT * 10))
+record() {
+    others=$patience patience=$record_patience
+    briefly "$BIN" -state "$STATE" audit "$who" "${from:--}" "$1" > /dev/null 2>&1
+    record_patience=$patience patience=$others
+}
+answer() {
+    [ -n "$id" ] || return 0
+    ( umask 022; echo "$id $1" > "$RUN/power.answer.new" ) && mv -f "$RUN/power.answer.new" "$RUN/power.answer"
+}
+refuse() {
+    answer "no $1" # first: who asked waits 30 s for it, and what follows may hang
+    briefly echo "con-power: not now: $1" >&2
+    if [ -n "$panel" ]; then # it records this itself, with a limit: anyone standing there can bring it about
+        to_log -t console "$action refused: $1"
+        echo "$1" > "$RUN/power.refused"
+    elif [ -n "$update$start$ups" ]; then
+        to_log -t console "$action refused: $1"
+    elif [ "$action" != check ]; then
+        to_log -t console "$action refused: $1"
+        record "$action refused: $1"
+    fi
+    exit 1
+}
+
+if [ "$action" = asked ]; then
+    # (moved here by console-sync: nobody but root can change it now)
+    [ -f "$RUN/power.asked" ] && [ ! -L "$RUN/power.asked" ] || exit 1
+    line=$(head -c 400 "$RUN/power.asked" | head -n 1)
+    rm -f "$RUN/power.asked"
+    set -f
+    # shellcheck disable=SC2086 # words
+    set -- $line
+    set +f
+    [ $# = 5 ] || exit 1
+    case "$1" in *[!0-9a-f]*) exit 1 ;; esac
+    [ ${#1} = 16 ] || exit 1
+    case "$2" in
+    restart | shutdown) ;;
+    shutdown-ups | shutdown-ups-again) [ "$4 $5" = "- -" ] || exit 1; ups=yes ;;
+    *) exit 1 ;;
+    esac
+    case "$3" in *[!0-9]* | ???????????*) exit 1 ;; esac
+    id=$1 action=$2 how="the web page"
+    case "$4" in *[!A-Za-z0-9._@-]*) who="(web)" ;; *) who=$4 ;; esac
+    case "$5" in *[!A-Za-z0-9.:%]*) ;; *) from=$5 ;; esac
+    if [ -n "$ups" ]; then
+        [ "$action" = shutdown-ups ] || again=yes
+        action=shutdown who=- from="" how="a low battery of the UPS"
+    fi
+    now=$(cut -d. -f1 "$PROC/uptime")
+    # One that was left lying must not take the unit down later, out of the blue.
+    [ $((now - $3)) -ge 0 ] && [ $((now - $3)) -le 60 ] || refuse "the request came too late"
+elif [ "${CON_NG_POWER_FROM:-}" = panel ]; then
+    who=- from=panel panel=panel how="the front panel"
+elif [ "${CON_NG_POWER_FROM:-}" = update ]; then
+    update=yes how="an update"
+elif [ "${CON_NG_POWER_FROM:-}" = start ]; then
+    start=yes who=system how="a start that is not good"
+fi
+
+act=$action
+[ "$act" != check ] || act=restart
+# take FD FILE WHY: its lock, kept; else the reason. (A file that cannot be made: no lock.)
+take() {
+    ( : >> "$2" ) 2> /dev/null || return 0
+    eval "exec $1>> \"\$2\""
+    flock -n "$1" || refuse "$3"
+}
+# take_soon FD FILE WHY: the same, waited for a few seconds.
+take_soon() {
+    ( : >> "$2" ) 2> /dev/null || return 0
+    eval "exec $1>> \"\$2\""
+    n=0
+    until flock -n "$1"; do
+        [ $n -lt "$COPYWAIT" ] || refuse "$3"
+        n=$((n + 1))
+        sleep 1
+    done
+}
+look() {
+    # (an SLC: the chip that the boot loader starts from, and a restart may not find it there. The shutdown is
+    # the way: the power goes off and on)
+    [ "$action" != restart ] || [ ! -e "$RUN/key/stuck" ] ||
+        refuse "the flash chip with the boot loader does not answer as it should after con-key wrote to it, and a restart might not come up. Shut the unit down instead (con-power shutdown), then switch it off and on"
+    take 3 "$RUN/power.lock" "the unit is restarting or shutting down already"
+    [ ! -e "$RUN/power-now" ] || refuse "the unit is restarting or shutting down already"
+    if [ -e "$SBIN/con-flash" ]; then
+        take 5 "$RUN/con-flash.lock" "the flash or the internal drive is being written or prepared; wait until that has ended"
+        take 6 "$RUN/restart.lock" "the flash is being written, the settings are being put in place, or the unit is restarting already; wait until that has ended"
+        # con-usb settings-to-flash lets the flash's lock go before it has written the settings, and
+        # keeps this one. Looked at only (the last copy needs it), and after the flash's is held, so
+        # that no other begins. An ordinary copy takes a few seconds.
+        n=0
+        until ( : >> "$RUN/usb.copies.lock" && exec 4>> "$RUN/usb.copies.lock" && flock -n 4 ) 2> /dev/null; do
+            [ $n -lt "$COPYWAIT" ] || refuse "the settings are being copied or written to the flash; wait until that has ended"
+            n=$((n + 1))
+            sleep 1
+        done
+    fi
+    if [ -e "$RUN/flash-unsure" ]; then
+        [ -n "$anyway" ] || refuse "the flash holds no whole system (a write to it failed), and the unit would not start again. Write a system first: the update page, or con-flash update. If you are at the unit and will start it over the network: con-power $act --without-system"
+    elif [ -n "$anyway" ]; then
+        refuse "--without-system is for a flash that holds no whole system: this unit's does not say so"
+    fi
+    if [ -e "$SBIN/con-update" ]; then
+        take 5 "$UPDATELOCK" "an update is being written; wait until it has ended"
+        take 6 "$RUN/restore.lock" "the settings are being restored or reset; wait until that has ended"
+    fi
+    # con-key's: the master key goes into the flash, or the stored logins into another form. (Nothing on the way
+    # down needs it.)
+    take_soon 7 "$RUN/con-key.lock" "the unit's master key or the stored logins encrypted with it are being written; wait until that has ended"
+    for p in "$PROC"/[0-9]*/comm; do
+        { read -r name < "$p"; } 2> /dev/null || continue
+        case "$name" in
+        mke2fs) refuse "a card or drive is being prepared; wait until that has ended" ;;
+        # (one that has stopped the service is past its question)
+        con-reset) [ ! -e "$RUN/console.stopped" ] || refuse "a factory reset is under way; it restarts the unit itself" ;;
+        esac
+    done
+}
+# must NAME WHAT: NAME has something to save on the way down. Its line stays until it has said that it
+# did (S70console stop, con-usb: they remove it), and con-hold tells what is left: a part that ends in
+# silence never counts as saved.
+must() { echo "$2" > "$DUE/$1" || due_bad=yes; }
+who_must_save() {
+    due_bad=""
+    mkdir "$DUE" 2> /dev/null || return 1
+    must service "the console service did not say that it saved its last changes and log lines"
+    [ "$(cat "$RUN/logcard.state" 2> /dev/null)" != checking ] || must logs "the log card was still being checked: the port logs since the start are lost"
+    if [ -e "$SBIN/con-flash" ]; then
+        [ -e "$RUN/usb/logs-on" ] || must logs "the port logs were only in memory and are lost"
+        case "$(cat "$RUN/settings-source" 2> /dev/null)" in
+        flash) ;;
+        copy*) must copy "the last changes of the settings may be lost: they were not copied to the internal drive" ;;
+        *) must settings "the settings in use were only in memory: what was changed since the start may be lost" ;; # (nothing takes this one away)
+        esac
+    fi
+    [ -z "$due_bad" ]
+}
+# not_done WHY: taken, but it does not come about. (The answer first: while the mark is there the page looks at nothing else.)
+not_done() {
+    note "$1"
+    answer "no $1"
+    rm -rf "${DUE:?}"
+    rm -f "$RUN/power-now" "$RUN/power-again"
+    [ -n "$ups" ] || record "$1" # as the restart was (an administrator's kind of line): the two stay together
+}
+# What the shutdown stands on: init replacing itself by con-hold.
+can_hold() {
+    [ -x "$HOLD" ] && grep -q '^::restart:.*con-hold' "$INITTAB" 2> /dev/null &&
+        [ "$(cat "$PROC/1/comm" 2> /dev/null)" = init ]
+}
+
+[ "$action" != shutdown ] || can_hold || refuse "this system cannot be shut down safely (init or con-hold is not as it should be)"
+# (before the question, so that nobody is asked for nothing; and the locks are not held while it waits)
+( look ) || exit 1
+if [ "$action" = check ]; then
+    echo "The unit can be restarted or shut down now."
+    exit 0
+fi
+
+name=$(hostname 2> /dev/null)
+name=${name:-con-ng}
+if [ "$yes" = no ]; then
+    case "$(cat "$RUN/settings-source" 2> /dev/null)" in
+    "" | flash) ;;
+    *) echo "WARNING: the settings in use are not the flash's: what was changed since the start may be lost (con-usb settings)." ;;
+    esac
+    if [ -n "$anyway" ]; then
+        echo "WARNING: the flash holds no whole system. After this the unit WILL NOT START AGAIN by itself: someone at the unit must start it over the network with the boot loader's recovery (con-flash status, and the user guide), or from an image.bin on a USB stick. To mend it now instead: con-flash update."
+        want=$name
+        printf "Type the unit's name (%s) to go on: " "$name"
+    elif [ "$action" = restart ]; then
+        echo "This ends every session, on the ports too, and restarts the unit: it is back in a few minutes."
+        want=restart
+        printf 'Type restart to go on: '
+    else
+        echo "This ends every session, on the ports too, and shuts the unit down. IT DOES NOT COME BACK BY ITSELF: someone must unplug its power and plug it in again. Its serial console says when it is safe to unplug."
+        want=$name
+        printf "Type the unit's name (%s) to go on: " "$name"
+    fi
+    read -r reply
+    [ "$reply" = "$want" ] || { echo "Nothing was done."; exit 1; }
+fi
+look
+# From here on the end of a session does not stop it half way.
+trap '' HUP INT QUIT TERM TSTP PIPE
+
+if [ "$action" = restart ]; then text="the unit restarts now"; else text="the unit shuts down now"; fi
+# (the web page's own record is made before it asks)
+if [ -n "$ups" ]; then
+    # (once: one that never comes about is asked for every 30 s)
+    [ -e "$RUN/power-ups" ] || record "$action ($how)"
+    : > "$RUN/power-ups"
+elif [ -z "$id$update" ]; then
+    record "$action ($how)${anyway:+, though the flash holds no whole system}"
+fi
+# A console held by its flow control (Ctrl-S) goes on: the stop scripts and init itself write to it.
+[ ! -x "$HOLD" ] || briefly "$HOLD" console > /dev/null 2>&1
+if [ -n "$ups" ]; then note "$text ($how)"; else note "$text (asked for by ${panel:-$who}, $how)"; fi
+rm -rf "${DUE:?}"
+if [ "$action" = shutdown ] && ! who_must_save; then
+    rm -rf "${DUE:?}"
+    refuse "there is no room to note what must be saved"
+fi
+rm -f "$RUN/power-again"
+[ -z "$again" ] || echo "$AGAIN" > "$RUN/power-again"
+echo "$action" > "$RUN/power-now"
+chmod 0644 "$RUN/power-now"
+answer "ok"
+briefly echo "$text."
+[ -z "$id$update" ] || sleep "$PAUSE"
+if [ "$action" = restart ]; then
+    if [ -x "$FORCE" ]; then
+        exec 6>&- # its own to take
+        # (it returns only when even the forced restart has not come about)
+        ( setsid "$FORCE" -s; not_done "the restart did not come about" ) > /dev/null 2>&1 < /dev/null &
+    else
+        "$REBOOT"
+        # The locks, until the unit is down. (It is not after all this time: it may be asked again.)
+        ( sleep "$KEEP"; not_done "the restart did not come about" ) > /dev/null 2>&1 < /dev/null &
+    fi
+    exit 0
+fi
+# Beside init's shutdown, with the locks, until init ends every program.
+setsid "$HOLD" watch > /dev/null 2>&1 < /dev/null &
+hold=$!
+sleep 1
+if ! kill -0 $hold 2> /dev/null; then # (nothing would feed the watchdog, nor end what hangs)
+    not_done "the shutdown was not begun: con-hold does not run"
+    exit 1
+fi
+if ! "$KILL" -QUIT 1; then
+    kill -9 $hold 2> /dev/null
+    not_done "the shutdown was not begun: init cannot be told"
+    exit 1
+fi
+exit 0

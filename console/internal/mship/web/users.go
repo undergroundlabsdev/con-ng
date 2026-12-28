@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -13,6 +14,7 @@ import (
 	"con-ng/console/internal/auth"
 	"con-ng/console/internal/mship/rights"
 	"con-ng/console/internal/mship/store"
+	"con-ng/console/internal/mship/userdb"
 )
 
 // formError is a refusal to show on the form, with its HTTP status.
@@ -73,14 +75,11 @@ func CreateUser(db *store.DB, by, name, password string, groups []string) (strin
 	if !validUserName(name) {
 		return "", badForm("A user name is 1 to 32 of a-z, 0-9, _ and -, starting with a letter or _.")
 	}
-	if password == "" {
-		return "", badForm("The password is empty.")
-	}
-	hash, err := auth.HashPassword(password)
+	hash, err := newHash(password)
 	if err != nil {
-		return "", badForm("The password cannot be used: " + err.Error() + ".")
+		return "", err
 	}
-	u := store.User{ID: store.NewID(), Name: name, Hash: hash}
+	u := store.User{ID: store.NewID(), Name: name, Hash: hash, LongPassword: true}
 	err = db.Update(by, func(tx *store.Tx) error {
 		if _, taken := tx.UserByName(name); taken {
 			return badForm("There is already a user " + name + ".")
@@ -89,12 +88,31 @@ func CreateUser(db *store.DB, by, name, password string, groups []string) (strin
 		if u.Groups, err = cleanGroups(&tx.View, groups); err != nil {
 			return err
 		}
+		if err := userdb.Number(tx, &u); err != nil {
+			return err
+		}
 		return tx.Put(u)
 	})
 	if err != nil {
 		return "", err
 	}
 	return u.ID, nil
+}
+
+// newHash is the hash of a new password, on every way one is set: it has userdb.MinPassword
+// characters or more, so whoever stores it notes it as long.
+func newHash(password string) (string, error) {
+	if password == "" {
+		return "", badForm("The password is empty.")
+	}
+	if !userdb.LongEnough(password) {
+		return "", badForm("The new password is shorter than " + strconv.Itoa(userdb.MinPassword) + " characters.")
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return "", badForm("The password cannot be used: " + err.Error() + ".")
+	}
+	return hash, nil
 }
 
 // RenameUser gives a user a new login name, checked as CreateUser checks it; the user's
@@ -117,21 +135,19 @@ func RenameUser(db *store.DB, by, userID, name string) error {
 	})
 }
 
-// SetPassword gives a user a new password. The user's sessions end (see Server.current).
+// SetPassword gives a user a new password, which is no longer the default one (MustChange
+// is cleared). The user's sessions end (see Server.current).
 func SetPassword(db *store.DB, by, userID, password string) error {
-	if password == "" {
-		return badForm("The password is empty.")
-	}
-	hash, err := auth.HashPassword(password)
+	hash, err := newHash(password)
 	if err != nil {
-		return badForm("The password cannot be used: " + err.Error() + ".")
+		return err
 	}
 	return db.Update(by, func(tx *store.Tx) error {
 		u, ok := tx.User(userID)
 		if !ok {
 			return notFound("There is no such user.")
 		}
-		u.Hash = hash
+		u.Hash, u.MustChange, u.LongPassword = hash, false, true
 		return tx.Put(u)
 	})
 }
@@ -285,7 +301,9 @@ type userRow struct {
 	Groups   []string // ids
 	Names    []string // the groups' names
 	TOTP     bool
-	Admin    bool // one of Root's admins
+	Admin    bool     // one of Root's admins
+	Units    []string // why not on units (userdb.OnUnits)
+	Keys     []string // the SSH keys
 }
 
 type groupRow struct {
@@ -298,6 +316,10 @@ type groupRow struct {
 // error from the last form if there is one.
 func (s *Server) adminView(w http.ResponseWriter, status int, me, tab, errText string) {
 	data := map[string]any{"Tab": tab, "Error": errText, "Me": s.viewerOf(me)}
+	if tab == "users" {
+		note := s.takeNote(me, usersNote)
+		data["Notice"], data["NoteErr"] = note.notice, note.err
+	}
 	s.DB.View(func(v *store.View) {
 		root := v.Meta().RootID
 		groups := v.Groups()
@@ -307,9 +329,18 @@ func (s *Server) adminView(w http.ResponseWriter, status int, me, tab, errText s
 		}
 		var users []userRow
 		members := map[string]int{}
+		none, bare := 0, []string{}
 		for _, u := range v.Users() {
 			row := userRow{ID: u.ID, Name: u.Name, Groups: u.Groups, TOTP: u.TOTPEnabled,
 				Admin: rights.LevelOn(v, u.ID, root) == rights.Admin}
+			var no bool
+			if row.Units, no = userdb.OnUnits(u); no {
+				none++
+			}
+			if row.Admin && !u.TOTPEnabled {
+				bare = append(bare, u.Name)
+			}
+			row.Keys = u.Keys
 			for _, g := range u.Groups {
 				members[g]++
 				row.Names = append(row.Names, names[g])
@@ -322,6 +353,13 @@ func (s *Server) adminView(w http.ResponseWriter, status int, me, tab, errText s
 			rows = append(rows, groupRow{ID: g.ID, Name: g.Name, Members: members[g.ID], UsedBy: branchesUsing(v, g.ID)})
 		}
 		data["Users"], data["Groups"] = users, rows
+		if tab == "users" {
+			keys, held := s.waitingUnits(v)
+			data["MoreUnits"] = max(len(keys)-waitingMost, 0) + max(len(held)-waitingMost, 0)
+			data["HeldCount"] = count(len(held), "unit")
+			data["Keys"], data["Held"] = keys[:min(len(keys), waitingMost)], held[:min(len(held), waitingMost)]
+		}
+		data["None"], data["Bare"], data["Min"] = none, strings.Join(bare, ", "), userdb.MinPassword
 	})
 	render(w, status, "users.html", data)
 }
@@ -384,7 +422,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, me string) {
 		password, err = twice(r)
 	}
 	if err == nil {
-		_, err = CreateUser(s.DB, me, name, password, r.PostForm["groups"])
+		_, err = CreateUser(s.saving(r), me, name, password, r.PostForm["groups"])
 	}
 	s.done(w, r, me, "users", err, "user "+name+" created")
 }
@@ -395,7 +433,7 @@ func (s *Server) renameUser(w http.ResponseWriter, r *http.Request, me string) {
 	err := form(w, r)
 	name := r.PostFormValue("name")
 	if err == nil {
-		err = RenameUser(s.DB, me, id, name)
+		err = RenameUser(s.saving(r), me, id, name)
 	}
 	if err == nil && name != old {
 		s.EndUser(id)
@@ -412,11 +450,13 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, me string
 		password, err = twice(r)
 	}
 	if err == nil {
-		err = SetPassword(s.DB, me, id, password)
+		err = SetPassword(s.saving(r), me, id, password)
 	}
 	if err == nil {
 		s.EndUser(id)
 		s.ClearLockout(s.nameOf(id))
+		u, offline, _ := s.reachesOf(id)
+		s.setNote(me, usersNote, pageNote{notice: strings.TrimSpace("The password of " + u.Name + " is changed. " + stillThere(offline, oldPassword))})
 	}
 	s.done(w, r, me, "users", err, "password of "+s.nameOf(id)+" reset")
 }
@@ -430,7 +470,7 @@ func (s *Server) resetTOTP(w http.ResponseWriter, r *http.Request, me string) {
 		// session left open must not turn it off.
 		err = badForm("Turn your own TOTP off on your TOTP page.")
 	} else {
-		err = ResetTOTP(s.DB, me, id)
+		err = ResetTOTP(s.saving(r), me, id)
 	}
 	if err == nil {
 		s.EndUser(id)
@@ -445,12 +485,18 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, me string) {
 	if err == nil && r.PostFormValue("confirm") != "yes" {
 		err = badForm("Tick the box to confirm the deletion.")
 	}
+	_, offline, admin := s.reachesOf(id)
 	if err == nil {
-		err = deleteUser(s.DB, me, id)
+		err = deleteUser(s.saving(r), me, id)
 	}
 	if err == nil {
 		s.EndUser(id)
 		s.forgetLast(id)
+		n := name + " is deleted. " + stillThere(offline, oldPerson)
+		if len(admin) > 0 {
+			n += " Look at the local users of these units, where " + name + " was an administrator and may have made some, or added keys: " + names(admin) + "."
+		}
+		s.setNote(me, usersNote, pageNote{notice: strings.TrimSpace(n)})
 	}
 	s.done(w, r, me, "users", err, "user "+name+" deleted")
 }
@@ -459,7 +505,7 @@ func (s *Server) setGroups(w http.ResponseWriter, r *http.Request, me string) {
 	id := r.PathValue("id")
 	err := form(w, r)
 	if err == nil {
-		err = setGroups(s.DB, me, id, r.PostForm["groups"])
+		err = setGroups(s.saving(r), me, id, r.PostForm["groups"])
 	}
 	s.done(w, r, me, "users", err, "groups of "+s.nameOf(id)+" set")
 }
@@ -468,7 +514,7 @@ func (s *Server) createGroup(w http.ResponseWriter, r *http.Request, me string) 
 	err := form(w, r)
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	if err == nil {
-		err = createGroup(s.DB, me, name)
+		err = createGroup(s.saving(r), me, name)
 	}
 	s.done(w, r, me, "groups", err, "group "+name+" created")
 }
@@ -477,7 +523,7 @@ func (s *Server) renameGroup(w http.ResponseWriter, r *http.Request, me string) 
 	err := form(w, r)
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	if err == nil {
-		err = renameGroup(s.DB, me, r.PathValue("id"), name)
+		err = renameGroup(s.saving(r), me, r.PathValue("id"), name)
 	}
 	s.done(w, r, me, "groups", err, "group renamed to "+name)
 }
@@ -489,5 +535,5 @@ func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request, me string) 
 		g, _ := v.Group(id)
 		name = g.Name
 	})
-	s.done(w, r, me, "groups", deleteGroup(s.DB, me, id), "group "+name+" deleted")
+	s.done(w, r, me, "groups", deleteGroup(s.saving(r), me, id), "group "+name+" deleted")
 }

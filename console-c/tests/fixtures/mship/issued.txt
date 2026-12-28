@@ -1,0 +1,4 @@
+unit	ok
+unit-other-ca	err x509: certificate signed by unknown authority (possibly because of "x509: ML-DSA verification failure: mldsa: invalid signature" while trying to verify candidate authority certificate "mothership CA")
+unit-other-key	err the certificate is not for this unit's key
+ms	err the certificate is not for this unit's key

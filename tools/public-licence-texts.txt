@@ -1,0 +1,5 @@
+# Licence texts of other people's code whose copyright notices may match a pattern that is
+# forbidden in the public export (an address in a notice, say): "SUM  PATH", as sha256sum
+# prints it. Only their lines that start with "Copyright" are let through (tools/export-public.sh).
+# When such a file is made anew, look at its hits before the new sum goes in here.
+211cd0a1f1c5ad88f5afce2eee73ab251fd6f4c68d0684b20c072b48e59e7db5  console/internal/webterm/screen/src/vendor/ironrdp/LICENCES.txt
