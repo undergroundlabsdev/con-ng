@@ -38,11 +38,14 @@ define CON_NG_CPIO_WITHOUT_CONSOLE
 		$(TARGET_DIR)/usr/lib/security/pam_timestamp.so
 	rm -rf $(TARGET_DIR)/usr/lib/ossl-modules
 	# Of the kernel's modules only bonding stays: joined sockets are joined in the copy in RAM too
-	# (S39ramnet), or a switch that wants LACP could keep the unit out.
+	# (S39ramnet), or a switch that wants LACP could keep the unit out. (The installer, which
+	# has this step too, has no modules.)
+	if [ -d $(TARGET_DIR)/lib/modules ]; then \
 	find $(TARGET_DIR)/lib/modules -type f ! -name 'bonding.ko*' ! -name modules.dep -delete 2>/dev/null; \
 	find $(TARGET_DIR)/lib/modules -name modules.dep -exec sed -i '/bonding\.ko/!d' {} + 2>/dev/null; \
 	find $(TARGET_DIR)/lib/modules -depth -type d -empty -delete 2>/dev/null; \
-	find $(TARGET_DIR)/lib/modules -name 'bonding.ko*' 2>/dev/null | grep -q . || rm -rf $(TARGET_DIR)/lib/modules
+	find $(TARGET_DIR)/lib/modules -name 'bonding.ko*' 2>/dev/null | grep -q . || rm -rf $(TARGET_DIR)/lib/modules; \
+	fi
 	# Nor what the rescue system does not need. (The kernel partition of the card's layout of
 	# 2026-12-04 is 16 MB: the rescue copy keeps the filesystem tools, so that it can repair
 	# the card, the port test, and the FPGA design file, so that the ports work in RAM.)
