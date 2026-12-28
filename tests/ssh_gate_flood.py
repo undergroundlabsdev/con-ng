@@ -32,6 +32,7 @@ failures = 0
 def check(ok, what):
     global failures
     print(("ok   " if ok else "FAIL ") + f"{sys.argv[1]}: {what}", flush=True); failures += not ok
+mine = open("/proc/self/cmdline", "rb").read()
 T = tempfile.mkdtemp(prefix="ssh-gate-flood.")
 def script(name, text):
     open(f"{T}/{name}", "w").write("#!/bin/sh\n" + text + "\n"); os.chmod(f"{T}/{name}", 0o755)
@@ -40,6 +41,7 @@ def title(pid, logged_in=()):
     saying "[priv]" after the login."""
     try:
         t = open(f"/proc/{pid}/cmdline", "rb").read()
+        if t == mine: t = b"" # not yet the gate: this test's own, which the unit's /proc never shows the gate
         if pid in logged_in: t = t.replace(b"[priv]", b"[postauth]")
         os.makedirs(f"{T}/proc/{pid}", exist_ok=True)
         if t: open(f"{T}/proc/{pid}/{threading.get_ident()}", "wb").write(t); os.replace(f"{T}/proc/{pid}/{threading.get_ident()}", f"{T}/proc/{pid}/cmdline")
