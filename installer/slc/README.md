@@ -21,6 +21,9 @@ Not affiliated with Lantronix. SLC is a trademark of Lantronix, Inc.
 
 Honest limits:
 
+- The installer of 1.0.0-rc1 has not run on a real unit yet: it was tested on copies of stock
+  card images (5.5e on 256 MB, 6.1 on 512 MB). An earlier version installed con-ng on a real
+  SLC16, from stock 5.4 and 6.2.
 - On hardware, only the 256 MB card is proven. The 512 MB path has been rehearsed in software
   against Lantronix's 512 MB image, not on a real unit.
 - Cards that are not exactly a known stock layout are refused.
