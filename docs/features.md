@@ -55,7 +55,7 @@ The ACM7004-2 runs the SLC's software, so much of what is starred there has been
 | update from the web UI | yes* | yes* | yes* (by command it is tried) |
 | a second system to fall back on | the other bank | an image on the internal USB drive | the other of two copies in its flash |
 | an update is refused while there is no system to go back to | yes* | yes* | yes* |
-| the maker's own system stays on the unit | No (con-ng takes both banks; you keep the card or a copy) | No: you keep a copy of the flash | yes, in the flash (starting it again*) |
+| the original firmware is kept in the unit | No (replaced: con-ng takes both banks; keep the card or a copy) | No (replaced: the flash is too small for both; keep a copy) | yes, beside con-ng in the flash (starting it again*) |
 | restart from the web UI and by command | yes (by command; from the web UI*) | yes (by command; from the web UI*) | yes (by command; from the web UI*) |
 | restart at the unit | front panel* | No (its button is the factory reset) | No (its button is the factory reset) |
 | safe shutdown (stays down until it is unplugged) | yes* | yes | yes |

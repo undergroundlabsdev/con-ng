@@ -67,7 +67,7 @@ a low-RAM version of con-ng, and a few features have not been added to that yet.
 | **The unit itself** | | | |
 | Update from the web UI or by command | Yes | Yes | Yes |
 | A second system to fall back on | The other bank of the card | On the internal USB drive | A second copy in the flash |
-| The maker's own system stays on the unit | No (you keep the card or a copy) | No (you keep a copy) | Yes, in the flash |
+| The original firmware is kept in the unit | No (replaced; keep the card or a copy) | No (replaced; keep a copy) | Yes, beside con-ng |
 | Backup and restore of the settings; copies on a server | Yes | Yes | Yes |
 | Restart and safe shutdown from the web UI or by command | Yes | Yes | Yes |
 | Factory reset at the unit | Front panel | Erase button | Erase button |
