@@ -95,6 +95,26 @@ a low-RAM version of con-ng, and a few features have not been added to that yet.
 - **Tested:** one ACM7004-2-LMV (4 ports). See [below](#the-opengear-acm7004-2).
 - **Not tested:** the other IM4200 and ACM7000 models.
 
+**What is inside**, read from the three units con-ng is tested on. Other models and ages can differ.
+
+| | Lantronix SLC16 | Opengear IM4248-2-DAC-X2 | Opengear ACM7004-2-LMV |
+|---|---|---|---|
+| Processor | AMD Alchemy Au1500 (MIPS32), 396 MHz | Micrel KS8695P (ARM922T, ARMv4T), 166 MHz | Marvell Armada 370 (ARMv7), one core |
+| Memory (RAM) | 128 MB | 48 MB | 256 MB |
+| Flash on the board | 4 MB, for the boot loader | 16 MB, for the boot loader, con-ng and its settings | 32 MB for the boot loader and the factory image, and 4 GB for the systems and settings |
+| System storage | CompactFlash card inside, 256 MB | The flash on the board | The flash on the board |
+| Storage inside for logs | None: a card in a PC card slot | USB drive inside, 16 GB | None: a USB drive in a socket |
+| Serial ports | 16, RJ45, on an I/O board with an FPGA | 48, RJ45, on six 8-port PCI chips (Exar) | 4, RJ45, on one PCI Express chip (Exar) |
+| Network | 2 sockets, 10/100 Mbit/s | 2 sockets, 10/100 Mbit/s | 2 sockets, 10/100/1000 Mbit/s |
+| USB sockets | None (the SLC models with part numbers ending in 49-97 have 2, USB 1.1) | 3: two USB 2.0, one USB 1.1 | 4, USB 2.0 |
+| PC card (PCMCIA/CardBus) slots | 2, on a TI PCI1520 | None | None |
+| Modem | None built in | V.92 telephone modem (con-ng does not use it) | Cellular, Sierra MC7354 (con-ng does not use it) |
+| Display and keys | Front panel display with keys | None | None |
+| Button and lights | No button | Erase button, 2 lights | Erase button, 8 lights |
+| Temperature sensor | Yes | None found | Yes (LM75) |
+| Clock chip (RTC) | Yes | Yes | Yes |
+| Encryption in hardware | None | None | Yes (Marvell CESA) |
+
 The unit's own boot loader is used as it is and never written, on all of them.
 
 ### The Opengear ACM7004-2
