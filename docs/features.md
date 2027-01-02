@@ -2,7 +2,7 @@
 
 For 1.0.1-rc1. The [release notes](release-notes.md) say what is new since 0.1.0-preview1. How to use each feature is in the [user guide](user-guide.md).
 
-"N/A": the hardware does not have it. "No": con-ng does not do it on that make.
+"N/A": the hardware does not have it. "No" and "not yet": con-ng does not do it on that make, and why.
 A star (*) marks what has been tested in software but **not yet tried on that make's hardware**.
 The ACM7004-2 runs the SLC's software, so much of what is starred there has been tried on an SLC.
 
@@ -16,7 +16,7 @@ The ACM7004-2 runs the SLC's software, so much of what is starred there has been
 | Find speed | yes | yes* | yes* |
 | alerts for texts a device sends | yes | yes* | yes* |
 | what a port showed around an alert (snapshots) | yes* | yes* (without the USB drive: in memory, fewer and shorter) | yes* |
-| a port's output to a syslog server | yes* | No | yes* |
+| everything a port shows, sent on to a syslog server | yes* | not yet (its separate low-RAM software lacks it) | yes* |
 | USB serial adapters as ports (USB-1 to USB-16) | models with USB sockets* | yes, tried with a Cisco's USB console | yes* |
 | devices reached by SSH as ports (NET-A to NET-P) | yes | yes* | yes* |
 | devices reached by Telnet as ports (not encrypted) | yes* | yes* | yes* |
@@ -24,25 +24,25 @@ The ACM7004-2 runs the SLC's software, so much of what is starred there has been
 | administrators and users, rights for each port (watch, use, manage) | yes | yes | yes* |
 | password rules | yes* | yes* | yes* |
 | RADIUS and TACACS+ | yes* | yes* | yes* |
-| rights from the login server | yes* | No | yes* |
+| rights from the login server | yes* | not yet (its separate low-RAM software lacks it) | yes* |
 | login notice (web, SSH, serial console) | yes | yes | yes* |
 | a stolen login cookie opens nothing (also on mothership) | yes* | yes* | yes* |
 | activity record | yes | yes | yes |
 | `doas` for administrators | yes | No: the commands are for root | yes |
 | **Network** | | | |
 | DHCP or a fixed address, IPv6, two sockets | yes | yes | yes* (DHCP on eth0 is tried) |
-| DHCP and a fixed address at once on eth0 | No | yes | No |
+| DHCP and a fixed address at once on eth0 | not yet (one or the other) | yes | not yet (one or the other) |
 | an unconfirmed change is undone | yes | yes | yes* |
 | DHCP server on eth1 (off unless set) | yes* | yes* | yes* |
 | static routes, IPv4 and IPv6 (up to 16) | yes* | yes* | yes* |
-| Ethernet bonding: eth0 and eth1 as one, Failover or LACP (off unless set) | No: built, and not offered before a trial on the hardware | No | yes* |
+| Ethernet bonding: eth0 and eth1 as one, Failover or LACP (off unless set) | No: built, and not offered before a trial on the hardware | not yet (its network switch must be checked first) | yes* |
 | systems with a screen: VNC and Remote Desktop (RDP) in the browser | yes, on units with 96 MB or more, with a virtual keyboard; one screen at a time tried on an SLC16, RDP with Windows 10 Pro | no: too little memory; through mothership later | yes* |
 | neighbours (LLDP, CDP): the switches heard; announcing the unit, off unless set | yes* (SLC models with less than 128 MB: sends only) | sends only: too little memory to listen | yes* |
 | time servers (up to 3, or from DHCP) | yes | yes | yes |
 | time zone | No: all times are UTC | No: all times are UTC | No: all times are UTC |
-| firewall | No | No | No |
+| firewall | No (keep the unit on a management network, or behind your own) | No (the same) | No (the same) |
 | syslog server for the unit's log | yes | yes | yes* |
-| SNMPv3 traps | yes* | No | yes* |
+| SNMPv3 traps | yes* | not yet (its separate low-RAM software lacks it) | yes* |
 | choice of TLS and SSH algorithms | yes | yes | yes* |
 | **Files and settings** | | | |
 | where the port logs are | log card | internal USB drive, else memory | a USB drive of 256 MB or more in one of its sockets; without one, none |
@@ -55,7 +55,7 @@ The ACM7004-2 runs the SLC's software, so much of what is starred there has been
 | update from the web UI | yes* | yes* | yes* (by command it is tried) |
 | a second system to fall back on | the other bank | an image on the internal USB drive | the other of two copies in its flash |
 | an update is refused while there is no system to go back to | yes* | yes* | yes* |
-| the maker's own system stays on the unit | No | No: you keep a copy of the flash | yes, in the flash (starting it again*) |
+| the maker's own system stays on the unit | No (con-ng takes both banks; you keep the card or a copy) | No: you keep a copy of the flash | yes, in the flash (starting it again*) |
 | restart from the web UI and by command | yes (by command; from the web UI*) | yes (by command; from the web UI*) | yes (by command; from the web UI*) |
 | restart at the unit | front panel* | No (its button is the factory reset) | No (its button is the factory reset) |
 | safe shutdown (stays down until it is unplugged) | yes* | yes | yes |
@@ -63,9 +63,9 @@ The ACM7004-2 runs the SLC's software, so much of what is starred there has been
 | a serial console of the unit's own | yes | yes | serial port 1, if you set it*; otherwise all four ports are for devices |
 | front panel display and keys | yes | N/A | N/A |
 | status LEDs | N/A | two* | four* (Power, Heartbeat, Serial, Service) |
-| power supply state | yes* (with two supplies) | No | No: the unit cannot tell |
+| power supply state | yes* (with two supplies) | No: the unit cannot tell | No: the unit cannot tell |
 | a UPS over the network (NUT): alerts, and a safe shutdown at its low battery if set | yes* | yes* (an encrypted link takes about 0.9 MB of memory while it is set) | yes* |
-| temperature | yes | No | yes |
+| temperature | yes | No (no sensor found in the unit) | yes |
 | web certificate by acme.sh | yes | yes | yes* |
 | link to a mothership | yes | yes | yes |
 | mothership's users log in on the unit itself, also while mothership is not reached (off by default) | yes, up to 1000 (tried with a few) | yes, up to 200 (tried with a few) | yes, up to 1000* |

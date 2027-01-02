@@ -210,7 +210,7 @@ the details, such as a SHA-256 sum on each system. On Windows use the Command Pr
   - A busy device can send more than a snapshot has room for. Then its middle is left out, which the text says, and the
     last 8 KiB are always there. The *Snapshots* tab says how far one reaches.
   - A device that keeps alerting gets its first two snapshots of an hour; after that the newest replaces the one before.
-- **A port's output to syslog** (SLC only; port settings, *Log and alerts*; off by default): each whole
+- **A port's output to syslog** (SLC and ACM7004-2; port settings, *Log and alerts*; off by default): each whole
   line the device prints is also sent to the syslog server set in ⚙ Settings, Network, General, as
   `con-port[3]: core-sw: ...` (the port's number and name; facility local0). **Plain syslog
   is not encrypted**, and a device's output can hold passwords: use it only where you trust
