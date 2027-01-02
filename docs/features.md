@@ -8,7 +8,7 @@ The ACM7004-2 runs the SLC's software, so much of what is starred there has been
 
 | | Lantronix SLC / SLB (X15 board) | Opengear IM4200 | Opengear ACM7004-2 |
 |---|---|---|---|
-| **Ports** | | | |
+| **PORTS** | | | |
 | web terminal, several people on a port, watch only | yes | yes* (the web UI and a device on a USB console are tried, a device on a serial port is not) | yes* (the web UI is tried, and the ports without a device) |
 | SSH to each port | 3001 and up | 3001 and up* | 3001 to 3004* |
 | break, SysRq and hang-up (DTR), from the web and by SSH (`~B`, or a command) | yes* (a break from the web is tried) | yes* | yes* |
@@ -20,7 +20,7 @@ The ACM7004-2 runs the SLC's software, so much of what is starred there has been
 | USB serial adapters as ports (USB-1 to USB-16) | models with USB sockets* | yes, tried with a Cisco's USB console | yes* |
 | devices reached by SSH as ports (NET-A to NET-P) | yes | yes* | yes* |
 | devices reached by Telnet as ports (not encrypted) | yes* | yes* | yes* |
-| **Users** | | | |
+| **USERS** | | | |
 | administrators and users, rights for each port (watch, use, manage) | yes | yes | yes* |
 | password rules | yes* | yes* | yes* |
 | RADIUS and TACACS+ | yes* | yes* | yes* |
@@ -29,7 +29,7 @@ The ACM7004-2 runs the SLC's software, so much of what is starred there has been
 | a stolen login cookie opens nothing (also on mothership) | yes* | yes* | yes* |
 | activity record | yes | yes | yes |
 | `doas` for administrators | yes | No: the commands are for root | yes |
-| **Network** | | | |
+| **NETWORK** | | | |
 | DHCP or a fixed address, IPv6, two sockets | yes | yes | yes* (DHCP on eth0 is tried) |
 | DHCP and a fixed address at once on eth0 | not yet (one or the other) | yes | not yet (one or the other) |
 | an unconfirmed change is undone | yes | yes | yes* |
@@ -44,14 +44,14 @@ The ACM7004-2 runs the SLC's software, so much of what is starred there has been
 | syslog server for the unit's log | yes | yes | yes* |
 | SNMPv3 traps | yes* | not yet (low-RAM version) | yes* |
 | choice of TLS and SSH algorithms | yes | yes | yes* |
-| **Files and settings** | | | |
+| **FILES AND SETTINGS** | | | |
 | where the port logs are | log card | internal USB drive, else memory | a USB drive of 256 MB or more in one of its sockets; without one, none |
 | recovery store: TFTP, scp, sftp | on the log card (scp and sftp*) | on the internal USB drive* | on that USB drive (scp and sftp*) |
 | settings backup and restore in the web UI | yes | yes | yes* |
 | copies of the settings on a server | yes* | yes* | yes* |
 | copies of the settings kept in the unit | on the log card | on the internal USB drive | on that USB drive; and one in the flash, from which a start makes damaged settings anew* |
 | saved logins for other devices encrypted with a master key of the unit (`con-key`; none until you make one) | yes | yes | yes |
-| **System** | | | |
+| **SYSTEM** | | | |
 | update from the web UI | yes* | yes* | yes* (by command it is tried) |
 | a second system to fall back on | the other bank | an image on the internal USB drive | the other of two copies in its flash |
 | an update is refused while there is no system to go back to | yes* | yes* | yes* |

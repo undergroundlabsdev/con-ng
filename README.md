@@ -35,7 +35,7 @@ a low-RAM version of con-ng, and a few features have not been added to that yet.
 
 | | Lantronix SLC / SLB | Opengear IM4200 | Opengear ACM7004-2 |
 |---|---|---|---|
-| **Serial ports** | | | |
+| **SERIAL PORTS** | | | |
 | Web terminal; several people on a port; watch only | Yes | Yes | Yes |
 | SSH straight to each port | Yes | Yes | Yes |
 | Break, SysRq and hang-up, from the web and by SSH | Yes | Yes | Yes |
@@ -43,12 +43,12 @@ a low-RAM version of con-ng, and a few features have not been added to that yet.
 | Port logs, with search | On a log card | On the internal USB drive | On a USB drive |
 | Alerts for texts a device sends, and what the port showed then | Yes | Yes | Yes |
 | Everything a port shows, sent on to a syslog server | Yes | Not yet (low-RAM version) | Yes |
-| **More than serial ports** | | | |
+| **MORE THAN SERIAL PORTS** | | | |
 | USB serial adapters as ports (up to 16) | Models with USB sockets | Yes | Yes |
 | Devices on the network as ports, by SSH or Telnet (up to 16) | Yes | Yes | Yes |
 | VNC and Remote Desktop in the browser | With 96 MB of memory or more | No (low RAM) | Yes |
 | Recovery store: firmware files for other devices by TFTP, scp, sftp | Yes | Yes | Yes |
-| **People and security** | | | |
+| **PEOPLE AND SECURITY** | | | |
 | Users with rights for each port (watch, use, manage) | Yes | Yes | Yes |
 | RADIUS and TACACS+ | Yes | Yes | Yes |
 | Rights from the login server | Yes | Not yet (low-RAM version) | Yes |
@@ -56,7 +56,7 @@ a low-RAM version of con-ng, and a few features have not been added to that yet.
 | Choice of TLS and SSH algorithms | Yes | Yes | Yes |
 | Saved logins encrypted with the unit's own master key | Yes | Yes | Yes |
 | Web certificate renewed by acme.sh | Yes | Yes | Yes |
-| **Network** | | | |
+| **NETWORK** | | | |
 | Two network sockets, IPv4 and IPv6, DHCP or fixed address | Yes | Yes | Yes |
 | A network change that nobody confirms is undone | Yes | Yes | Yes |
 | Static routes; DHCP server on eth1 | Yes | Yes | Yes |
@@ -64,7 +64,7 @@ a low-RAM version of con-ng, and a few features have not been added to that yet.
 | Neighbours (LLDP, CDP) | Yes (under 128 MB of RAM: sends only) | Sends only (low RAM) | Yes |
 | Syslog server for the unit's own log | Yes | Yes | Yes |
 | SNMPv3 traps | Yes | Not yet (low-RAM version) | Yes |
-| **The unit itself** | | | |
+| **THE UNIT ITSELF** | | | |
 | Update from the web UI or by command | Yes | Yes | Yes |
 | A second system to fall back on | The other bank of the card | On the internal USB drive | A second copy in the flash |
 | The original firmware is kept in the unit | No (replaced; keep the card or a copy) | No (replaced; keep a copy) | Yes, beside con-ng |
@@ -73,7 +73,7 @@ a low-RAM version of con-ng, and a few features have not been added to that yet.
 | Factory reset at the unit | Front panel | Erase button | Erase button |
 | A UPS over the network (NUT) | Yes | Yes | Yes |
 | Temperature | Yes | No (no sensor found) | Yes |
-| **Many units** | | | |
+| **MANY UNITS** | | | |
 | Link to a mothership: ports, alerts and health in one place | Yes | Yes | Yes |
 | Users, updates and restarts from mothership (each off until the unit allows it) | Yes | Yes | Yes |
 
