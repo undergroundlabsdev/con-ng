@@ -2,7 +2,7 @@
 
 For 1.0.1-rc1. The [release notes](release-notes.md) say what is new since 0.1.0-preview1. How to use each feature is in the [user guide](user-guide.md).
 
-"N/A": the hardware does not have it. "No" and "not yet": con-ng does not do it on that make, and why. "Low-RAM version": the IM4200 has 48 MB of memory and runs a version of con-ng of its own.
+"N/A": the hardware does not have it. "No" and "not yet": con-ng does not do it on that make, and why. "Low-RAM version": the IM4200 has 64 MB of memory (con-ng can use 48 MB of it: the flash takes up part of the address range) and runs a version of con-ng of its own.
 A star (*) marks what has been tested in software but **not yet tried on that make's hardware**.
 The ACM7004-2 runs the SLC's software, so much of what is starred there has been tried on an SLC.
 

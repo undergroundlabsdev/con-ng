@@ -30,7 +30,7 @@ Not affiliated with Lantronix or Opengear. SLC is a trademark of Lantronix, Inc.
 ## Features
 
 "Yes" means that con-ng has it on that unit. Not everything has been tried on each unit's hardware yet: the
-[full feature table](docs/features.md) marks with a star what is tested in software only, and has the details. The IM4200 has only 48 MB of memory, so it runs
+[full feature table](docs/features.md) marks with a star what is tested in software only, and has the details. The IM4200 has only 64 MB of memory, so it runs
 a low-RAM version of con-ng, and a few features have not been added to that yet.
 
 | | Lantronix SLC / SLB (SLB untested) | Opengear IM4200 | Opengear ACM7004-2 |
@@ -102,7 +102,7 @@ a low-RAM version of con-ng, and a few features have not been added to that yet.
 | | Lantronix SLC16 | Opengear IM4248-2-DAC-X2 | Opengear ACM7004-2-LMV |
 |---|---|---|---|
 | Processor | AMD Alchemy Au1500 (MIPS32), 396 MHz | Micrel KS8695P (ARM922T, ARMv4T), 166 MHz | Marvell Armada 370 (ARMv7), one core |
-| Memory (RAM) | 128 MB | 48 MB | 256 MB |
+| Memory (RAM) | 128 MB | 64 MB | 256 MB |
 | Flash on the board | 4 MB, for the boot loader | 16 MB, for the boot loader, con-ng and its settings | 32 MB for the boot loader and the factory image, and 4 GB for the systems and settings |
 | System storage | CompactFlash card inside, 256 MB | The flash on the board | The flash on the board |
 | Storage inside for logs | None: a card in a PC card slot | USB drive inside, 16 GB | None: a USB drive in a socket |

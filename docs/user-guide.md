@@ -123,7 +123,7 @@ the details, such as a SHA-256 sum on each system. On Windows use the Command Pr
 - **Who is on the port** (the "with ..." / "just you" button in a terminal's header): each
   session, web or SSH, and when it last typed; administrators can **Disconnect** one (it
   is told who did, and is not reconnected by itself).
-- **How many at once**: up to 8 people on one port. The Opengear, which has 48 MB of memory, takes at most
+- **How many at once**: up to 8 people on one port. The Opengear, which has 64 MB of memory, takes at most
   4 web terminals and 8 SSH sessions to its ports at once, on all ports together. Short of memory it
   refuses a new session rather than end one.
 - **Beside View ▾** (each terminal's header; the pop-out window's footer): a **find** box
@@ -301,7 +301,7 @@ This is the tab **⚙ Users → Login servers**.
   test, when you save and when you open it: set a shorter wait, or fewer servers. Each
   address logs in once at a time.
 - **LDAP and Active Directory** are off until an administrator sets them up (an image can also be built without
-  them). On the Opengear IM4200, which has 48 MB of memory, they take about 215 KB all the
+  them). On the Opengear IM4200, which has 64 MB of memory, they take about 215 KB all the
   time for 10 people whose SSH keys come from the directory, and more for a few seconds at each login with
   a password: about 1.2 MB, or 2.5 MB when two people log in at the same time. Built in but switched off, they
   take about 105 KB.
