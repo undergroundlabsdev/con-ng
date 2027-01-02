@@ -15,6 +15,8 @@ import (
 	"testing"
 	"testing/iotest"
 	"time"
+
+	"con-ng/console/internal/flashimage"
 )
 
 func kernel(n int) []byte {
@@ -131,6 +133,49 @@ func TestIM42xx(t *testing.T) {
 	}
 	if _, err := s.Begin("ada", IM42xx, "1", false, map[string]int64{"image": MaxIM42xx + 1}); err == nil {
 		t.Error("more than the flash holds")
+	}
+}
+
+// Each family's image is taken for that family alone: the ACM7000's begins with the IM4248's number.
+func TestACM7000(t *testing.T) {
+	s, _ := open(t)
+	put := func(family string, b []byte) error {
+		id, err := s.Begin("ada", family, "1", true, map[string]int64{"image": int64(len(b))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		im, whole, err := s.Put(id, "image", bytes.NewReader(b), nil)
+		if err == nil && (!whole || im.Family != family || im.Parts[0].Kind != "image") {
+			t.Errorf("%+v, %v", im, whole)
+		}
+		return err
+	}
+	acm, im4248 := flashimage.Sample("1.2.3", 9000), with("\x45\x3d\xcd\x28", 9000)
+	if err := put(ACM7000, acm); err != nil {
+		t.Fatal(err)
+	}
+	if err := put(IM42xx, im4248); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		family string
+		b      []byte
+		want   string
+	}{
+		"the IM4248's for an ACM7000": {ACM7000, im4248, "not a con-ng image for the flash of an ACM7000"},
+		"the SLC's for an ACM7000":    {ACM7000, with("hsqs", 9000), "not a con-ng image for the flash of an ACM7000"},
+		"cut off":                     {ACM7000, acm[:8000], "not whole"},
+		"an ACM7000's for the IM4248": {IM42xx, acm, "not a con-ng image for the IM4248"},
+	} {
+		if err := put(c.family, c.b); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if n := len(s.List()); n != 2 {
+		t.Errorf("%d images", n)
+	}
+	if _, err := s.Begin("ada", ACM7000, "1", false, map[string]int64{"image": flashimage.Max + 1}); err == nil {
+		t.Error("more than con-update takes")
 	}
 }
 

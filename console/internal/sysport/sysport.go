@@ -452,6 +452,8 @@ func (p *Port) ended() error {
 		p.tell(endUnit)
 	case text == reasonRefused:
 		p.tell(endRefused)
+	case text == reasonDropped:
+		p.tell(endDropped)
 	default:
 		p.tell(endFailed)
 	}
@@ -486,6 +488,11 @@ func (p *Port) why() (text, raw string, changed bool) {
 	switch {
 	case changed:
 		return "", "", true
+	case last != "" && !p.errs.afterLogin() && publicReason(last) == reasonRefused:
+		return reasonRefused, last, false
+	case p.ask != nil && p.ask.served.Load() && !p.connected.Load() && !p.errs.loggedIn():
+		// Many devices hang up on a wrong password, and say nothing of it.
+		return reasonDropped, last, false
 	case last != "" && !p.errs.afterLogin():
 		return publicReason(last), last, false
 	case fatal != "":
@@ -499,6 +506,7 @@ func (p *Port) why() (text, raw string, changed bool) {
 // The service's words for why a system's connection ended (publicReason).
 const (
 	reasonRefused  = "the login was refused"
+	reasonDropped  = "the login was refused, or the connection was lost just after the password was given"
 	reasonNoAnswer = "no answer from the system"
 	reasonLost     = "the connection was lost"
 	reasonEnded    = "the session ended"
@@ -852,6 +860,13 @@ func (m *messages) afterLogin() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.after
+}
+
+// loggedIn says whether the client said that the login was done.
+func (m *messages) loggedIn() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.login
 }
 
 // result is why the client ended (its last line that may say it, "" if none), and whether

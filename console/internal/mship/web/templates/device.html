@@ -11,7 +11,7 @@
 <tr><th>Link</th><td>{{$d.Tile.State}}{{if and $d.Tile.Online $d.Since}} (since {{stamp $d.Since}}){{end}}{{if $d.Tile.Internet}} <span class="inet">via Internet</span>{{end}}</td></tr>
 {{with $d.From}}<tr><th>Address</th><td>{{.}}</td></tr>{{end}}
 <tr><th>Alerts</th><td>{{if .Open}}<a href="/alerts?device={{$d.Tile.ID}}" class="alertcount bad">{{.Open}} open</a>{{else}}<span class="dim">none open</span>{{end}} · <a href="/d/{{$d.Tile.ID}}/events">events</a></td></tr>
-{{if $d.Tile.Version}}<tr><th>Version</th><td>{{$d.Tile.Version}}{{with $d.Tile.Bank}}, bank {{.}}{{end}}</td></tr>
+{{if $d.Tile.Version}}<tr><th>Version</th><td>{{$d.Tile.Version}}{{with $d.Tile.Bank}}, {{if lt . 3}}bank {{end}}{{bank .}}{{end}}</td></tr>
 {{end}}<tr><th>Users</th><td>{{.UnitUsers}}</td></tr>
 {{if not $d.Enrolled}}<tr><th>Join code</th><td>{{$d.Code}}</td></tr>
 {{end}}{{with $d.PolicyNote}}<tr><th>Policy</th><td class="error">{{.}}</td></tr>
@@ -90,7 +90,7 @@
 <tr><th>Hardware revision</th><td>{{.Unit.HardwareRevision}}</td></tr>
 <tr><th>FPGA</th><td>{{.Unit.FPGA}}</td></tr>
 <tr><th>Version</th><td>{{.Unit.Version}}</td></tr>
-<tr><th>Bank</th><td>{{.Unit.Bank}}</td></tr>
+<tr><th>Bank</th><td>{{bank .Unit.Bank}}</td></tr>
 <tr><th>Boot id</th><td class="mono">{{.Unit.BootID}}</td></tr>
 <tr><th>Its own name</th><td>{{.Unit.Name}}</td></tr>
 <tr><th>Link protocol</th><td>{{.Link}}</td></tr>
@@ -108,7 +108,7 @@
 <tr><th>Temperature</th><td>{{temp .TempC}}</td></tr>
 <tr><th>Card</th><td>{{.Card}}</td></tr>
 <tr><th>Log card</th><td>{{.LogCard}}</td></tr>
-<tr><th>Bank</th><td>{{.Bank}}</td></tr>
+<tr><th>Bank</th><td>{{bank .Bank}}</td></tr>
 <tr><th>Its links</th><td>{{range .Links}}<div>{{.Mothership}}: {{if .Connected}}connected since {{stamp .Since}}{{else}}not connected{{if .Error}} ({{.Error}}){{end}}{{end}}</div>{{else}}<span class="dim">none</span>{{end}}</td></tr>
 </table>
 {{else}}<p class="dim">No health report yet.</p>{{end}}

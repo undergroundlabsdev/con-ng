@@ -68,6 +68,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -515,6 +516,34 @@ func Leave(dir string) error {
 	return d.Sync()
 }
 
+const (
+	joinedWait = 5 * time.Second       // the longest a change of mothership.json waits for its turn
+	joinedStep = 20 * time.Millisecond // how often a held folder is asked for again
+)
+
+// lockJoined holds dir (flock on the folder itself: no file is made) while its mothership.json is
+// read, changed and written back: con-mothership and con-uplink both do that, and the one that
+// wrote last would undo the other's change. A folder that cannot be locked is gone on without:
+// the write tells.
+func lockJoined(dir string) (release func(), err error) {
+	d, err := os.Open(dir)
+	if err != nil {
+		return func() {}, nil
+	}
+	until := time.Now().Add(joinedWait)
+	for {
+		err := syscall.Flock(int(d.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		switch {
+		case err != syscall.EWOULDBLOCK && err != syscall.EINTR: // held now, or no locks there
+			return func() { d.Close() }, nil
+		case !time.Now().Before(until):
+			d.Close()
+			return nil, fmt.Errorf("%s is being changed by another program: try again", dir)
+		}
+		time.Sleep(joinedStep)
+	}
+}
+
 // SetInternet sets the unit's setting "mothership is reached over the Internet" (design
 // 12.1.7) in its enrolment: mothership.json is written again whole (any other field kept),
 // the key, the certificate and the CA left as they are. A running Run notices it at its
@@ -523,6 +552,11 @@ func Leave(dir string) error {
 // open through them. It refuses
 // when the unit has not joined.
 func SetInternet(dir string, on bool) error {
+	release, err := lockJoined(dir)
+	if err != nil {
+		return err
+	}
+	defer release()
 	p := filepath.Join(dir, joinedFile)
 	b, err := safefile.Read(p)
 	if errors.Is(err, os.ErrNotExist) {
@@ -600,6 +634,11 @@ func SetAddress(dir, address string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	release, err := lockJoined(dir)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	p := filepath.Join(dir, joinedFile)
 	b, err := safefile.Read(p)
 	if errors.Is(err, os.ErrNotExist) {
@@ -1439,6 +1478,8 @@ func (u *uplink) stopLinks() {
 // targets are the motherships to link to, by address: the database's, else the joined one.
 // The database's entry for the mothership pinned (same ID) is at the joined address, and so
 // is its sole entry when that has no ID (the database kept across the mothership's upgrade).
+// With none pinned, the joined address is the only one linked to: the ID seen there is pinned,
+// not that of whichever mothership answers first. The others follow once it is.
 func (u *uplink) targetsLocked() map[string]link.MothershipEntry {
 	t := map[string]link.MothershipEntry{}
 	if u.en == nil {
@@ -1450,8 +1491,11 @@ func (u *uplink) targetsLocked() map[string]link.MothershipEntry {
 				continue
 			}
 			m.Address = withPort(m.Address)
-			pinned := u.en.joined.MothershipID
-			if pinned != "" && (m.ID == pinned || m.ID == "" && len(u.en.db.Motherships) == 1) {
+			pinned, sole := u.en.joined.MothershipID, len(u.en.db.Motherships) == 1
+			if pinned == "" && !sole && m.Address != u.en.joined.Address {
+				continue
+			}
+			if sole && (pinned == "" || m.ID == "") || pinned != "" && m.ID == pinned {
 				// the pinned mothership is where this unit was told it is (join, or
 				// con-mothership address), whatever address the database gives it
 				m.Address = u.en.joined.Address
@@ -1832,6 +1876,18 @@ func (u *uplink) pinnedID(en *enrolment) string {
 	return en.joined.MothershipID
 }
 
+// wantedID is the ID the mothership of l must show ("" for none: any, which is then pinned): the
+// one pinned at the joined address; at another, the one its entry in the signed database gives
+// (an entry without one: the one pinned).
+func (u *uplink) wantedID(en *enrolment, l *linkRun) string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if en.joined.MothershipID != "" && l.addr != en.joined.Address && l.entry.ID != "" {
+		return l.entry.ID
+	}
+	return en.joined.MothershipID
+}
+
 // afterStillCurrent is called by pinID after its check of the enrolment, before it reads
 // the file: tests change the file there.
 var afterStillCurrent func()
@@ -1852,6 +1908,12 @@ func (u *uplink) pinID(en *enrolment, id string) error {
 	if pinned != "" {
 		return fmt.Errorf("mothership's certificate names mothership %s; this unit joined %s", id, pinned)
 	}
+	release, err := lockJoined(u.dir)
+	if err != nil {
+		u.logf("mothership's ID %s could not be pinned (%v): the next link tries again", id, err)
+		return nil
+	}
+	defer release()
 	if !u.stillCurrent(en) {
 		return errors.New("this unit's enrolment has changed")
 	}
@@ -1916,8 +1978,8 @@ func (u *uplink) session(ctx context.Context, l *linkRun) (upSince time.Time, er
 	conf := tlsprofile.Client(&cert, nil, host)
 	conf.Time = u.cfg.now
 	// Go's own check would match the certificate to the host dialled: mothership is
-	// checked instead against the CA the unit holds and by the ID pinned
-	// (checkMothership). Algorithms stay tlsprofile's. The check runs before mothership
+	// checked instead against the CA the unit holds and by the ID it must show
+	// (wantedID, checkMothership). Algorithms stay tlsprofile's. The check runs before mothership
 	// has proved it holds the certificate's key: an ID it names is pinned only once the
 	// handshake is done.
 	conf.InsecureSkipVerify = true
@@ -1926,13 +1988,13 @@ func (u *uplink) session(ctx context.Context, l *linkRun) (upSince time.Time, er
 		if len(cs.PeerCertificates) == 0 {
 			return errors.New("mothership sent no certificate")
 		}
-		pinned := u.pinnedID(en)
-		id, err := checkMothership(cs.PeerCertificates[0], en.caCert, host, pinned, u.cfg.now())
+		wanted := u.wantedID(en, l)
+		id, err := checkMothership(cs.PeerCertificates[0], en.caCert, host, wanted, u.cfg.now())
 		if err != nil {
 			return err
 		}
 		verified = true
-		if pinned == "" {
+		if wanted == "" {
 			seenID = id
 		}
 		return nil

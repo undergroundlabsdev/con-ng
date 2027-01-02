@@ -1,0 +1,35 @@
+pcmcia: yenta: leave the other slot alone until its registers are mapped
+
+yenta_probe() sets the driver data of a slot before it maps the slot's
+registers. With a card in the first slot, that slot's thread (pccardd)
+powers the card up while the second slot is still being probed:
+ti12xx_power_hook() calls ti12xx_2nd_slot_empty(), which finds the second
+slot's driver data and reads its state through a base that is still NULL.
+The kernel oopses at address 8 (CB_SOCKET_STATE), and with panic_on_oops
+the unit restarts.
+
+Seen on the SLC16 (TI PCI1520) on 2027-01-01 and -02, when the processor was busy
+in the first minute of a start:
+
+  Unable to handle kernel paging request at virtual address 00000008
+  cb_readl [yenta_socket]
+  yenta_get_status+0x24/0x134 [yenta_socket]
+  ti12xx_2nd_slot_empty+0x178/0x1c4 [yenta_socket]
+  ti12xx_power_hook+0x13c/0x218 [yenta_socket]
+  socket_setup, socket_insert, pccardd [pcmcia_core]
+
+A slot without its registers is one that is not set up yet, as one without
+driver data: nothing in it has been powered, and it counts as empty.
+
+--- a/drivers/pcmcia/ti113x.h
++++ b/drivers/pcmcia/ti113x.h
+@@ -719,7 +719,8 @@ static int ti12xx_2nd_slot_empty(struct
+ 		goto out;
+
+ 	slot2 = pci_get_drvdata(func);
+-	if (!slot2)
++	/* (its probe sets the driver data before it maps the registers) */
++	if (!slot2 || !slot2->base)
+ 		goto out;
+
+ 	/* check state */

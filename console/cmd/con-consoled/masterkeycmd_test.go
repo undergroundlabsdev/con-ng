@@ -216,3 +216,61 @@ func TestStuckChip(t *testing.T) {
 		t.Fatal("any error is taken for that")
 	}
 }
+
+// TestACMKey: an ACM7000, whose places the factory left full of zeros.
+func TestACMKey(t *testing.T) {
+	d := t.TempDir()
+	for _, p := range []string{"etc", "dev", "var/lib/con-ng/console", "sys/class/net/eth0"} {
+		os.MkdirAll(filepath.Join(d, p), 0o755)
+	}
+	os.WriteFile(filepath.Join(d, "etc/con-ng-board"), []byte("make=Opengear\nmodel=ACM7004-2\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "sys/class/net/eth0/address"), []byte("02:00:00:00:00:01\n"), 0o644)
+	plain := keyCmd{dev: filepath.Join(d, "flash"), state: filepath.Join(d, "var/lib/con-ng/console"), run: filepath.Join(d, "run"), root: d, now: time.Now}
+	k := plain.forBoard()
+	run := func(want, in string, args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		err := k.main(args, strings.NewReader(in), &out)
+		text := out.String()
+		if err != nil {
+			text += "error: " + err.Error()
+		}
+		if !strings.Contains(text, want) || strings.Contains(text, "no such file") {
+			t.Fatalf("con-key %v: %q lacks %q, or has a file error", args, text, want)
+		}
+		return text
+	}
+	if (keyCmd{root: d}).forBoard().dev != "/dev/acm-keyflash" || (keyCmd{root: t.TempDir()}).forBoard().dev != "/dev/x15-keyflash" {
+		t.Fatal("not the board's own device")
+	}
+	run("no driver", "", "status")
+	run("no driver", "yes\n", "create")
+	zeros := make([]byte, 2*masterkey.AreaSize)
+	flash := func() []byte { b, _ := os.ReadFile(k.dev); return b }
+	os.WriteFile(k.dev, zeros, 0o600)
+	run("master key: none (this unit has none yet", "", "status")
+	run("master key: none", "", "load")
+	run("runs from RAM", "", "reset")
+	run("runs from RAM", "yes\n", "create")
+	os.WriteFile(filepath.Join(d, "dev/con-ng-flash"), []byte("5\n"), 0o644)
+	k = plain.forBoard()
+	run("nothing written", "no\n", "create")
+	if !bytes.Equal(flash(), zeros) {
+		t.Fatal("erased or written without a yes")
+	}
+	run("erased, and found empty: places 1 and 2", "yes\n", "create")
+	run("model Opengear ACM7004-2", "", "status")
+	run("the unit has a master key", "yes\n", "create")
+	if _, err := os.Stat(k.note); !os.IsNotExist(err) {
+		t.Fatal("the note stays", err)
+	}
+	run("the master key was renewed", "", "reset")
+	// The same unit started from RAM: its key stays, for the logins on the flash are encrypted with it.
+	os.Remove(filepath.Join(d, "dev/con-ng-flash"))
+	k = plain.forBoard()
+	before := flash()
+	run("runs from RAM", "", "reset")
+	if !bytes.Equal(flash(), before) {
+		t.Fatal("a reset in RAM changed the key")
+	}
+}

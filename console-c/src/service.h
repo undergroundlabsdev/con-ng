@@ -85,7 +85,7 @@
 /* (mship-systems only with a store of the defined systems that could be loaded.)
  * What the Opengear offers of the page's capabilities (W §7; plan 3's ruling R7), the words
  * the page's data-needs name, sorted, split by one space. ntp-default: with no time server
- * set and none from DHCP, net-apply runs ntpd on pool.ntp.org (the page says so). notes: the
+ * set and none from DHCP, net-apply runs ntpd on 0, 1 and 2.pool.ntp.org (so do all units now: the page needs it no more). notes: the
  * status line's words from /run/con-ng/status-notes (which image runs, which settings, the
  * internal drive). */
 #if TELNET_HERE

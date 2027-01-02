@@ -272,8 +272,8 @@ func (s *Server) send(h *hub.Hub, n int, g Signal, a hub.Ask) error {
 			return err
 		}
 	}
-	if h.Info().Off {
-		return hub.ErrOff
+	if err := h.Closed(); err != nil {
+		return err
 	}
 	if !s.signalling(n, 1) {
 		return errBusy

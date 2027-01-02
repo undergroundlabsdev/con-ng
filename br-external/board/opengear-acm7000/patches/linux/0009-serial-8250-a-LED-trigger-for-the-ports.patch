@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Fri, 1 Jan 2027 00:00:00 +0000
+Subject: [PATCH] serial: 8250: a LED trigger, "serial", for bytes on any port
+
+The ACM7000's light "Serial" flashes when a byte goes to or comes from a device port.
+Opengear's kernel has a trigger of this name for it, mainline has none for more than one
+port (ledtrig-tty asks one port for its counters, over and over). Here the interrupt that
+moved the bytes says so, and a port that is silent costs nothing. The SoC's own UART
+(8250_dw) has an interrupt handler of its own and is not seen: it is no device port.
+---
+--- a/drivers/tty/serial/8250/8250_port.c
++++ b/drivers/tty/serial/8250/8250_port.c
+@@ -17,6 +17,7 @@
+ #include <linux/init.h>
+ #include <linux/irq.h>
+ #include <linux/console.h>
++#include <linux/leds.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/lockdep.h>
+ #include <linux/sysrq.h>
+@@ -1856,15 +1857,33 @@
+ }
+ EXPORT_SYMBOL_GPL(serial8250_handle_irq);
+ 
++DEFINE_LED_TRIGGER(serial8250_led);
++
++static int __init serial8250_led_init(void)
++{
++	led_trigger_register_simple("serial", &serial8250_led);
++	return 0;
++}
++device_initcall(serial8250_led_init);
++
+ static int serial8250_default_handle_irq(struct uart_port *port)
+ {
+ 	struct uart_8250_port *up = up_to_u8250p(port);
+ 	unsigned int iir;
++	u32 bytes;
++	int ret;
+ 
+ 	guard(serial8250_rpm)(up);
+ 
++	bytes = port->icount.rx + port->icount.tx;
++
+ 	iir = serial_port_in(port, UART_IIR);
+-	return serial8250_handle_irq(port, iir);
++	ret = serial8250_handle_irq(port, iir);
++
++	if (port->icount.rx + port->icount.tx != bytes)
++		led_trigger_blink_oneshot(serial8250_led, 50, 50, 0);
++
++	return ret;
+ }
+ 
+ /*

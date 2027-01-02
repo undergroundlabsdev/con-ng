@@ -56,8 +56,11 @@ LOGCARD=${CON_NG_LOGCARD:-/usr/sbin/con-logcard}
 CARD=${CON_NG_CARD_MNT:-/mnt}
 # The most the port logs may take on the log card, in MiB (the oldest days go first): the
 # service is given it (-logs-max), and console-sync keeps that much room for them beside the
-# recovery store (CON_NG_LOGS_MAX). This is the one place it is set.
+# recovery store (CON_NG_LOGS_MAX). This is the one place it is set; both take three quarters of the
+# storage instead where that is less.
 LOGS_MAX=512
+BOARD=${CON_NG_BOARD:-/etc/con-ng-board}
+! grep -qsx 'usb=yes' "$BOARD" || LOGS_MAX=3000 # (on a USB drive, as on the IM4248)
 STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
 RUN=${CON_NG_RUN:-/run/con-ng}
 PIDFILE=$RUN/console.pid
@@ -87,9 +90,10 @@ say() {
 
 # panel: the front panel (con-consoled panel, as root), once, and before the state: it
 # shows the addresses and offers the factory reset, which matter most when the rest does
-# not start. It goes on across restarts of the service; a stop leaves it.
+# not start. It goes on across restarts of the service; a stop leaves it. On a unit whose
+# con-ng-board says erase=yes the same program is its Erase button and its lights.
 panel() {
-    [ -e "$PANEL" ] || return 0
+    [ -e "$PANEL" ] || grep -qsx 'erase=yes' "$BOARD" || return 0
     install -d -m 0755 "$RUN"
     # Running already: the pid file names a live process that is this script's loop (not
     # another process that has since been given the same number).

@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# What the Erase button is allowed, as root on the unit; the web UI's Settings › Restart and reset tab
+# sets the same:
+#
+#   con-panel                       on (allowed, the default) or off
+#   con-panel factory-reset on|off  the button's factory reset
+#
+# Turned off, a press of the button is logged and does nothing. The setting is kept with the
+# others (in their backup); a factory reset (con-reset) turns it on again. The change is
+# recorded in the activity record; the button takes it within 2 seconds. The button held while
+# the unit is powered on or restarts starts the boot loader's own network recovery, which this
+# does not change.
+#:
+case "${1:-}" in help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;; esac
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+[ -d "$STATE" ] || { echo "con-panel: the console service's state is not there (see the log, tag console)" >&2; exit 1; }
+exec "$BIN" -state "$STATE" panel-settings "$@"

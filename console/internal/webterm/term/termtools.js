@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The terminals' tools (the main page's panes and the pop-out window). Beside the View
 // button: a find box for the scrollback, the copy-on-select switch (kept for the browser)
-// and the scrollback as a file. The View menu: the text size (kept per port) and the
-// colours. Built on xterm.js's buffer; nothing is sent to the device.
+// and the scrollback as a file. The View menu: the text size and the line ends (kept per
+// port) and the colours. Built on xterm.js's buffer; nothing is sent to the device.
 "use strict";
 var SLCTerm = (function () {
   var copyKey = "slc.copySelect";
@@ -32,8 +32,34 @@ var SLCTerm = (function () {
     host.style.background = t.background;
   }
 
+  // crlf gives a function that puts an LF after every CR of the device's output (bytes or text), for the
+  // screen only. A CR whose LF is there already gets no second one, also when that comes in the next piece.
+  function crlf() {
+    var after = false; // the last piece ended with a CR, whose LF was put there
+    return function (d) {
+      var text = typeof d === "string", i, c, out = [];
+      for (i = 0; i < d.length; i++) {
+        c = text ? d.charCodeAt(i) : d[i];
+        if (!(c === 10 && after)) out.push(text ? d.charAt(i) : c);
+        after = c === 13;
+        if (after) out.push(text ? "\n" : 10);
+      }
+      return text ? out.join("") : new Uint8Array(out);
+    };
+  }
+
   function attach(o) {
     var term = o.term, sizeKey = "slc.font." + o.n;
+    // The line ends, for a device that sends only one half of them. Kept per port; what is on the
+    // screen already stays as it is, and neither the device nor the port's log sees any of it.
+    var lfKey = "slc.lfcr." + o.n, crKey = "slc.crlf." + o.n, addLF = null, write = term.write;
+    function lineEnds() {
+      term.options.convertEol = localStorage.getItem(lfKey) === "1";
+      if (localStorage.getItem(crKey) !== "1") addLF = null; else if (!addLF) addLF = crlf();
+    }
+    if (write) term.write = function (d, done) { return write.call(term, addLF ? addLF(d) : d, done); };
+    lineEnds();
+    window.addEventListener("slc-lineends", lineEnds);
     colour(term, o.host, o.n);
     function recolour() { colour(term, o.host, o.n); }
     window.addEventListener("slc-termtheme", recolour);
@@ -108,7 +134,10 @@ var SLCTerm = (function () {
       window.dispatchEvent(new Event("slc-copyselect"));
       o.done();
     });
-    function stored(ev) { if (ev.key === copyKey) drawCopy(); }
+    function stored(ev) {
+      if (ev.key === copyKey) drawCopy();
+      if (ev.key === lfKey || ev.key === crKey) lineEnds();
+    }
     window.addEventListener("slc-copyselect", drawCopy);
     window.addEventListener("storage", stored);
     drawCopy();
@@ -144,6 +173,24 @@ var SLCTerm = (function () {
           row.appendChild(b);
         });
         m.appendChild(row);
+        SLCKeys.head(m, "Line ends (this port)");
+        var ends = document.createElement("div");
+        ends.className = "lineends";
+        [["Implicit CR in every LF", lfKey, "For a device whose lines run down the screen like stairs: each new line starts at the left"],
+          ["Implicit LF in every CR", crKey, "For a device whose lines overwrite each other: each goes on a line of its own"]].forEach(function (e) {
+          var l = document.createElement("label"), on = document.createElement("input");
+          on.type = "checkbox";
+          on.checked = localStorage.getItem(e[1]) === "1";
+          on.addEventListener("change", function () {
+            if (on.checked) localStorage.setItem(e[1], "1"); else localStorage.removeItem(e[1]);
+            window.dispatchEvent(new Event("slc-lineends"));
+          });
+          l.appendChild(on);
+          l.appendChild(document.createTextNode(" " + e[0]));
+          l.title = e[2] + ". From now on, on the screen only: nothing changes for the device or the port's log";
+          ends.appendChild(l);
+        });
+        m.appendChild(ends);
         var sel = function (label, key, withSame) {
           SLCKeys.head(m, label);
           var s = document.createElement("select");
@@ -174,6 +221,7 @@ var SLCTerm = (function () {
     function detach() {
       window.removeEventListener("slc-termtheme", recolour);
       window.removeEventListener("slc-copyselect", drawCopy);
+      window.removeEventListener("slc-lineends", lineEnds);
       window.removeEventListener("storage", stored);
       clearTimeout(copyTimer);
     }

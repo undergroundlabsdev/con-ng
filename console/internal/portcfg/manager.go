@@ -444,6 +444,9 @@ func (m *Manager) Set(n int, c Config, by string) error {
 	if m.frozen {
 		return auth.ErrRestored
 	}
+	if m.hubs[n-1].Closed() == hub.ErrConsole {
+		return fmt.Errorf("port %d is the unit's own console: it has its settings again when it is a device port", n)
+	}
 	m.mu.Lock()
 	next := append([]Config(nil), m.cfgs...)
 	m.mu.Unlock()

@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Thu, 31 Dec 2026 00:00:00 +0000
+Subject: [PATCH] mtd: rawnand: marvell: no write unless allowed, no new bad block table
+
+For the Opengear ACM7000, whose flash holds the factory system. The driver would
+make new bad block tables when it cannot read the ones there: it only uses them
+now. And nothing is programmed or erased unless the parameter allow_write is set.
+---
+--- a/drivers/mtd/nand/raw/marvell_nand.c
++++ b/drivers/mtd/nand/raw/marvell_nand.c
+@@ -2178,11 +2178,29 @@ static const struct nand_op_parser marve
+ 		NAND_OP_PARSER_PAT_WAITRDY_ELEM(false)),
+ 	);
+ 
++static bool allow_write;
++module_param(allow_write, bool, 0600);
++MODULE_PARM_DESC(allow_write, "let the flash be programmed and erased (off unless set)");
++
+ static int marvell_nfc_exec_op(struct nand_chip *chip,
+ 			       const struct nand_operation *op,
+ 			       bool check_only)
+ {
+ 	struct marvell_nfc *nfc = to_marvell_nfc(chip->controller);
++	unsigned int i;
++
++	/* Nothing on this chip is programmed or erased unless allow_write is set. */
++	for (i = 0; !allow_write && i < op->ninstrs; i++)
++		if (op->instrs[i].type == NAND_OP_CMD_INSTR)
++			switch (op->instrs[i].ctx.cmd.opcode) {
++			case NAND_CMD_SEQIN:
++			case NAND_CMD_PAGEPROG:
++			case NAND_CMD_CACHEDPROG:
++			case NAND_CMD_ERASE1:
++			case NAND_CMD_ERASE2:
++				pr_warn_once("marvell_nand: write or erase refused\n");
++				return -EROFS;
++			}
+ 
+ 	if (!check_only)
+ 		marvell_nfc_select_target(chip, op->cs);
+@@ -2367,7 +2385,7 @@ static u8 bbt_pattern[] = {'M', 'V', 'B'
+ static u8 bbt_mirror_pattern[] = {'1', 't', 'b', 'B', 'V', 'M' };
+ 
+ static struct nand_bbt_descr bbt_main_descr = {
+-	.options = NAND_BBT_LASTBLOCK | NAND_BBT_CREATE | NAND_BBT_WRITE |
++	.options = NAND_BBT_LASTBLOCK |
+ 		   NAND_BBT_2BIT | NAND_BBT_VERSION,
+ 	.offs =	8,
+ 	.len = 6,
+@@ -2377,7 +2395,7 @@ static struct nand_bbt_descr bbt_main_de
+ };
+ 
+ static struct nand_bbt_descr bbt_mirror_descr = {
+-	.options = NAND_BBT_LASTBLOCK | NAND_BBT_CREATE | NAND_BBT_WRITE |
++	.options = NAND_BBT_LASTBLOCK |
+ 		   NAND_BBT_2BIT | NAND_BBT_VERSION,
+ 	.offs =	8,
+ 	.len = 6,

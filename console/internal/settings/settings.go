@@ -47,6 +47,7 @@ import (
 	"con-ng/console/internal/notice"
 	"con-ng/console/internal/offboxcfg"
 	"con-ng/console/internal/panelcfg"
+	"con-ng/console/internal/port1"
 	"con-ng/console/internal/portcfg"
 	"con-ng/console/internal/portlog"
 	"con-ng/console/internal/recoverycfg"
@@ -76,6 +77,20 @@ func panelRestartOf(manifest []byte) []byte {
 		}
 	}
 	return nil
+}
+
+// port1Line is port 1 as the unit's console (package port1) in the manifest, "true" or "false" after it, for
+// panelRestartLine's reason.
+const port1Line = "port 1 console "
+
+// port1Of is that as a backup's manifest has it; ok: it does.
+func port1Of(manifest []byte) (on, ok bool) {
+	for l := range strings.Lines(string(manifest)) {
+		if v, is := strings.CutPrefix(l, port1Line); is && (v == "true\n" || v == "false\n") {
+			return v == "true\n", true
+		}
+	}
+	return false, false
 }
 
 // switchLine, the switch's key and "true" or "false" are a switch for the unit's mothership in the
@@ -161,6 +176,11 @@ func Backup(dir, host string, now time.Time, w io.Writer) error {
 	if data, err := safefile.ReadAlone(filepath.Join(dir, panelcfg.RestartFile)); err == nil {
 		if on, err := panelcfg.ParseRestart(data); err == nil {
 			man += fmt.Sprintf("%s%t\n", panelRestartLine, on)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, port1.File)); err == nil {
+		if on, err := port1.Load(dir); err == nil {
+			man += fmt.Sprintf("%s%t\n", port1Line, on)
 		}
 	}
 	for _, w := range mpolicy.Switches {
@@ -325,7 +345,7 @@ func Prepare(files map[string][]byte, dir string, ports int, trial string) (map[
 		if err != nil {
 			return nil, err
 		}
-		c, err := netcfg.LoadFor(p, netcfg.SLCOffers)
+		c, err := netcfg.LoadFor(p, netcfg.Offers)
 		if err != nil {
 			return nil, fmt.Errorf("the network settings: %w", err)
 		}

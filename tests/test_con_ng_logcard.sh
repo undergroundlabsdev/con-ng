@@ -312,6 +312,13 @@ run format format
 grep -q '^mke2fs -j -J size=32 -N 65536 -b 4096 -L con-ng-logs -m 0 /dev/sdd$' "$T/calls" || fail "USB format: $(grep mke2fs "$T/calls") $(cat "$T/out")"
 grep -q '/dev/sda' "$T/calls" "$T/out" && fail "USB model: the unit's own card was touched"
 grep -q 'PC-card\|bottom\|top' "$T/out" && fail "USB format: PC-card words: $(cat "$T/out")"
+# What is another board's (test_logcard_acm.sh) is not an SLC's: its sockets, its driver, its smallest drive.
+grep -q '^modprobe sd_mod' "$T/calls" && fail "USB model: sd_mod is in the kernel here, and was asked for"
+run "format U3" format
+[ "$rc" = 2 ] && grep -q 'bottom, top, 0 or 1; on a USB model U1, U2' "$T/out" && ! grep -q '^mke2fs' "$T/calls" || fail "USB format U3 on an SLC: rc $rc, $(cat "$T/out")"
+echo 2048000 > "$u/block/sdd/size"; run format format
+grep -q '^mke2fs .* /dev/sdd$' "$T/calls" || fail "USB format, a drive of 1000 MiB on an SLC: $(cat "$T/out")"
+echo 62537728 > "$u/block/sdd/size"
 # The drive that was named is the one that is made over: one changed, mounted or taken into use
 # while the question waits is not (the kernel gives the next drive the same name).
 slowformat() { # slowformat COMMAND...: run while the question waits, before the answer

@@ -144,11 +144,16 @@ func SaveBy(path string, c Config, write func(path string, data []byte) error) e
 
 // String is c in words, for the activity record and the command.
 func (c Config) String() string {
-	word := func(on bool) string {
-		if on {
-			return "allowed"
-		}
-		return "not allowed"
+	return "factory reset " + Word(c.FactoryReset) + ", reset users " + Word(c.ResetUsers) + ", restart " + Word(c.Restart)
+}
+
+// EraseButton is the same for a unit that has the Erase button in the panel's place: its one setting.
+func (c Config) EraseButton() string { return "Erase button: factory reset " + Word(c.FactoryReset) }
+
+// Word is a setting in words.
+func Word(on bool) string {
+	if on {
+		return "allowed"
 	}
-	return "factory reset " + word(c.FactoryReset) + ", reset users " + word(c.ResetUsers) + ", restart " + word(c.Restart)
+	return "not allowed"
 }

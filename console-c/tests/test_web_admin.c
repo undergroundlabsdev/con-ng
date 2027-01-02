@@ -1338,6 +1338,31 @@ TEST(log_reads_busy)
 	rig_down(&r);
 }
 
+/* A log's day, the listing of days and the activity log, when the reading takes longer than the
+ * backstop: the answer says so, and nothing of a password. */
+TEST(log_reads_late)
+{
+	static const char *const path[] = {"/api/ports/2/logs/2026-12-01?q=show", "/api/ports/2/logs", "/api/audit?q=show"};
+	struct rig r;
+	REQUIRE(rig_go(&r) == 0);
+	make_logs(&r);
+	r.ctx.logs_dir = r.logs;
+	r.ctx.defer_ms = 200;
+	logread_set_hold(r.ctx.reader, gate_hold, NULL);
+	const char *tok = login_as(&r, "admin");
+	for (int i = 0; i < 3; i++) {
+		static struct resp p;
+		ask(&r, "GET", path[i], tok, NULL, NULL, &p);
+		CHECK_INT(p.status, 500);
+		CHECK_STR(body_of(&p), "the log was not read in time: try again in a moment\n");
+	}
+	open_gate();
+	for (int i = 0; i < 2000 && logread_busy(r.ctx.reader) > 0; i++)
+		loop_once(r.l, 2);
+	CHECK_INT(logread_busy(r.ctx.reader), 0);
+	rig_down(&r);
+}
+
 /* web_close with reads in hand (one running, its result not yet given; others waiting): the
  * thread is joined, the calls end without an answer, nothing leaks (ASan). */
 TEST(log_reads_close_in_flight)

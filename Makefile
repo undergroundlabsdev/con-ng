@@ -82,6 +82,7 @@ unit:
 	sh tests/test_x15_handover.sh
 	sh tests/test_x15_bootrec.sh
 	sh tests/test_x15_keyflash.sh
+	sh tests/test_acm_keyflash.sh
 	sh tests/test_x15_jtag.sh
 	sh tests/test_x15_serial.sh
 	sh tests/test_fpga_jam.sh
@@ -104,6 +105,7 @@ unit:
 	sh tests/test_con_help.sh
 	sh tests/test_con_ng_reset.sh
 	sh tests/test_con_ng_logcard.sh
+	sh tests/test_logcard_acm.sh
 	sh tests/test_mothership_release.sh
 	sh tests/test_mothership_install.sh
 	sh tests/test_ssh_gate.sh
@@ -114,6 +116,9 @@ unit:
 	sh tests/test_good_start.sh
 	sh tests/test_con_answers.sh
 	sh tests/test_key_form.sh
+	sh tests/test_key_form_acm.sh
+	sh tests/test_erase_acm.sh
+	sh tests/test_port1_acm.sh
 	sh tests/test_con_power.sh
 	sh tests/test_con_hold.sh
 	sh tests/test_s50sshd.sh
@@ -485,6 +490,27 @@ opengear-build:
 	 done
 	$(OG_BR_MAKE)
 	@$(call kept_note,$(OG_OUT))
+
+# The Opengear ACM7004-2 (con_ng_acm7000_defconfig): the SLC's software on another board. Its output
+# is $(ROOT)/out-NAME-acm for the tree src-NAME, with images/acm7000-ram.img, for a start from RAM.
+ACM_OUT := $(ROOT)/out-$(if $(TREE),$(TREE)-)acm
+ACM_BR_MAKE = env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL $(MAKE) -C $(BR) O=$(ACM_OUT) \
+	BR2_EXTERNAL=$(CURDIR)/br-external BR2_DL_DIR=$(DL)
+ACM_GUARD = CON_NG_BOARD=opengear-acm7000 CON_NG_DEFCONFIG=con_ng_acm7000_defconfig tools/build-guard.sh
+
+.PHONY: acm7000-build
+acm7000-build:
+	@case "$$TMPDIR" in $(ROOT)/*) ;; *) echo "TMPDIR must be under $(ROOT) (it is '$$TMPDIR')" >&2; exit 1 ;; esac
+	$(check_disk)
+	@state=$$($(ACM_GUARD) $(ACM_OUT)) || exit 1; \
+	 echo "build inputs: $$state; deployed commit: $$(cat .deployed-commit 2>/dev/null || echo none)"; \
+	 if [ "$$state" = kernel-changed ]; then $(ACM_BR_MAKE) linux-dirclean; fi
+	$(ACM_BR_MAKE) con_ng_acm7000_defconfig
+	@$(ACM_GUARD) --record $(ACM_OUT)
+	@for p in con-ng-console con-ng-pam; do \
+	   if ls -d $(ACM_OUT)/build/$$p-* > /dev/null 2>&1; then $(ACM_BR_MAKE) $$p-rebuild || exit 1; fi; \
+	 done
+	$(ACM_BR_MAKE)
 
 # The console service in C (console-c/): its tests here, with AddressSanitizer and UBSan.
 # The image builds it with package/con-ng-console-c.

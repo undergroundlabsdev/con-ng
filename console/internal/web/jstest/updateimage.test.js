@@ -63,6 +63,36 @@ test("fwFile: what is refused before it is sent", () => {
   assert.equal(L.fwFile(10, []), "", "not read here: the unit says it");
 });
 
+// An ACM7000: two volumes of its flash, an image written to the one that does not run.
+const acm = { busy: "", booted: "flash", confirmed: true, flash: "con-ng", flash_version: "con-ng 1", refuse: "", volume: 3, target: 5, next: 3,
+  ready: { version: "con-ng 2", sha256: "ab".repeat(32), size: 7333048, where: "flash" } };
+const acmBut = (o) => Object.assign({}, acm, o);
+
+test("the two volumes of an ACM7000", () => {
+  assert.equal(L.fwState(acm), "Running con-ng 1 from volume 3 of the flash.");
+  assert.equal(L.fwState(acmBut({ next: 5 })), "Running con-ng 1 from volume 3 of the flash. The next start runs volume 5.");
+  assert.equal(L.fwState(acmBut({ next: 2 })), "Running con-ng 1 from volume 3 of the flash. The next start runs Opengear's own system.");
+  assert.equal(L.fwState(acmBut({ refuse: "this start is not confirmed yet" })), "Running con-ng 1 from volume 3 of the flash. Not to be written now: this start is not confirmed yet.");
+  assert.match(L.fwDrive(acm), /written to volume 5.*is the way back/);
+  assert.match(L.fwReady(acm), /^Written to volume 5 and compared: con-ng 2, 7\.0 MiB, SHA-256 (ab){32}$/);
+  assert.match(L.fwNote(acmBut({ busy: "check" })), /writes it to volume 5/);
+  assert.match(L.fwNote(acmBut({ busy: "restart" })), /restart/);
+  const t = L.fwConfirm(acm, false, []);
+  assert.match(t, /^Restart into con-ng 2 in volume 5\?[^]*Nobody is on a port now\.[^]*back to volume 3 by itself after three starts\.$/);
+  assert.match(L.fwConfirm(acmBut({ ready: null }), false, []), /^Restart into the system that was there before in volume 5\?/);
+  [L.fwState(acm), L.fwDrive(acm), L.fwReady(acm), t].forEach(function (x) { assert.doesNotMatch(x, /drive|recovery|bank/); });
+  const head = [0x45, 0x3d, 0xcd, 0x28];
+  assert.equal(L.fwFile(36000000, head, true), "");
+  assert.match(L.fwFile(36000001, head, true), /too big/);
+  assert.match(L.fwFile(7e6, [0, 1, 2, 3], true), /acm7000-flash\.img/);
+});
+
+test("updateFrom: what a dropped update leaves in an ACM7000's volume", () => {
+  const m = { id: "1", label: "2.0", by: "mary", state: "dropped", bank: 5, parts: [{ kind: "image", sha256: "ab" }] };
+  assert.match(L.updateFrom(m).text, /Volume 5 may hold its image still/);
+  assert.doesNotMatch(L.updateFrom(Object.assign({}, m, { bank: undefined })).text, /may hold/, "the IM4248's");
+});
+
 test("powerConfirm, powerNote: who is on the ports, what does not come back", () => {
   const ports = [{ n: 1, kind: "serial", attached: [{ user: "bob", via: "ssh" }] }];
   assert.match(L.powerConfirm({ name: "unit-7" }, "restart", ports), /^Restart unit-7\?[^]*On the ports now: 1: bob \(ssh\)\.$/);

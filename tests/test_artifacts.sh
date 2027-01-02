@@ -18,6 +18,8 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 images=$out/images
 target=$out/target
 ext=$repo/br-external
+# The ACM7004-2's output has checks of its own.
+if [ -e "$images/acm7000-flash.img" ]; then exec sh "$repo/tests/test_artifacts_acm.sh" "$out"; fi
 . "$repo/versions.env"
 
 MAX_UIMAGE=16777216      # a kernel partition (3 or 6) of the card's layout of 2026-12-04: 32768 sectors
@@ -866,6 +868,7 @@ cat "$out"/build/busybox-*/.config 2>/dev/null | grep -qx 'CONFIG_LOGIN_SESSION_
 # BusyBox has the clock nobody sets (udhcpd's leases), and the log daemons' stop holds for one that died.
 cat "$out"/build/busybox-*/.config 2>/dev/null | grep -qx 'CONFIG_MONOTONIC_SYSCALL=y' ||
     a35="$a35 BusyBox was built without MONOTONIC_SYSCALL;"
+[ ! -e "$target/etc/init.d/S01seedrng" ] || a35="$a35 S01seedrng is there: its folder is read-only;"
 for f in S01syslogd S02klogd; do
     [ "$(grep -c 'rm -f "$PIDFILE"' "$target/etc/init.d/$f" 2>/dev/null)" = 2 ] || a35="$a35 $f stop leaves the pid file of one that has died (logger-stop.sh);"
 done
@@ -1371,7 +1374,7 @@ grep -qsxF 'BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_CON_NG_PATH)/
 for p in "$ext"/board/con-ng/patches/linux/*.patch; do
     case "${p##*/}" in
     0001-net-amd-allow-MIPS_AU1X00_ENET-without-PCI.patch | 0002-MIPS-Alchemy-add-the-Lantronix-X15-board.patch | \
-        0003-USB-serial-close-waits-a-second.patch) ;;
+        0003-USB-serial-close-waits-a-second.patch | 0004-pcmcia-yenta-second-slot-not-mapped-yet.patch) ;;
     *) a54="$a54 kernel patch ${p##*/} is not one of the SLC's;" ;;
     esac
 done

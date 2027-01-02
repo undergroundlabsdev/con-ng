@@ -66,6 +66,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"con-ng/console/internal/board"
+	"con-ng/console/internal/boardtemp"
 	"con-ng/console/internal/logq"
 	"con-ng/console/internal/mship/link"
 	"con-ng/console/internal/mship/uplink"
@@ -344,14 +346,10 @@ func readInt(root, path string) int {
 	return n
 }
 
-// bank is the bank the unit started: x15.bank=1 on the kernel's command line, else 2.
+// bank is the bank the unit started, or the volume (3 or 5) of an ACM7000's flash; 0 in RAM there.
 func bank(root string) int {
-	for _, w := range strings.Fields(readTrim(root, "proc/cmdline")) {
-		if w == "x15.bank=1" {
-			return 1
-		}
-	}
-	return 2
+	_, n := board.Running(root)
+	return n
 }
 
 // fpgaRevision is the FPGA's revision from the loader's last line (S60fpga keeps it in
@@ -389,6 +387,9 @@ func unitInfo(root string) link.Unit {
 	if u.Ports > 0 {
 		u.Model = "SLC" + strconv.Itoa(u.Ports)
 	}
+	if b, ok := board.Read(root); ok {
+		u.Model, u.Ports = b.Model, b.Ports
+	}
 	if v, _, _ := strings.Cut(readTrim(root, "etc/con-ng-root"), "\n"); v != "" {
 		u.Version = v
 	}
@@ -414,7 +415,7 @@ func mountState(root, dir string) string {
 }
 
 // healthInfo is the unit's health report: uptime, available memory, the board's
-// temperature (the first hwmon sensor that reads), the state and log cards, the bank.
+// temperature, the state and log cards, the bank.
 func healthInfo(root string) link.Health {
 	h := link.Health{
 		Card:    mountState(root, "/var/lib/con-ng"),
@@ -431,17 +432,8 @@ func healthInfo(root string) link.Health {
 			h.MemAvailableKB, _ = strconv.ParseInt(f[1], 10, 64)
 		}
 	}
-	hw, _ := filepath.Glob(filepath.Join(root, "sys/class/hwmon/hwmon*/temp1_input"))
-	for _, p := range hw {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		if m, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
-			t := float64(m) / 1000
-			h.TempC = &t
-			break
-		}
+	if t, ok := boardtemp.Read(root); ok {
+		h.TempC = &t
 	}
 	return h
 }

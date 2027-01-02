@@ -41,6 +41,24 @@ type Store struct {
 	Dir string
 }
 
+// Absent says why the store is not there, for a person; "" if its card is not there either. said is the file
+// where console-sync keeps what it last logged about the store ($RUN/recovery.said).
+func (s Store) Absent(said string) string {
+	card := filepath.Dir(filepath.Dir(s.Dir))
+	if fi, err := os.Stat(filepath.Join(card, "con-ng-logs")); err != nil || !fi.IsDir() {
+		return ""
+	}
+	if b, err := os.ReadFile(said); err == nil && len(b) < 1000 {
+		if why := strings.TrimSpace(string(b)); why != "" {
+			return why
+		}
+	}
+	return "the store is made a few seconds after it is turned on"
+}
+
+// SaidFile is that file on a unit.
+const SaidFile = "/run/con-ng/recovery.said"
+
 // Uploader takes a new file's content. Nothing shows under the file's name until Commit;
 // after a failed Write the caller calls Abort.
 type Uploader interface {

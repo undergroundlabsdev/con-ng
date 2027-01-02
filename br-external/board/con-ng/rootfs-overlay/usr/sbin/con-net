@@ -18,7 +18,7 @@
 #   con-net lldp|cdp eth0|eth1 on|off              send the unit's name, model, address and port there (off unless set)
 #   con-net send-version on|off                    and its exact software version (off unless set)
 #   con-net dns IP...|off                          DNS servers when no socket uses DHCP
-#   con-net ntp SERVER...|off                      time servers (off: those DHCP offers)
+#   con-net ntp SERVER...|off                      time servers (off: DHCP's, else 0, 1, 2.pool.ntp.org)
 #   con-net syslog SERVER[:PORT]|off               where the log and its alerts are sent too
 #   con-net hostname NAME
 #   con-net rollback MINUTES                       how long a change waits to be confirmed: 2, 4, 6, 8 or 10

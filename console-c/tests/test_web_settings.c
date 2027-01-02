@@ -444,6 +444,7 @@ TEST(restore_gone_cancelled)
 	static struct resp p;
 	take_apart(&p, &b.got, b.eof);
 	CHECK_INT(p.status, 500);
+	CHECK_STR(tapi_body(&p), "the restore did not answer in time, and it is not known whether it was done: look again in a minute\n");
 	CHECK_INT(logread_busy(r.ctx.reader), 1);
 	cli_close(&b);
 	CHECK(write(gate[1], "b", 1) == 1);
@@ -457,6 +458,30 @@ TEST(restore_gone_cancelled)
 	run_for(&r, 1200);
 	CHECK_INT(restarts, 0);
 	free(gz);
+	logread_set_hold(r.ctx.reader, NULL, NULL);
+	tapi_down(&r);
+}
+
+/* A backup that takes longer than the backstop says so: it has nothing to do with a password. */
+TEST(backup_late)
+{
+	struct tapi r;
+	REQUIRE(up(&r) == 0);
+	REQUIRE(pipe(gate) == 0);
+	r.ctx.defer_ms = 300;
+	logread_set_hold(r.ctx.reader, hold, NULL);
+	struct cli b;
+	request(&r, &b, "GET", "/api/settings/backup", "", 0);
+	CLI_UNTIL(&r.w, &b, b.eof);
+	static struct resp p;
+	take_apart(&p, &b.got, b.eof);
+	CHECK_INT(p.status, 500);
+	CHECK_STR(tapi_body(&p), "the backup was not made in time: try again in a moment\n");
+	cli_close(&b);
+	CHECK(write(gate[1], "b", 1) == 1);
+	for (int i = 0; i < 2000 && logread_busy(r.ctx.reader) > 0; i++)
+		loop_once(r.l, 2);
+	CHECK_INT(logread_busy(r.ctx.reader), 0);
 	logread_set_hold(r.ctx.reader, NULL, NULL);
 	tapi_down(&r);
 }

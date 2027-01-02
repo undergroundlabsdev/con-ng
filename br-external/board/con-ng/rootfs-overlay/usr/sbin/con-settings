@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
 # The console service's settings (users, ports, network, login notice, web certificate),
-# kept on the log card, as root on the unit (an administrator: doas con-settings ...):
+# kept on the log card, as root on the unit (an administrator: doas con-settings ...).
+# (On an ACM7004-2 the log card is a USB drive, the log drive: con-logcard.)
 #
 #   con-settings list              the copies on the log card, newest first. console-sync
 #                                  makes one whenever the settings change (the newest 20 kept)
@@ -25,6 +26,7 @@ BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
 STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
 CARD=${CON_NG_CARD_MNT:-/mnt}
 D=$CARD/con-ng-settings
+BOARD=${CON_NG_BOARD:-/etc/con-ng-board} # a board that is not an SLC: a USB drive is its log card
 usage() { echo "usage: con-settings list | backup | [-y] restore FILE [systems-settings] [systems-rights] [usb-settings] [usb-rights]" >&2; exit 2; }
 yes=no
 for a; do # -y in any place
@@ -33,7 +35,7 @@ for a; do # -y in any place
 done
 card() {
     mountpoint -q "$CARD" 2> /dev/null && [ -d "$CARD/con-ng-logs" ] ||
-        { echo "no log card is mounted (con-logcard status)"; exit 1; }
+        { echo "no log $(if [ -r "$BOARD" ]; then echo drive; else echo card; fi) is mounted (con-logcard status)"; exit 1; }
     [ -L "$D" ] && { echo "$D is a link: not used"; exit 1; }
 }
 case "${1:-}" in

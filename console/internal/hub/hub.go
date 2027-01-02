@@ -37,6 +37,7 @@ var (
 	ErrFull    = fmt.Errorf("the port already has %d people attached", MaxClients)
 	ErrNotOpen = errors.New("the port is not open")
 	ErrOff     = errors.New("this port is turned off")
+	ErrConsole = errors.New("this port is the unit's own console, not a device port")
 	// ErrDisconnected: someone who manages the port ended the session; ErrIdle: nothing
 	// was typed in it for the port's idle time.
 	ErrDisconnected = errors.New("disconnected")
@@ -111,6 +112,7 @@ type Hub struct {
 	clients  []*Client
 	settings port.Settings // the line settings, given to the port at every open
 	off      bool          // turned off: not opened, nobody may attach
+	console  bool          // the unit's own console: off for good (BeConsole)
 	wake     chan struct{} // told when the port is turned on again
 	bytesIn  uint64        // from the device, since start; the scrollback is the last of them
 	pos      atomic.Uint64 // bytesIn, for who has not the lock (Pos)
@@ -462,6 +464,34 @@ func (h *Hub) isProbing() bool {
 	return h.probing
 }
 
+// ConsoleState is the state of a port that is the unit's own console.
+const ConsoleState = "the unit's own console"
+
+// BeConsole makes the port the unit's own console, for good: it is never opened, whatever its settings
+// say, and nobody attaches. Call it before Run.
+func (h *Hub) BeConsole() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.console, h.off, h.state = true, true, ConsoleState
+}
+
+// Closed is why nobody can have the port: ErrOff, ErrConsole, or nil.
+func (h *Hub) Closed() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.closed()
+}
+
+func (h *Hub) closed() error {
+	switch {
+	case h.console:
+		return ErrConsole
+	case h.off:
+		return ErrOff
+	}
+	return nil
+}
+
 func (h *Hub) isOff() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -522,6 +552,7 @@ func (h *Hub) configure(s port.Settings, off bool, notice string, must bool) err
 		}
 	}
 	h.mu.Lock()
+	off = off || h.console
 	p, wasOff := h.port, h.off
 	h.settings, h.off = s, off
 	if off && !wasOff {
@@ -564,6 +595,7 @@ func (h *Hub) configure(s port.Settings, off bool, notice string, must bool) err
 type Info struct {
 	State    string
 	Off      bool
+	Console  bool // it is the unit's own console (and Off)
 	Settings port.Settings
 	CTS, DSR bool
 	Attached []Presence
@@ -577,7 +609,7 @@ func (h *Hub) Info() Info {
 	cts, dsr := h.Lines()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	i := Info{State: h.state, Off: h.off, Settings: h.settings, CTS: cts, DSR: dsr,
+	i := Info{State: h.state, Off: h.off, Console: h.console, Settings: h.settings, CTS: cts, DSR: dsr,
 		BytesIn: h.bytesIn, BytesOut: h.bytesOut, LastIn: h.lastIn, Attached: make([]Presence, len(h.clients))}
 	now := h.now()
 	for k, c := range h.clients {
@@ -675,8 +707,8 @@ func (h *Hub) deliver(data []byte, keep bool) {
 func (h *Hub) Attach(user, via string) (*Client, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.off {
-		return nil, ErrOff
+	if err := h.closed(); err != nil {
+		return nil, err
 	}
 	if len(h.clients) >= MaxClients {
 		return nil, ErrFull
@@ -823,6 +855,10 @@ type Probe struct {
 func (h *Hub) FindSpeed(ctx context.Context, rates []int, wait time.Duration, by string) (best int, probes []Probe, err error) {
 	h.mu.Lock()
 	p := h.port
+	if h.console {
+		h.mu.Unlock()
+		return 0, nil, ErrConsole
+	}
 	if p == nil {
 		h.mu.Unlock()
 		return 0, nil, ErrNotOpen
@@ -1052,6 +1088,9 @@ func (h *Hub) signal(a Ask, ready func(port.Port) bool, send func(port.Port) err
 	}
 	p := h.current()
 	if p == nil {
+		if err := h.Closed(); err == ErrConsole {
+			return err
+		}
 		return ErrNotOpen
 	}
 	t := time.NewTimer(breakWait)

@@ -830,6 +830,38 @@ TEST(refused_login_held)
 	down(&e);
 }
 
+/* Go's TestHungUpAfterThePasswordHeld: a system that hangs up once it has the password is held as
+ * after a refused login; one lost before that, or once the login was done, is not. */
+TEST(hung_up_after_the_password_held)
+{
+#define DROPPED "the login was refused, or the connection was lost just after the password was given"
+	static const char *const host[] = {"hangup.test", "toomany.test", "lostearly.test", "lostlater.test"};
+	struct env e = {0};
+	up(&e);
+	for (int i = 0; i < 4; i++) {
+		const int n = 101 + i;
+		const bool held = i < 2;
+		define(&e, n, host[i], "expired");
+		struct person a = attach(&e, n, "alice", "web");
+		SEES(&e, &a, held ? "[connection closed: " DROPPED "]" : "[connection closed: the connection was lost]");
+		WAIT(&e, sysmgr_open(e.m) == 0);
+		CHECK_INT(is_held(&e, n), held);
+		ahead_ms += 3600 * 1000; /* no delay after a failure stands in the way */
+		run_for(&e, 40);
+		types(&a, "\n");
+		if (held) {
+			SEES(&e, &a, "\r\n[" DROPPED ": an administrator tests the connection in Settings › Systems]\r\n");
+			run_for(&e, 60);
+			CHECK_INT(starts_of(&e, host[i]), 1);
+		} else {
+			WAIT(&e, starts_of(&e, host[i]) == 2 && sysmgr_open(e.m) == 0);
+			CHECK(!is_held(&e, n));
+		}
+		leave(&a);
+	}
+	down(&e);
+}
+
 TEST(failure_backoff)
 {
 	static const int delay[] = {5, 15, 60, 300, 300};
@@ -965,6 +997,10 @@ TEST(login_test)
 	CHECK(!key_changed(&e, 101) && !key_changed(&e, 102) && key_changed(&e, 103) && key_changed(&e, 104));
 	CHECK(audited(&e, "-: system NET-A: the SSH client said: netops@refuse.test: Permission denied (password).\n"));
 	CHECK(!audited(&e, "opened by") && !audited(&e, "connection closed"));
+	define(&e, 108, "hangup.test", "pw");
+	r = test_login(&e, 108);
+	CHECK_STR(r.reason, "the system refused the login, or the connection was lost just after the password was given");
+	CHECK(is_held(&e, 108));
 	/* one that works lets the hold go; the asker who leaves has it ended */
 	put(path_in(e.bin, "refuse-now"), "", 0, 0600);
 	define(&e, 107, "flaky.test", "pw");

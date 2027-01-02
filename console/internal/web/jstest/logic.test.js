@@ -84,6 +84,7 @@ test("tileTitle: says the state, the line, who and when", () => {
   assert.match(t, /bob \(ssh\), amy \(web\)/);
   assert.match(t, /1 min ago/);
   assert.match(L.tileTitle(port({ off: true, state: "off" })), /turned off/);
+  assert.match(L.tileTitle(port({ off: true, console: true, state: "the unit's own console" })), /\nthe unit's own console\n/);
   assert.match(L.tileTitle(port({})), /nobody/);
 });
 
@@ -729,9 +730,9 @@ test("net-form template: the extensions carry data-needs, so a unit without them
   }
 });
 
-test("net-form template: the default time server is named only where the unit has one (ntp-default)", () => {
+test("net-form template: the default time servers are named, on every unit", () => {
   const html = require("fs").readFileSync(__dirname + "/../templates/console.html", "utf8");
-  assert.ok(html.includes('None: those DHCP offers<span data-needs="ntp-default">, else pool.ntp.org</span>.</p>'));
+  assert.ok(html.includes('None: those DHCP offers, else 0, 1 and 2.pool.ntp.org.</p>'));
 });
 
 // A defined system (kind "system") has no break: its Keys menu has neither the break nor

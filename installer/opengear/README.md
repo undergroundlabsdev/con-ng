@@ -32,6 +32,10 @@ The boot loader and the block with the unit's network (MAC) addresses are never 
 - Something thin to press the **Erase** button with.
 - An SSH client and about 20 MB of room on the PC.
 
+**Where the commands go:** the line above each says *on your PC*, *on the unit* or *at the unit's boot loader*. Those for your PC are the same on
+Linux, Mac and Windows unless a system is named. On Windows use the **Command Prompt, not PowerShell**, which can damage an image.
+[Where to type the commands](../../docs/commands-on-your-pc.md) has more, a serial terminal for each system among it.
+
 The boot loader is from 2012 and its TFTP is easily upset. A con-ng SLC's recovery store served it well. With
 `tftpd-hpa` on Linux these options were needed:
 
@@ -45,7 +49,7 @@ The example addresses below are 192.0.2.10 for the unit and 192.0.2.1 for the TF
 2. **Hold the Erase button, and switch the unit on.** Keep holding until the console shows the boot loader.
 3. It counts down 2 seconds. **Press Ctrl-C in that time.** The prompt `boot >` appears. (Without Ctrl-C it asks
    a DHCP server for an address and the file `image.bin`. That did not work in our tests.)
-4. Type, with your own addresses:
+4. **At the unit's boot loader** (the serial console), type, with your own addresses:
 
        setenv ipaddr 192.0.2.10
        setenv netmask 255.255.255.0
@@ -54,7 +58,7 @@ The example addresses below are 192.0.2.10 for the unit and 192.0.2.1 for the TF
 
    If the server is on another network, also `setenv gatewayip ADDRESS`. These settings are for this start only:
    do not type `saveenv`.
-5. When the transfer is complete:
+5. When the transfer is complete, still at the boot loader:
 
        gofsk 0x400000
 
@@ -70,9 +74,9 @@ If the transfer stops or times out, start again from step 1. Nothing has been ch
 eth0 has the fixed address 192.168.0.1/24, and asks for one by DHCP too. The easiest way in is a PC
 with the address 192.168.0.2/24 on eth0's network.
 
-1. Open `https://192.168.0.1/`. The browser warns about the certificate: the unit made it itself.
+1. **On your PC**, in the browser: open `https://192.168.0.1/`. The browser warns about the certificate: the unit made it itself.
 2. Log in as `root` with the password `default`, and choose a new password.
-3. A few seconds later `ssh root@192.168.0.1` takes the new password.
+3. A few seconds later `ssh root@192.168.0.1`, **on your PC**, takes the new password.
 
 Look at the ports in the web UI and see that they work. You are still running from memory: switching off brings the
 factory system back.
@@ -84,32 +88,36 @@ factory system back.
 Do it before anything else is written to the unit, `con-key create` (the master key) included: a copy with con-ng's
 own data in it is refused when you want to go back.
 
-First look at the parts of the flash, on the unit:
+First look at the parts of the flash. **On your PC** (it runs the command on the unit):
 
     ssh root@192.168.0.1 cat /proc/mtd
 
 It must list six, `mtd0` to `mtd5`: `u-boot`, `boot-config`, `con-ng-settings`, `con-ng-image`, `con-ng-key` and
 `con-ng-bootrec`. (An `image.bin` made before the master key was added has only the first four; use a newer one.)
 
-On the PC (Linux, macOS, or another system with a Unix shell):
+**On your PC (Linux, Mac or Windows).** In the Command Prompt on Windows; PowerShell would spoil the file:
 
-    ssh root@192.168.0.1 'cat /dev/mtd[0-5]ro; head -c 65536 /dev/zero' > stock.bin
+    ssh root@192.168.0.1 "cat /dev/mtd[0-5]ro; head -c 65536 /dev/zero" > stock.bin
 
 This reads the six parts one after the other, which is the whole flash, and changes nothing. The zeros at the end stand for the last piece of the chip, which
-is not used. Then check it:
+is not used. Then read it a second time, and compare:
 
-    wc -c stock.bin                  # must say 16711680
-    sha256sum stock.bin              # note it
-    ssh root@192.168.0.1 'cat /dev/mtd[0-5]ro; head -c 65536 /dev/zero' | sha256sum
+    ssh root@192.168.0.1 "cat /dev/mtd[0-5]ro; head -c 65536 /dev/zero" > stock2.bin
 
-The two sums must be the same. Then:
+| | the size: must be 16711680 | the sums: note them |
+|---|---|---|
+| **Linux** | `wc -c stock.bin` | `sha256sum stock.bin stock2.bin` |
+| **Mac** | `wc -c stock.bin` | `shasum -a 256 stock.bin stock2.bin` |
+| **Windows** | `dir stock.bin` | `certutil -hashfile stock.bin SHA256`, and the same for `stock2.bin` |
+
+The two sums must be the same. Then delete `stock2.bin`, and:
 
 - **Keep the file safe, in two places.** It fits only this unit: con-ng refuses to write another unit's copy.
 - **Keep it private.** It holds the factory system's configuration, with its passwords and keys.
 
 ## 4. Install
 
-As `root`, over SSH or at the serial console:
+**On the unit**, as `root`, over SSH or at the serial console:
 
     con-flash status
     con-flash install
@@ -120,7 +128,7 @@ As `root`, over SSH or at the serial console:
 - It takes a few minutes (about 3 on our unit), and reads back and compares everything it writes.
 - **Do not cut the power until it says `Done`.** If a write fails, do not restart: run the command again.
 
-Then:
+Then, still on the unit:
 
     con-power restart
 
@@ -129,7 +137,7 @@ con-ng starts: that is the factory boot loader's setting.
 
 ## 5. Prepare the internal USB drive
 
-As `root`:
+**On the unit**, as `root`:
 
     con-usb status
     con-usb prepare
@@ -147,7 +155,7 @@ section 9.3).
 
 - **The boot loader's network recovery always remains**: do section 1 again, then `con-flash install`. This also helps after
   a power cut in the middle of a write.
-- **If the settings stop the start**: at `boot >`, before `gofsk`, type
+- **If the settings stop the start**: **at the unit's boot loader** (`boot >`), before `gofsk`, type
 
       setenv bootargs console=ttyAM0,115200 mem=48M con-ng.settings=ram
 
@@ -160,15 +168,15 @@ section 9.3).
 
 You need `stock.bin` from section 3, of this same unit.
 
-1. Copy it to a USB stick with a FAT filesystem. **Do not name it `image.bin`**: the boot loader starts a file of that name.
-2. Put the stick in one of the unit's USB sockets. As `root`, find its name and mount it:
+1. **On your PC**, copy it to a USB stick with a FAT filesystem. **Do not name it `image.bin`**: the boot loader starts a file of that name.
+2. Put the stick in one of the unit's USB sockets. **On the unit**, as `root`, find its name and mount it:
 
        cat /proc/partitions
        mkdir -p /tmp/stick
        mount -o ro /dev/sdX1 /tmp/stick
 
    `sdX1` stands for the stick's partition. The internal drive is there too: tell them apart by size.
-3. Write it back:
+3. Write it back, **on the unit**:
 
        con-flash restore-stock /tmp/stick/stock.bin
 

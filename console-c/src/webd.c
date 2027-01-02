@@ -780,7 +780,7 @@ static void on_timer(struct loop *l, void *arg)
 		c->st = C_CALL;
 		c->deferred = false;
 		web_text(&c->call, 500,
-			 c->call.late != NULL ? c->call.late : "the password check did not finish");
+			 c->call.late != NULL ? c->call.late : "the unit did not finish this in time: look again in a minute");
 		return;
 	}
 	conn_free(c);

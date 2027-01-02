@@ -14,6 +14,7 @@ var SLC = (function () {
       var some = p.screen.open.length > 0;
       return { glyph: some ? "●" : "○", cls: some ? "up" : "idle", text: !p.screen.sec ? "nothing accepted yet" : some ? "open" : "not open" };
     }
+    if (p.console) return { glyph: "⁄", cls: "off", text: p.state }; // the unit's own console
     if (p.off) return { glyph: "⁄", cls: "off", text: "turned off" };
     // A system held after a refused login (p.refused, when): nothing is tried until an
     // administrator's test works, or its credentials or address change.
@@ -388,19 +389,22 @@ var SLC = (function () {
   // Port logs that are off, or wait for the card's check, are said where the unit says so, and
   // the power supplies where it can tell them, and the UPS where one is followed. What cannot wait
   // comes first: the line is cut where the window is narrow.
+  // logStore is what the port logs are kept on: an ACM7004-2 has a USB drive in the log card's place.
+  function logStore(has) { return has("log-drive") ? "log drive" : "log card"; }
   function statusParts(data, has) {
     var parts = [], ups = data.ups || {};
     if (ups.down && ups.down.phase) parts.push(ups.down.phase === "wait" ? "SAFE SHUTDOWN in " + ups.down.left + " s" : "SHUTTING DOWN");
     if (ups.text) parts.push("UPS: " + ups.text);
     if (data.supplies && data.supplies.text) parts.push(data.supplies.text);
     if (has("logcard") && !data.logcard && data.logs === "off") parts.push("port logs off");
-    if (has("logcard") && !data.logcard && data.logs === "checking") parts.push("log card being checked");
+    if (has("logcard") && !data.logcard && data.logs === "checking") parts.push(logStore(has) + " being checked");
     if (has("notes") && data.notes) parts = parts.concat(data.notes);
-    if (has("bank")) parts.push("bank " + data.bank);
+    // (an ACM7000 has volumes of its flash for banks; 0: it runs from RAM)
+    if (has("bank") && data.volume !== 0) parts.push(data.volume ? "volume " + data.volume : "bank " + data.bank);
     if (data.uptime) parts.push("up " + data.uptime);
     if (has("temperature") && typeof data.temp_c === "number") parts.push(Math.round(data.temp_c) + " °C");
     if (typeof data.mem_used_pct === "number") parts.push("mem " + data.mem_used_pct + "%");
-    if (has("logcard") && data.logcard) parts.push("log card " + data.logcard.free_pct + "% free");
+    if (has("logcard") && data.logcard) parts.push(logStore(has) + " " + data.logcard.free_pct + "% free");
     return parts;
   }
   // shutdownText is the banner's text while the UPS's low battery shuts the unit down ("": it does not),
@@ -542,7 +546,7 @@ var SLC = (function () {
   }
   // noStorageText is the port log panel's note for a unit with nowhere to keep logs.
   function noStorageText(has) {
-    return has("logcard") ? "This unit has no log storage yet: the logs will be kept on the log card once it is in use." :
+    return has("logcard") ? "This unit has no log storage yet: the logs will be kept on the " + logStore(has) + " once it is in use." :
       "The unit has no log storage: the logs are not kept.";
   }
   // --- The alert snapshots (internal/snapshot). Their name and the tab's are here only. ---
@@ -563,7 +567,7 @@ var SLC = (function () {
   }
   function snapshotState(s, has) {
     var t = s.count + " kept " + (s.where === "memory" ? "in memory only: a restart loses them. " :
-      (has("logcard") ? "on the log card: " : "on the internal USB drive: ")) + formatBytes(s.bytes) + " of " + formatBytes(s.most) + " at most.";
+      (has("logcard") ? "on the " + logStore(has) + ": " : "on the internal USB drive: ")) + formatBytes(s.bytes) + " of " + formatBytes(s.most) + " at most.";
     if (s.reading) t += " Those on the storage are still being read.";
     if (s.slow) t += " The storage does not answer.";
     return t;
@@ -754,8 +758,15 @@ var SLC = (function () {
 
   // The Update tab of a unit whose flash holds one image (the Opengear), from
   // GET /api/update/image: what runs, what is on the internal USB drive, a flash in doubt,
-  // the image that is ready, what is under way.
+  // the image that is ready, what is under way. v.target: the unit has two volumes of its flash for
+  // con-ng (the ACM7000), and an image is written to that one, the one that does not run.
   function fwState(v) {
+    if (v.target) {
+      var t = "Running " + shortVersion(v.flash_version || "an unknown version") + " from volume " + v.volume + " of the flash.";
+      if (v.next === 2) t += " The next start runs Opengear's own system.";
+      else if (v.next && v.next !== v.volume) t += " The next start runs volume " + v.next + ".";
+      return t + notNow(v);
+    }
     if (!v.booted) return v.looking ? "Looking at what the unit holds..." : "What the unit holds is not known.";
     var holds = v.flash === "none" ? "no image" : v.flash_version || "an image that is not con-ng's";
     if (fwDoubt(v)) return "Running from memory" + (v.booted === "second" ? " (started from the internal USB drive)" : "") + ". The flash holds no whole image now.";
@@ -767,6 +778,7 @@ var SLC = (function () {
   function notNow(v) { return v.refuse ? " Not to be written now: " + v.refuse + "." : ""; }
   function fwDrive(v) {
     if (!v.booted) return "";
+    if (v.target) return "An image is written to volume " + v.target + ", in the place of what is there. The one that runs stays, and is the way back.";
     if (!v.drive) return "The internal USB drive is not prepared (con-usb prepare, as root): there is no second image, so no way back to the present one but the network recovery, no trial, and no update unless an administrator allows it on the command line (con-flash no-way-back). An image is kept in RAM, if there is room, for 15 minutes.";
     return "On the internal USB drive: " + (v.second ? "the second image, " + v.second : "no second image yet") + (v.previous ? ", and the one before, " + v.previous : "") + ". The present image is kept there when another is sent, once its start is confirmed.";
   }
@@ -775,24 +787,27 @@ var SLC = (function () {
   }
   function fwReady(v) {
     if (!v.ready) return "";
-    return "Ready: " + (v.ready.version || "an image") + ", " + formatBytes(v.ready.size) + ", SHA-256 " + v.ready.sha256 + (v.ready.where !== "ram" ? "" : v.flash === "unsure" ? " (in RAM, until it is written)" : " (in RAM, for 15 minutes)");
+    return (v.target ? "Written to volume " + v.target + " and compared: " : "Ready: ") + (v.ready.version || "an image") + ", " + formatBytes(v.ready.size) + ", SHA-256 " + v.ready.sha256 + (v.ready.where !== "ram" ? "" : v.flash === "unsure" ? " (in RAM, until it is written)" : " (in RAM, for 15 minutes)");
   }
   function fwNote(v) {
     if (v.restarting) return "The unit is restarting.";
     if (v.busy === "send") return "Sending: " + (v.size ? Math.floor(v.sent * 100 / v.size) : 0) + "%. Keep this page open.";
+    if (v.busy === "check" && v.target) return "Sent. The unit checks it, writes it to volume " + v.target + " and compares it.";
+    if (v.busy === "restart") return "The unit makes ready for the restart.";
     if (v.busy === "check") return "Sent. The unit checks it: a few minutes.";
     if (v.busy === "write") return "The unit writes its flash, then it restarts: do not cut its power.";
     if (v.busy === "try") return "The unit restarts into the image on its drive.";
     return "";
   }
   // fwFile is what is wrong with a file before it is sent, from its size and first four
-  // bytes ("" if nothing): the unit looks again, at all of it.
-  function fwFile(size, head) {
+  // bytes ("" if nothing): the unit looks again, at all of it. copies: the unit has two volumes for it
+  // (the ACM7000, whose image begins as the IM4248's does).
+  function fwFile(size, head, copies) {
     var h = Array.prototype.map.call(head || [], function (b) { return (b < 16 ? "0" : "") + b.toString(16); }).join("");
     if (h === "27051956") return "this is a kernel for the SLC, not an Opengear image";
     if (h === "68737173") return "this is a system image for the SLC, not an Opengear image";
-    if (h.length === 8 && h !== "453dcd28") return "this is not an Opengear image of con-ng (image.bin)";
-    if (size > 13893632) return "it is too big for this unit's flash";
+    if (h.length === 8 && h !== "453dcd28") return "this is not an Opengear image of con-ng (" + (copies ? "acm7000-flash.img" : "image.bin") + ")";
+    if (size > (copies ? 36000000 : 13893632)) return "it is too big for this unit's flash";
     return "";
   }
   // endsText says whose sessions end when the unit goes down. ports: GET /api/ports, or null
@@ -824,6 +839,10 @@ var SLC = (function () {
   // fwConfirm is the question before a write or a trial: who is on which port now, what is
   // lost, the way back. ports: GET /api/ports, or null when it was not answered.
   function fwConfirm(v, trial, ports) {
+    if (v.target) {
+      return ["Restart into " + (v.ready ? v.ready.version || "the image" : "the system that was there before") + " in volume " + v.target + "?", endsText(ports),
+        "If it does not start well, the unit comes back to volume " + v.volume + " by itself after three starts."].join("\n\n");
+    }
     var t = [trial ? "Restart once into " + v.ready.version + " on the internal USB drive?" : "Write " + v.ready.version + " to the flash and restart?"];
     t.push(endsText(ports));
     t.push(v.drive ? "Port logs on the drive stay; what is only in RAM is lost." : "The port logs are in RAM and are lost.");
@@ -862,6 +881,8 @@ var SLC = (function () {
     var sums = (m.parts || []).map(function (p) { return p.kind + " " + p.sha256; }).join(", ");
     var t = (over ? "The last update from mothership" : "An update from mothership is under way") + ": " + JSON.stringify(m.label) + ", asked for by " + m.by + ": " + state + (m.why ? " (" + m.why + ")" : "") + ". SHA-256: " + sums + ".";
     if (m.state === "dropped" && (m.parts || []).length > 1) t += " The other bank may hold its image still. If that image cannot read encrypted logins, this unit's saved logins are in clear until that bank gets one that can.";
+    // (one image and a bank: an ACM7000's volume)
+    else if (m.state === "dropped" && m.bank) t += " Volume " + m.bank + " may hold its image still. If that image cannot read encrypted logins, this unit's saved logins are in clear until that volume gets one that can.";
     return { text: t, drop: !over && m.state !== "asked-final" && m.state !== "asked-trial", over: over };
   }
 

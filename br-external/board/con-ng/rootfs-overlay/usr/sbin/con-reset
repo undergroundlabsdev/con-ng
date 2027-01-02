@@ -42,13 +42,23 @@
 #
 # The front panel runs it as "con-reset -y [users]" with CON_NG_RESET_FROM=panel: the log then
 # says so, and after a full reset the activity record (gone with the rest) starts again with a
-# line saying the reset came from the front panel. Any other value is not taken.
+# line saying the reset came from the front panel. "erase" is the same for the Erase button of a unit
+# that has one (con-ng-board). Any other value is not taken.
+#
+# Such a unit's boot loader reads the button at every start, and pressed it starts its network recovery instead
+# of con-ng. con-consoled panel says when it reads pressed (RUN/erase-pressed): the restart waits a while for its
+# release.
 #
 # A state that cannot be mounted (damaged past repair): on a card with the layout of
 # 2026-12-04, where partition 2 is the state's own (told by the partition table, not by the
 # partition's label, which may be what is damaged), a full reset makes it again, empty, with
 # the FPGA design file put back on it. On the old layout partition 2 is the stock
 # firmware's /www and is never touched: it says so and changes nothing.
+#
+# A unit of another make (con-ng-board) has no such card. From its flash the settings' volume is made new
+# (usr/lib/con-ng/settings new), and nothing on /dev/sda, which is somebody's USB drive there, is touched. In a
+# system that runs from RAM (network recovery) a full reset is refused: it could not reach the settings on the
+# flash, and the new master key would shut the logins stored there for good.
 #
 # The FPGA design file (the serial ports need it at every start) has its only copy on the
 # card on that state: a public system image carries none. So before the state is made
@@ -77,6 +87,9 @@ ROOTHASH=${CON_NG_ROOT_HASH:-/var/lib/con-ng/root.hash}     # root's random pass
 STATEMNT=${CON_NG_STATE_MNT:-/var/lib/con-ng}               # where the state filesystem is mounted
 P2=${CON_NG_STATE_P2:-/dev/sda2}
 SYS=${CON_NG_SYSFS:-/sys}
+BOARD=${CON_NG_BOARD:-/etc/con-ng-board}
+FLASH=${CON_NG_FLASH_MARK:-/dev/con-ng-flash}
+SETTINGS=${CON_NG_SETTINGS:-/usr/lib/con-ng/settings} # (of the units with con-ng-board)
 MOUNTS=${CON_NG_MOUNTS:-/proc/mounts}
 JAM=${CON_NG_FPGA_LOCAL:-/usr/share/con-ng/fpga/multi1_rev1.jam}
 KEEP=${CON_NG_FPGA_KEEP:-/run/con-ng/fpga} # fpga-load's copy in RAM of the design it loaded
@@ -91,13 +104,21 @@ JAM0_SHA=${CON_NG_FPGA_SHA0:-597264c4bb7d68fbc23cff15fa34ea655d40400a667975554a9
 UPSTATE=${CON_NG_UPLINK_DIR:-/var/lib/con-ng/uplink} # con-uplink's own directory
 UPFILES=${CON_NG_UPLINK_FILES:-/usr/lib/con-ng/uplink-files}
 ASIDE=$STATE.reset # there while a full reset is not done (see above): root's, on the settings
-CARDSAYS="The log card is not wiped: the port logs and alert snapshots (con-ng-logs), the copies of the settings with their password hashes and keys (con-ng-settings) and the recovery store (con-ng-recovery.img) stay on it. To remove them: con-logcard format, or take the card out."
+LOGCARD=card # (in words; another board's is a USB drive)
+[ ! -e "$BOARD" ] || LOGCARD=drive
+CARDSAYS="The log $LOGCARD is not wiped: the port logs and alert snapshots (con-ng-logs), the copies of the settings with their password hashes and keys (con-ng-settings) and the recovery store (con-ng-recovery.img) stay on it. To remove them: con-logcard format, or take the $LOGCARD out."
 LDAPKEYS=$RUN/console/ldap-keys.json      # the users' SSH keys from LDAP, as sshd's accounts get them
 RESTORELOCK=$RUN/restore.lock              # con-settings restore holds it while it writes
 RESTOREWAIT=${CON_NG_RESTORE_WAIT:-10}     # how long a reset waits for one, seconds
+PRESSED=$RUN/erase-pressed
+LETGO=${CON_NG_LETGO_WAIT:-60} # how long the restart waits for it to go, seconds
 usage() { echo "usage: con-reset [-y] [--without-fpga] [users]" >&2; exit 2; }
-from=
-[ "${CON_NG_RESET_FROM:-}" = panel ] && from=", from the front panel"
+case "${CON_NG_RESET_FROM:-}" in
+panel) by="front panel" ;;
+erase) by="Erase button" ;;
+*) by="" ;;
+esac
+from=${by:+, from the $by}
 yes=no nofpga=no finish=no what=all
 for a; do
     case "$a" in
@@ -147,6 +168,12 @@ mkdir -p "$RUN"
 if [ -n "$from" ]; then
     if (umask 077 && : > "$HELD") 2> /dev/null; then exec >> "$HELD" 2>&1; else exec > /dev/null 2>&1; fi
     trap hand_over EXIT
+fi
+if [ "$what" = all ] && [ -e "$BOARD" ] && [ ! -e "$FLASH" ]; then
+    ram="This con-ng runs from RAM (network recovery): the settings on the flash are not reached from here. Nothing was changed. Restart the unit without the Erase button, then reset it: with the button, or with con-reset."
+    to_log -t console "factory reset (con-reset$from) refused. $ram"
+    echo "$ram"
+    exit 1
 fi
 if [ "$yes" = no ]; then
     if [ "$what" = users ]; then
@@ -236,8 +263,25 @@ restart() {
         echo "ALERT: the reset is done, but the unit was NOT restarted: the flash chip with the boot loader does not answer as it should, and the unit might not start. Switch it off and on."
         exit 1
     fi
+    let_go
     hand_over
     reboot
+}
+# let_go: the Erase button is not to be pressed when the boot loader looks at it.
+let_go() {
+    [ -e "$PRESSED" ] || return 0
+    told_go="Let go of the Erase button: the restart waits for it (at most $LETGO s). Held, it would start the boot loader's network recovery instead of con-ng."
+    to_log -t console "$told_go"
+    echo "$told_go"
+    i=0
+    while [ -e "$PRESSED" ] && [ "$i" -lt "$LETGO" ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    [ -e "$PRESSED" ] || return 0
+    told_go="The Erase button still reads pressed: restarting all the same. If the unit does not come back, free the button, then switch the unit off and on."
+    to_log -t console "$told_go"
+    echo "$told_go"
 }
 systems_runtime() { rm -rf "$RUN/systems" "$RUN/console/systems" "$LDAPKEYS"; }
 # new_hostkey STATE: a new SSH host key for the unit, on the state mounted at STATE (each bank
@@ -304,6 +348,28 @@ record() {
             { [ -z "$rec" ] || rm -f "$rec"; }
     done
 }
+if ! grep -q " $STATEMNT " "$MOUNTS" 2> /dev/null && [ -e "$BOARD" ]; then
+    # The settings' volume on another make's flash does not mount, and there was no copy to make it from.
+    if ! "$SETTINGS" new; then
+        "$INIT" start > /dev/null 2>&1
+        echo "The settings on the flash could not be made anew: the log says why (settings)."
+        exit 1
+    fi
+    (umask 077 && mkdir -p "$ASIDE") # cut short from here on: the next start finishes it
+    sync
+    systems_runtime
+    new_hostkey "$STATEMNT"
+    (umask 077 && mkdir -p "$STATE") && chown consoled:console "$STATE" 2> /dev/null
+    [ -z "$by" ] || record panel "factory reset from the $by (con-reset -y): the record starts again"
+    sync
+    new_master_key
+    rm -rf "${ASIDE:?}"
+    to_log -t console "factory reset (con-reset$from): the settings did not mount and were made again"
+    sync
+    echo "Done: the settings were made again; the unit restarts now; then log in as admin, password admin."
+    restart
+    exit 0
+fi
 if ! grep -q " $STATEMNT " "$MOUNTS" 2> /dev/null; then
     table=$(for p in 1 2 3 5 6; do echo "$p $(cat "$SYS/class/block/sda$p/start" 2> /dev/null) $(cat "$SYS/class/block/sda$p/size" 2> /dev/null)"; done | tr '\n' ' ')
     # The layouts where partition 2 is the state's own: 256 MB, and the installer's 512 MB.
@@ -403,7 +469,9 @@ fi
         echo "Note: $half."
         to_log -t console "factory reset (con-reset): $half"
     }
-[ -z "$from" ] || [ ! -d "$ASIDE" ] || : > "$ASIDE/panel"
+if [ -n "$by" ] && [ -d "$ASIDE" ]; then
+    if [ "$by" = "Erase button" ]; then : > "$ASIDE/erase"; else : > "$ASIDE/panel"; fi
+fi
 sync
 put_aside
 # Root's part of the settings (the confirmed network, root's password, the SSH host key, what
@@ -415,7 +483,7 @@ rm -rf "$(dirname "$GOOD")/net-good" # the files the copy in RAM starts the netw
 # con-uplink's directory is another account's, which may have been taken over: that account's
 # processes are ended and it empties the directory itself (uplink-files); root takes only the
 # empty directory away, and walks no path in it.
-wipe "$STATEMNT" fpga lost+found "${STATE##*/}" "${ASIDE##*/}" "${UPSTATE##*/}"
+wipe "$STATEMNT" fpga lost+found "${STATE##*/}" "${ASIDE##*/}" "${UPSTATE##*/}" key-erase # (con-key's note of an erase cut off)
 if [ -L "$UPSTATE" ]; then
     rm -f "${UPSTATE:?}"
 elif [ -e "$UPSTATE" ]; then
@@ -430,9 +498,10 @@ new_hostkey "$STATEMNT"
 # is gone with the rest), or that it was finished late.
 how=
 [ "$finish" = no ] || how=", cut short, was finished at this start"
-if [ -n "$from" ] || [ -e "$ASIDE/panel" ]; then
-    from=", from the front panel"
-    record panel "factory reset from the front panel (con-reset -y)$how: the record starts again"
+if [ -e "$ASIDE/erase" ]; then by="Erase button"; elif [ -e "$ASIDE/panel" ]; then by="front panel"; fi
+if [ -n "$by" ]; then
+    from=", from the $by"
+    record panel "factory reset from the $by (con-reset -y)$how: the record starts again"
 elif [ "$finish" = yes ]; then
     record - "a factory reset (con-reset)$how: the record starts again"
 fi
@@ -454,7 +523,7 @@ if [ -d "$ASIDE" ]; then
         fi
     fi
 fi
-to_log -t console "factory reset (con-reset$from)$how; the log card's files stay"
+to_log -t console "factory reset (con-reset$from)$how; the log $LOGCARD's files stay"
 if [ -n "$left" ]; then
     to_log -t console "factory reset (con-reset): could not be removed:$left"
 fi

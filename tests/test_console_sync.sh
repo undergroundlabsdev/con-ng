@@ -203,7 +203,7 @@ listened && fail "a link in the place of the systems file was read"
 rm "$T/state/systems.json" "$T/elsewhere"
 
 # The clock: ntpd on the servers set (the network's ntp file), else those DHCP offered;
-# started again only when they change; none, no ntpd.
+# else the three built-in ones; started again only when they change.
 mkdir -p "$T/run/net"
 ntpd_pid() { cat "$T/run/ntpd.pid" 2> /dev/null; }
 echo 203.0.113.31 > "$T/run/net/ntp"; round; sleep 0.3
@@ -216,8 +216,10 @@ grep -q "^ntpd -n -p 192.0.2.5 -p 192.0.2.6 -S $sync$" "$T/calls" || fail "ntpd 
 kill -0 "$first" 2> /dev/null && fail "the old ntpd was left running"
 second=$(ntpd_pid)
 rm -f "$T/run/ntp-dhcp.eth0"; round; sleep 0.3
-kill -0 "$second" 2> /dev/null && fail "no servers: ntpd left running"
-grep -q '^ntpd' "$T/calls" && fail "no servers: ntpd started"
+kill -0 "$second" 2> /dev/null && fail "no servers: the old ntpd left running"
+grep -q "^ntpd -n -p 0.pool.ntp.org -p 1.pool.ntp.org -p 2.pool.ntp.org -S $sync$" "$T/calls" || fail "no servers: ntpd not on the built-in ones: $(grep ntpd "$T/calls")"
+round; sleep 0.3; grep -q '^ntpd' "$T/calls" && fail "the built-in servers: ntpd started again"
+kill "$(ntpd_pid)" 2> /dev/null
 # ntpd's events: a step or a periodic update writes the hardware clock.
 : > "$T/calls"; PATH="$T/bin:$PATH" CON_NG_RUN="$T/run" sh "$sync" step > /dev/null 2>&1
 grep -q '^hwclock -w -u' "$T/calls" || fail "a clock step did not write the hardware clock"
@@ -580,6 +582,9 @@ echo '{"ports":[]} ' > "$T/state/usb-consoles.json"; sleep 1.1; t=$((t + 1000));
 [ "$(copies)" = 8 ] || fail "a change of usb-consoles.json: $(copies) copies, want 8"
 echo '{"held":[201]}' > "$T/state/usb-logs-held.json"; sleep 1.1; t=$((t + 1000)); rest $t; rest $((t + 61))
 [ "$(copies)" = 8 ] || fail "a change of usb-logs-held.json made a copy"
+# Port 1 as the unit's console (an ACM7000's) is one too.
+echo '{"console": true}' > "$T/state/port1.json"; sleep 1.1; t=$((t + 1000)); rest $t; rest $((t + 61))
+[ "$(copies)" = 9 ] || fail "a change of port1.json: $(copies) copies, want 9"
 # The newest 20 kept.
 i=0; while [ $i -lt 22 ]; do echo "{\"users\":[\"x$i\"]}" > "$T/state/u.new"; mv "$T/state/u.new" "$T/state/users.json"
     t=$((t + 1000)); rest $t; rest $((t + 61)); sleep 1.05; i=$((i + 1)); done
@@ -751,7 +756,7 @@ EOS
 # df and du: the card's free space ($T/df-kib) and what the port logs take ($T/du-kib), in
 # KiB, where those files are; else the host's own.
 realdf=$(command -v df) realdu=$(command -v du)
-printf '#!/bin/sh\n[ -f "%s/df-kib" ] || exec %s "$@"\necho "Filesystem 1K-blocks Used Available Use%% Mounted on"\necho "/dev/sdz1 9999999 0 $(cat "%s/df-kib") 0%% $2"\n' "$T" "$realdf" "$T" > "$T/bin/df"
+printf '#!/bin/sh\n[ -f "%s/df-kib" ] || exec %s "$@"\necho "Filesystem 1K-blocks Used Available Use%% Mounted on"\necho "/dev/sdz1 $(cat "%s/df-all" 2> /dev/null || echo 9999999) 0 $(cat "%s/df-kib") 0%% $2"\n' "$T" "$realdf" "$T" "$T" > "$T/bin/df"
 printf '#!/bin/sh\necho "du $*" >> "%s/calls"\n[ -f "%s/du-kib" ] || exec %s "$@"\nprintf "%%s\\t%%s\\n" "$(cat "%s/du-kib")" "$2"\n' "$T" "$T" "$realdu" "$T" > "$T/bin/du"
 printf '#!/bin/sh\necho "ip $*" >> "%s/calls"\nfor a; do last=$a; done\ncat "%s/ip.$last" 2> /dev/null\n' "$T" "$T" > "$T/bin/ip"
 for c in mke2fs e2fsck chown; do printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\nexit 0\n' "$c" "$T" > "$T/bin/$c"; done
@@ -817,6 +822,20 @@ grep -q "^du -sk $RC/con-ng-logs$" "$T/calls" || fail "no room beside the port l
 grep -q "^logger -t console the recovery store was not made: the log card has 20 MiB free; it needs 16 MiB for the store and 7 MiB for the port logs to grow to their 8 MiB$" "$T/calls" ||
     fail "no room beside the port logs: not said: $(grep logger "$T/calls")"
 rround; grep -q '^logger -t console .*not made' "$T/calls" && fail "no room beside the port logs: said every round"
+# A card smaller than the limit: the port logs have three quarters of it (con-consoled's logsMost).
+RLOGS=3000; echo 24576 > "$T/df-all"; renv ENABLED=1 CAP_MIB=16 'IFACES="eth0"' SLOW=1 UPLOAD=1 SFTP=1; rround
+grep -q "^logger -t console .*not made: the log card has 20 MiB free; it needs 16 MiB for the store and 17 MiB for the port logs to grow to their 18 MiB$" "$T/calls" ||
+    fail "a small card: $(grep logger "$T/calls")"
+# Room for a smaller one than the cap, as on a 1 GB drive with the cap of 256 MiB: made with what the port logs leave.
+echo 20480 > "$T/df-kib"; echo 1024 > "$T/du-kib"; RLOGS=3; renv ENABLED=1 CAP_MIB=64 'IFACES="eth0"' SLOW=1 UPLOAD=1 SFTP=1; rround # 20 - (3 - 1) MiB
+[ "$(size)" = $((18 * 1048576)) ] || fail "less room than the cap: the image is $(size) bytes, want 18 MiB"
+grep -q "^logger -t console the recovery store was made with 18 MiB, not 64: the log card has 20 MiB free; it needs 64 MiB for the store and 2 MiB " "$T/calls" ||
+    fail "less room than the cap: $(grep logger "$T/calls")"
+looped || fail "less room than the cap: not mounted: $(grep mount "$T/calls")"
+rround; grep -q '^resize2fs\|^truncate\|^logger -t console .*recovery store' "$T/calls" && fail "less room than the cap: again in the next round: $(cat "$T/calls")"
+renv ENABLED=0 CAP_MIB=16 'IFACES="eth0"' SLOW=1 UPLOAD=1 SFTP=1; rround; rround recovery-stop # as before it
+rm -rf "$RC/con-ng-recovery.img" "$S" "$T/run"/recovery.*
+rm -f "$T/df-all"
 # The limit unknown (console-sync started otherwise than by S70console): not made either.
 RLOGS=; renv ENABLED=1 CAP_MIB=16 'IFACES="eth0"' SLOW=1 UPLOAD=1 SFTP=1; rround
 [ -e "$RC/con-ng-recovery.img" ] && fail "the port logs' limit unknown: the store was made"
@@ -1139,8 +1158,9 @@ touch -d '1 hour ago' "$S/files/.tmp-old"; rround
 [ ! -e "$S/files/.tmp-old" ] && [ "$(trims "$S")" = 1 ] || fail "a stale upload removed: $(trims) trims"
 # One that somebody still writes stays, however old it looks (the clock jumped forward during the
 # upload); once it is let go of, it is a stale one.
+# (8>&-: this shell holds it, but not the ntpd that a round starts and leaves running.)
 touch -d '1 hour ago' "$S/files/.tmp-busy"
-exec 8>> "$S/files/.tmp-busy"; touch -d '1 hour ago' "$S/files/.tmp-busy" "$S/files/.tmp-old2"; rround
+exec 8>> "$S/files/.tmp-busy"; touch -d '1 hour ago' "$S/files/.tmp-busy" "$S/files/.tmp-old2"; rround 8>&-
 [ -e "$S/files/.tmp-busy" ] || fail "an upload under way was removed after a clock jump"
 [ ! -e "$S/files/.tmp-old2" ] || fail "a stale upload beside one under way stays"
 exec 8>&-; rround
@@ -1148,7 +1168,7 @@ exec 8>&-; rround
 # One dated in the future (the clock was set back after it was cut off) goes too, once two rounds saw
 # it so; not one that somebody still writes, nor one that is new.
 touch -d '1 year' "$S/files/.tmp-ahead" "$S/files/.tmp-busy"; : > "$S/files/.tmp-new"
-exec 8>> "$S/files/.tmp-busy"; rround; ahead=$(ls -A "$S/files" | grep -c '^\.tmp-ahead'); rround
+exec 8>> "$S/files/.tmp-busy"; rround 8>&-; ahead=$(ls -A "$S/files" | grep -c '^\.tmp-ahead'); rround 8>&-
 [ "$ahead" = 1 ] || fail "an upload dated in the future was removed at the first look"
 [ ! -e "$S/files/.tmp-ahead" ] || fail "an upload that was cut off, dated in the future, stays"
 [ -e "$S/files/.tmp-busy" ] && [ -e "$S/files/.tmp-new" ] || fail "an upload under way was removed: $(ls -A "$S/files")"

@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"con-ng/console/internal/board"
 	"con-ng/console/internal/joined"
 	"con-ng/console/internal/lowram"
 	"con-ng/console/internal/neigh/neighfile"
@@ -27,9 +28,6 @@ import (
 
 // neighboursFile is where con-neighbours says who it heard (a test's own).
 var neighboursFile = neighfile.Path
-
-// slcOffers are the extensions this unit offers (a test's own).
-var slcOffers = netcfg.SLCOffers
 
 // memInfo is the file the unit's memory is read from: "" for /proc/meminfo (a test's own).
 var memInfo = ""
@@ -42,7 +40,7 @@ var memInfo = ""
 // only while the sockets are joined; eth1 then has no DHCP server). The settings are checked whole; settings that cannot be applied change
 // nothing.
 func networkFiles(src, outdir string) error {
-	c, err := netcfg.LoadFor(src, slcOffers)
+	c, err := netcfg.LoadFor(src, netcfg.Offers)
 	if err != nil {
 		return err
 	}
@@ -118,14 +116,14 @@ func newTrial() string {
 }
 
 func (cfg config) netFiles() netcfg.Files {
-	return netcfg.Files{Dir: cfg.state, Trial: cfg.netTrial, Good: cfg.netGood, Offers: slcOffers}
+	return netcfg.Files{Dir: cfg.state, Trial: cfg.netTrial, Good: cfg.netGood, Offers: netcfg.Offers}
 }
 
 // netCommand is con-net: root's way to see and change the network settings on the unit.
 // A change goes on trial like one made in the web UI: it is applied within seconds and
 // undone after the rollback time unless confirmed (net confirm).
 func netCommand(cfg config, args []string, msg io.Writer) error {
-	oneSocket := len(args) == 2 && args[0] == "confirm" && args[1] == "one-socket" && slices.Contains(slcOffers, netcfg.OfferJoined)
+	oneSocket := len(args) == 2 && args[0] == "confirm" && args[1] == "one-socket" && slices.Contains(netcfg.Offers, netcfg.OfferJoined)
 	if oneSocket || len(args) == 1 && args[0] == "confirm" {
 		return netConfirm(cfg, oneSocket, msg)
 	}
@@ -154,7 +152,7 @@ var joinedFiles joined.Files
 // netUsage is what con-net says to a call it does not know.
 func netUsage() string {
 	more := ""
-	if slices.Contains(slcOffers, netcfg.OfferJoined) {
+	if slices.Contains(netcfg.Offers, netcfg.OfferJoined) {
 		more = " [one-socket] | bond [off|failover|lacp] | learn-router [MAC]"
 	}
 	return "usage: con-net show | dhcp IFACE | static IFACE ADDRESS/PREFIX [GATEWAY] | off IFACE | ra IFACE on|off | dhcp-server eth1 FIRST LAST|off | route | route NETWORK GATEWAY IFACE | route NETWORK off | neighbours | listen|lldp|cdp [IFACE on|off] | send-version [on|off] | dns [IP...|off] | ntp [SERVER...|off] | syslog [SERVER[:PORT]|off] | hostname [NAME] | rollback [MINUTES] (2, 4, 6, 8 or 10) | confirm" + more
@@ -173,7 +171,7 @@ func netShow(cfg config, c netcfg.Config, args []string, out io.Writer) bool {
 	if len(args) != 1 {
 		return false
 	}
-	joins := slices.Contains(slcOffers, netcfg.OfferJoined)
+	joins := slices.Contains(netcfg.Offers, netcfg.OfferJoined)
 	onOff := map[bool]string{true: "on", false: "off"}
 	set := c.NeighboursSet()
 	switch args[0] {
@@ -193,7 +191,7 @@ func netShow(cfg config, c netcfg.Config, args []string, out io.Writer) bool {
 			fmt.Fprintln(out, "not used while a socket takes its address by DHCP: those DHCP gives are")
 		}
 	case "ntp":
-		fmt.Fprintf(out, "time servers: %s\n", orNone(c.NTP, "none set (those DHCP offers, if any)"))
+		fmt.Fprintf(out, "time servers: %s\n", orNone(c.NTP, "none set (those DHCP offers, else 0, 1 and 2.pool.ntp.org)"))
 	case "syslog":
 		fmt.Fprintf(out, "syslog server: %s\n", cmp.Or(c.Syslog, "none"))
 	case "hostname":
@@ -234,7 +232,7 @@ func netShowAll(cfg config, c netcfg.Config, out io.Writer) {
 		fmt.Fprintf(out, "neighbours (LLDP and CDP): %s\n", set.Sends())
 	}
 	fmt.Fprintf(out, "static routes: %s\n", c.RoutesText())
-	if slices.Contains(slcOffers, netcfg.OfferJoined) {
+	if slices.Contains(netcfg.Offers, netcfg.OfferJoined) {
 		fmt.Fprintf(out, "%s: %s\n", joined.Name, joined.Word(c.Joined))
 		for _, l := range joinedFiles.Read().Lines() {
 			fmt.Fprintln(out, "  "+l)
@@ -244,14 +242,14 @@ func netShowAll(cfg config, c netcfg.Config, out io.Writer) {
 		}
 	}
 	// A change is on trial for the time in the confirmed settings (none: the defaults).
-	good, _ := netcfg.LoadFor(cfg.netGood, slcOffers)
+	good, _ := netcfg.LoadFor(cfg.netGood, netcfg.Offers)
 	if c.Rollback() == good.Rollback() {
 		fmt.Fprintf(out, "rollback time: %d minutes\n", good.Rollback())
 	} else {
 		fmt.Fprintf(out, "rollback time: %d minutes (%d from the next change, once this one is confirmed)\n", good.Rollback(), c.Rollback())
 	}
 	if id := trialNow(cfg.netTrial); id != "" {
-		good, _ := netcfg.LoadFor(cfg.netGood, slcOffers) // none: the defaults
+		good, _ := netcfg.LoadFor(cfg.netGood, netcfg.Offers) // none: the defaults
 		var back strings.Builder
 		netPlain(good, nil, &back)
 		fmt.Fprintf(out, "change %s applied with rollback; unless confirmed (con-net confirm), back to:\n  %s\n", id,
@@ -300,7 +298,7 @@ func netPlain(c netcfg.Config, now func(dev string) []string, out io.Writer) {
 		none = "those DHCP gives"
 	}
 	fmt.Fprintf(out, "DNS servers: %s\n", orNone(c.DNS, none))
-	fmt.Fprintf(out, "time servers: %s\n", orNone(c.NTP, "none set (those DHCP offers, if any)"))
+	fmt.Fprintf(out, "time servers: %s\n", orNone(c.NTP, "none set (those DHCP offers, else 0, 1 and 2.pool.ntp.org)"))
 	fmt.Fprintf(out, "syslog server: %s\n", cmp.Or(c.Syslog, "none"))
 }
 
@@ -338,7 +336,7 @@ func netChange(cfg config, c netcfg.Config, args []string, msg io.Writer, st *ne
 		}
 		return nil, fmt.Errorf("%q: the sockets are eth0 (the top one) and eth1", name)
 	}
-	joins := slices.Contains(slcOffers, netcfg.OfferJoined)
+	joins := slices.Contains(netcfg.Offers, netcfg.OfferJoined)
 	switch {
 	case joins && (len(args) == 1 || len(args) == 2) && args[0] == "learn-router":
 		d := joinedFiles.Read().Router
@@ -449,7 +447,7 @@ func netChange(cfg config, c netcfg.Config, args []string, msg io.Writer, st *ne
 	default:
 		return errors.New(netUsage())
 	}
-	if err := c.ValidateFor(slcOffers); err != nil {
+	if err := c.ValidateFor(netcfg.Offers); err != nil {
 		return err
 	}
 	c.Trial = newTrial()
@@ -468,10 +466,11 @@ func netChange(cfg config, c netcfg.Config, args []string, msg io.Writer, st *ne
 		return err
 	}
 	// The change is on trial for the time in the confirmed settings (none: the defaults).
-	good, _ := netcfg.LoadFor(cfg.netGood, slcOffers)
+	good, _ := netcfg.LoadFor(cfg.netGood, netcfg.Offers)
 	fmt.Fprintf(msg, "applied within seconds, with rollback: rolled back after %d minutes unless you run: con-net confirm\n", netcfg.TrialMinutes(good, c))
 	if c.Joined != before.Joined {
-		if note := joined.Before(c.Joined); note != "" {
+		unit, _ := board.Read(cfg.root)
+		if note := joined.Before(c.Joined, unit.Port1); note != "" {
 			fmt.Fprintln(msg, note)
 		}
 	} else if c.Joined != "" && len(args) > 1 && args[1] == "eth1" && slices.Contains([]string{"dhcp", "static", "off", "ra", "dhcp-server"}, args[0]) {
@@ -490,7 +489,7 @@ func netSave(cfg config, c netcfg.Config, msg io.Writer) error {
 	}
 	for end := time.Now().Add(netConfirmWait); ; time.Sleep(100 * time.Millisecond) {
 		taken := cfg.netFiles().Taken()
-		if good, err := netcfg.LoadFor(cfg.netGood, slcOffers); err == nil && good.Trial == c.Trial {
+		if good, err := netcfg.LoadFor(cfg.netGood, netcfg.Offers); err == nil && good.Trial == c.Trial {
 			fmt.Fprintln(msg, "saved")
 			return nil
 		}
@@ -534,7 +533,7 @@ func netKeep(cfg config, iface string, wait time.Duration, msg io.Writer) error 
 	if err := netChange(cfg, from, []string{"dhcp", iface}, msg, nil); err != nil {
 		return err
 	}
-	c, err := netcfg.LoadFor(filepath.Join(cfg.state, "network.json"), slcOffers)
+	c, err := netcfg.LoadFor(filepath.Join(cfg.state, "network.json"), netcfg.Offers)
 	if err != nil {
 		return err
 	}
@@ -557,14 +556,14 @@ var netConfirmWait = 20 * time.Second
 // anew, of which one has not answered, are kept only with a second yes (oneSocket).
 func netConfirm(cfg config, oneSocket bool, msg io.Writer) error {
 	wanted := func() (netcfg.Config, error) {
-		return netcfg.LoadFor(filepath.Join(cfg.state, "network.json"), slcOffers)
+		return netcfg.LoadFor(filepath.Join(cfg.state, "network.json"), netcfg.Offers)
 	}
 	c, err := wanted()
 	if err != nil {
 		return err
 	}
 	id := c.Trial
-	good, _ := netcfg.LoadFor(cfg.netGood, slcOffers) // none: the defaults
+	good, _ := netcfg.LoadFor(cfg.netGood, netcfg.Offers) // none: the defaults
 	for end, said := time.Now().Add(netConfirmWait), false; ; time.Sleep(200 * time.Millisecond) {
 		// (In this order: root writes the trial before net-taken.)
 		taken, trial := cfg.netFiles().Taken(), trialNow(cfg.netTrial)

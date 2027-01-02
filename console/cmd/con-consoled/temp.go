@@ -5,12 +5,9 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
 	"time"
 
+	"con-ng/console/internal/boardtemp"
 	"con-ng/console/internal/events"
 )
 
@@ -31,32 +28,21 @@ type tempWatch struct {
 	level string                    // "ok", "high" or "crit": what the ring was last told
 }
 
-// hwmonValue reads a value in millidegrees from the first sensor that has the file.
-func (w *tempWatch) hwmonValue(name string) (float64, bool) {
-	files, _ := filepath.Glob(filepath.Join(w.root, "sys/class/hwmon/hwmon*", name))
-	for _, p := range files {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		if m, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
-			return float64(m) / 1000, true
-		}
-	}
-	return 0, false
-}
-
 // check reads the temperature once and tells the ring of a crossing.
 func (w *tempWatch) check() {
-	t, ok := w.hwmonValue("temp1_input")
+	sensor, ok := boardtemp.Find(w.root)
+	if !ok {
+		return
+	}
+	t, ok := sensor.Value("temp1_input")
 	if !ok {
 		return
 	}
 	high, crit := defaultTempMax, defaultTempCrit
-	if v, ok := w.hwmonValue("temp1_max"); ok && v > 0 {
+	if v, ok := sensor.Value("temp1_max"); ok && v > 0 {
 		high = v
 	}
-	if v, ok := w.hwmonValue("temp1_crit"); ok && v > 0 {
+	if v, ok := sensor.Value("temp1_crit"); ok && v > 0 {
 		crit = v
 	}
 	if w.level == "" {

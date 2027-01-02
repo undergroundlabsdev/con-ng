@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# shellcheck shell=sh disable=SC2034 # read by key-form, which uses what is set here
+# key-form's own part for an ACM7000: two copies of con-ng in volumes 3 and 5 of the flash, each image one
+# file, whose text at 512 has the line "reads-sealed-1" if it reads encrypted logins (make-image.py).
+# Opengear's system (volume 2) knows nothing of con-ng's settings.
+#
+# And there is a second copy of the settings (usr/lib/con-ng/settings), from which an image makes them anew when
+# they do not mount: before an older image may start, that one has to have the logins in clear too.
+BANK=volume
+UBI=${CON_NG_UBI:-/usr/lib/con-ng/con-ubi}
+FLASH=${CON_NG_FLASH_MARK:-/dev/con-ng-flash}
+SETTINGS=${CON_NG_SETTINGS:-/usr/lib/con-ng/settings}
+
+other_bank() { case "$(cat "$FLASH" 2> /dev/null)" in 3) echo 5 ;; 5) echo 3 ;; *) echo 0 ;; esac; }
+
+# text: of the image whose 512 bytes from 512 on come in.
+text() { tr -d '\000' | sed -n '1{/^con-ng ACM7000 flash image 1$/!q;}; p'; }
+reads_sealed() { if echo "$1" | grep -qx reads-sealed-1; then echo yes; else echo no; fi; }
+
+bank() {
+    version=
+    if [ "$1" = 0 ]; then reads=none; return; fi # (a system in RAM: its settings go with it)
+    reads=unknown holds="volume $1 cannot be read"
+    list=$("$UBI" list 2> /dev/null) && [ -n "$list" ] || return
+    # Not there, or marked as half written: nothing starts it.
+    [ "$(echo "$list" | awk -v n="$1" '$1 == n { print $5 }')" = 0 ] || { reads=none; return; }
+    # (4100 bytes: as far as the check of what starts goes, so that an error in the flash there is seen as one)
+    "$UBI" read "$1" 0 4100 > /dev/null 2>&1 || return
+    t=$("$UBI" read "$1" 512 512 2> /dev/null | text)
+    "$UBI" head "$1" > /dev/null 2>&1 && [ -n "$t" ] || { reads=none; return; }
+    version=$(echo "$t" | sed -n 's/^version //p' | cut -d ' ' -f 1 | tr -cd '0-9A-Za-z._+-' | cut -c 1-24)
+    holds="volume $1 holds ${version:-a con-ng system}"
+    reads=$(reads_sealed "$t")
+}
+
+# incoming VOLUME image FILE
+incoming() {
+    [ "$(reads_sealed "$(tail -c +513 "$3" | head -c 512 | text)")" != yes ] || return 0
+    [ "$(key_word)" != none ] || return 0
+    in_clear "volume $1 gets an image that could not read them" || return 1
+    echo "note: volume $1 will hold an image that cannot read encrypted logins: this unit's stored logins are kept in clear as long as it does"
+}
+
+# changed look|older: the second copy follows. In a start that is not confirmed yet it does not: that is done when
+# it is. But an older image does not get its turn without it.
+changed() {
+    [ -e "$FLASH" ] || return 0
+    [ "$1" = older ] || [ -e "$RUN/boot-confirmed" ] || return 0
+    "$SETTINGS" snapshot > /dev/null 2>&1 || { echo "the second copy of the settings, which still has the logins encrypted, could not be renewed"; return 1; }
+}

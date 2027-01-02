@@ -68,7 +68,7 @@ func mustSub(fsys fs.FS, dir string) fs.FS {
 
 var templates = template.Must(template.New("").
 	Funcs(template.FuncMap{"has": has, "stamp": stamp, "clock": secondStamp, "dur": duration, "temp": temperature,
-		"family": familyName,
+		"family": familyName, "bank": bankText,
 		"static": func(p string) string { return static.URL(p) }}).
 	ParseFS(templateFS, "templates/*.html"))
 

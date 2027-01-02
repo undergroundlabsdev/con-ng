@@ -29,6 +29,7 @@
 
 #define BUSY_TEXT "The unit is busy. Try again in a moment."
 #define LOOK_BUSY_TEXT "the unit is busy: try again in a moment" /* Go's */
+#define LOG_LATE_TEXT "the log was not read in time: try again in a moment"
 #define NUL_TEXT "the password holds a NUL byte"
 
 /* ---- a request's body, as Go's decode reads it (gjdecode) ---- */
@@ -1156,6 +1157,7 @@ static void log_day(struct web_call *c)
 	d->call = c;
 	d->reader = c->ctx->reader;
 	web_defer_with(c, day_read_gone, d);
+	c->late = LOG_LATE_TEXT;
 }
 
 /* Go's readAudit; the read on the reader thread, with the port logs' (ruling C-29: two files
@@ -1185,6 +1187,7 @@ static void read_audit(struct web_call *c)
 	d->call = c;
 	d->reader = c->ctx->reader;
 	web_defer_with(c, day_read_gone, d);
+	c->late = LOG_LATE_TEXT;
 }
 
 /* A listing waiting for the reader thread: freed by its done, which always runs. */
@@ -1301,6 +1304,7 @@ static void log_days(struct web_call *c)
 	}
 	d->call = c;
 	web_defer_with(c, days_gone, d);
+	c->late = LOG_LATE_TEXT;
 }
 
 /* ---- the routes ---- */

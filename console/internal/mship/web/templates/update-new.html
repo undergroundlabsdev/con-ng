@@ -26,11 +26,11 @@
 <h3>What can happen</h3>
 <ul>
 <li>Each unit restarts: its consoles are away for some minutes, and every session on its ports ends.</li>
-<li>From the moment the image is sent, before any restart: if the image cannot read encrypted logins, the unit's saved passwords are kept <strong>in clear</strong> on it.{{if .IM4248}} If the update is dropped, they are encrypted again.{{else}} They stay so until that bank gets an image that can read them.{{end}}</li>
+<li>From the moment the image is sent, before any restart: if the image cannot read encrypted logins, the unit's saved passwords are kept <strong>in clear</strong> on it.{{if .IM4248}} If the update is dropped, they are encrypted again.{{else}} They stay so until that {{if .ACM7000}}volume{{else}}bank{{end}} gets an image that can read them.{{end}}</li>
 {{if .IM4248}}<li><strong>A power cut while the flash is written can leave a unit that does not start</strong> and needs hands. If the writing fails, the unit must not be restarted nor switched off until an image is written.</li>
 <li>The version that runs now is kept on the unit's internal drive and is started if the new one does not start well, until the new one is confirmed. If the new image does not get as far as its first script, nothing helps but hands.</li>
 <li>The first unit starts the new version from its drive once, before its flash is written. That does not prove the start from the flash.</li>
-{{else}}<li>The version that runs now stays in the other bank. If the new one does not start well, the unit goes back to it by itself after four starts.</li>
+{{else}}<li>The version that runs now stays in the other {{if .ACM7000}}volume of its flash{{else}}bank{{end}}. If the new one does not start well, the unit goes back to it by itself after {{if .ACM7000}}three{{else}}four{{end}} starts.</li>
 {{end}}<li>A unit that runs well after the update but does not reach mothership keeps the new version, and is reported as failed.</li>
 <li>At the first failure the update stops: no further unit is sent anything or restarted.</li>
 </ul>

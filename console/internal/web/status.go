@@ -10,6 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"con-ng/console/internal/board"
+	"con-ng/console/internal/boardtemp"
 )
 
 // The header's status line (any logged-in user): the bank the unit started (x15.bank),
@@ -27,27 +30,15 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, user string) {
 		return string(b)
 	}
 	st := map[string]any{}
-	bank := 2
-	for _, w := range strings.Fields(read("proc/cmdline")) {
-		if w == "x15.bank=1" {
-			bank = 1
-		}
-	}
-	st["bank"] = bank
+	name, n := board.Running(root)
+	st[name] = n // "bank", or an ACM7000's "volume" (0: it runs from RAM)
 	if f := strings.Fields(read("proc/uptime")); len(f) > 0 {
 		if sec, err := strconv.ParseFloat(f[0], 64); err == nil {
 			st["uptime"] = uptimeText(int64(sec))
 		}
 	}
-	hw, _ := filepath.Glob(filepath.Join(root, "sys/class/hwmon/hwmon*"))
-	for _, d := range hw {
-		if b, _ := os.ReadFile(filepath.Join(d, "name")); strings.TrimSpace(string(b)) == "ad7414" {
-			if b, err := os.ReadFile(filepath.Join(d, "temp1_input")); err == nil {
-				if m, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
-					st["temp_c"] = float64(m) / 1000
-				}
-			}
-		}
+	if t, ok := boardtemp.Read(root); ok {
+		st["temp_c"] = t
 	}
 	var total, avail int
 	for _, line := range strings.Split(read("proc/meminfo"), "\n") {

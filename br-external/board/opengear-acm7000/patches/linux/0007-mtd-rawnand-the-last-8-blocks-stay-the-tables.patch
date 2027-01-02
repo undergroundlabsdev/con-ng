@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Thu, 31 Dec 2026 00:00:00 +0000
+Subject: [PATCH] mtd: rawnand: the last 8 blocks stay the bad block tables', and
+ finding the tables writes nothing
+
+With NAND_BBT_WRITE gone from its descriptors (0005) the Marvell driver kept only
+the blocks to itself in which it found a table. The boot loader and Opengear's kernel
+keep the last 8 (maxblocks): what UBI puts into one of the others is not there for
+them. So NAND_BBT_WRITE is back: all 8 are reserved, and a block that goes bad later
+is written into the tables, as the other two do it and read it. New is
+NAND_BBT_SCAN_RO: at a start nothing is written, whatever is found. A table that is
+missing or old is written first when a block goes bad, so that a good one is there at
+any time. A write refused by the driver marks no block bad.
+---
+--- a/drivers/mtd/nand/raw/marvell_nand.c
++++ b/drivers/mtd/nand/raw/marvell_nand.c
+@@ -2385,7 +2385,7 @@
+ static u8 bbt_mirror_pattern[] = {'1', 't', 'b', 'B', 'V', 'M' };
+ 
+ static struct nand_bbt_descr bbt_main_descr = {
+-	.options = NAND_BBT_LASTBLOCK |
++	.options = NAND_BBT_LASTBLOCK | NAND_BBT_WRITE | NAND_BBT_SCAN_RO |
+ 		   NAND_BBT_2BIT | NAND_BBT_VERSION,
+ 	.offs =	8,
+ 	.len = 6,
+@@ -2395,7 +2395,7 @@
+ };
+ 
+ static struct nand_bbt_descr bbt_mirror_descr = {
+-	.options = NAND_BBT_LASTBLOCK |
++	.options = NAND_BBT_LASTBLOCK | NAND_BBT_WRITE | NAND_BBT_SCAN_RO |
+ 		   NAND_BBT_2BIT | NAND_BBT_VERSION,
+ 	.offs =	8,
+ 	.len = 6,
+--- a/drivers/mtd/nand/raw/nand_bbt.c
++++ b/drivers/mtd/nand/raw/nand_bbt.c
+@@ -889,6 +889,8 @@
+ 		einfo.addr = to;
+ 		einfo.len = 1 << this->bbt_erase_shift;
+ 		res = nand_erase_nand(this, &einfo, 1);
++		if (res == -EROFS)
++			return res;
+ 		if (res < 0) {
+ 			pr_warn("nand_bbt: error while erasing BBT block %d\n",
+ 				res);
+@@ -1000,6 +1002,11 @@
+ 		}
+ 
+ 		if (create) {
++			if (td->options & NAND_BBT_SCAN_RO) {
++				pr_err("nand_bbt: no good bad block table, and none is made\n");
++				return -EIO;
++			}
++
+ 			/* Create the bad block table by scanning the device? */
+ 			if (!(td->options & NAND_BBT_CREATE))
+ 				continue;
+@@ -1046,6 +1053,15 @@
+ 			md->version[i] = td->version[i];
+ 		}
+ 
++		if (td->options & NAND_BBT_SCAN_RO) {
++			/* The old or missing one is written first, if ever */
++			if (md && writeops == 0x01)
++				td->pages[i] = -1;
++			else if (md && writeops == 0x02)
++				md->pages[i] = -1;
++			continue;
++		}
++
+ 		/* Write the bad block table to the device? */
+ 		if ((writeops & 0x01) && (td->options & NAND_BBT_WRITE)) {
+ 			res = write_bbt(this, buf, td, md, chipsel);
+@@ -1085,7 +1101,7 @@
+ 	/* Allocate a temporary buffer for one eraseblock incl. oob */
+ 	len = (1 << this->bbt_erase_shift);
+ 	len += (len >> this->page_shift) * mtd->oobsize;
+-	buf = kmalloc(len, GFP_KERNEL);
++	buf = vmalloc(len);
+ 	if (!buf)
+ 		return -ENOMEM;
+ 
+@@ -1098,6 +1114,10 @@
+ 		chipsel = -1;
+ 	}
+ 
++	/* Never the only good table first */
++	if ((td->options & NAND_BBT_SCAN_RO) && md && md->pages[chip] == -1)
++		swap(td, md);
++
+ 	td->version[chip]++;
+ 	if (md)
+ 		md->version[chip]++;
+@@ -1114,7 +1134,7 @@
+ 	}
+ 
+  out:
+-	kfree(buf);
++	vfree(buf);
+ 	return res;
+ }
+ 
+--- a/include/linux/mtd/bbm.h
++++ b/include/linux/mtd/bbm.h
+@@ -97,6 +97,13 @@
+ #define NAND_BBT_NO_OOB_BBM	0x00080000
+ 
+ /*
++ * Finding the tables never writes: none is made, repaired or refreshed, and
++ * without a good one the chip is refused. They are only written when a block
++ * is marked bad.
++ */
++#define NAND_BBT_SCAN_RO	0x00100000
++
++/*
+  * Flag set by nand_create_default_bbt_descr(), marking that the nand_bbt_descr
+  * was allocated dynamicaly and must be freed in nand_cleanup(). Has no meaning
+  * in nand_chip.bbt_options.

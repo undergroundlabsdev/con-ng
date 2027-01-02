@@ -157,7 +157,7 @@ static void show(const struct webd_ctx *ctx, const struct netcfg *c, FILE *out)
 	bool dhcp = strcmp(S(c->eth[0].mode), "dhcp") == 0 || strcmp(S(c->eth[0].mode), "both") == 0 ||
 		    strcmp(S(c->eth[1].mode), "dhcp") == 0 || strcmp(S(c->eth[1].mode), "both") == 0;
 	list_text(&b, "DNS servers", c->dns, c->ndns, dhcp ? "those DHCP gives" : "none");
-	list_text(&b, "time servers", c->ntp, c->nntp, dhcp ? "those DHCP gives, else pool.ntp.org" : "pool.ntp.org");
+	list_text(&b, "time servers", c->ntp, c->nntp, dhcp ? "those DHCP gives, else 0, 1 and 2.pool.ntp.org" : "0, 1 and 2.pool.ntp.org");
 	buf_addf(&b, "syslog server: %s\nstatic routes: ", S(c->syslog)[0] != '\0' ? c->syslog : "none");
 	netcfg_routes_text(&b, &c->routes);
 	buf_adds(&b, "\nneighbours: ");

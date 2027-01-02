@@ -359,6 +359,10 @@ func TestEachEvent(t *testing.T) {
 	if len(ts) != 2 || ts[1].msgID != "logCard" || ts[1].text != "the log card was released" || ts[1].event != "logcard" {
 		t.Errorf("the log card: %+v", ts)
 	}
+	ts = s.trapsOf(events.Event{Kind: events.Service, Text: "the service started: x, a log drive was put in"})
+	if len(ts) != 2 || ts[1].msgID != "logCard" || ts[1].text != "a log drive was put in" {
+		t.Errorf("an ACM7004-2's log drive: %+v", ts)
+	}
 	for _, e := range []events.Event{
 		{Kind: events.Activity, Text: "web login (the unit's own password)"},
 		{Kind: events.Activity, Text: "SSH password from 192.0.2.7 accepted (the unit's own password)"},

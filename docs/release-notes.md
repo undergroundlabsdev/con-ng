@@ -1,5 +1,52 @@
 # Release notes
 
+## 1.0.1-rc1
+
+A release candidate with fixes, and a third kind of unit. A star in the [feature table](features.md) marks what is tested in
+software only. Updating from 1.0.0-rc1 takes no special steps: the web UI or the usual commands.
+
+### New: con-ng for the Opengear ACM7004-2
+
+Tried on one ACM7004-2-LMV. It runs the SLC's software, with four serial ports for devices. The
+[install guide](../installer/opengear/ACM7004-2.md) has the way back: the factory system stays in the unit's flash. That way back is not
+yet tried on hardware. Particular to this unit:
+
+- **Two copies of con-ng in the flash.** An update writes the one that does not run; after three bad starts in a row the unit goes back.
+- **Port logs on a USB drive** (256 MB or more, in any of its four USB sockets), with the snapshots, the copies of the settings and
+  the recovery store. `doas con-logcard format` makes one ready.
+- **Ethernet bonding**: eth0 and eth1 as one, Failover or LACP. Off unless set.
+- **Port 1 as the unit's own console**, if you set it. Otherwise all four ports are for devices.
+- **The Erase button**: a factory reset in two steps. **The lights** show bytes on the ports and the link to a mothership.
+
+### On every unit
+
+- **Two line-end options for a port's terminal** (View menu, "Line ends (this port)"): *Implicit CR in
+  every LF*, for a device whose lines run down the screen like stairs, and *Implicit LF in every CR*, for
+  one whose lines overwrite each other. They change the screen only, not the device or the port's log.
+- **Changed: time servers are set from the start.** A unit with no time servers of its own, and none from DHCP, now asks 0, 1 and
+  2.pool.ntp.org. To stop that, turn the time servers off in the network settings.
+- **Fixed: a system that hangs up once it has the password** is now held like one that refused the login, so that con-ng does not try
+  again and again and get the account locked.
+
+### On the SLC
+
+- **Recovery store on a small log drive or card.** With a 1 GB drive the store's usual 256 MiB do not fit beside the port
+  logs; it is then made as large as fits (16 MiB at least). When there is no store, `con-tftp` and the web page say why.
+- **Port logs take three quarters of a small log card or drive at most.**
+- **Fixed: a busy start no longer restarts the unit.** With a card in a PC card slot, the kernel could crash in the first
+  minute or two if the processor was busy just then, for instance with someone already logged in; the unit then
+  started again, several times in a row if it stayed busy.
+
+### On the Opengear IM4200
+
+- **Fixed: a socket whose link comes back** asks for its DHCP address again.
+- **Fixed: a backup, a restore or a log that takes over a minute** is answered with its own words, not with those of a password check.
+
+### mothership
+
+- **Updates of an ACM7004-2** from mothership, as for the other units.
+- **Fixed:** a unit that has no mothership pinned links only to the address it joined.
+
 ## 1.0.0-rc1
 
 A release candidate: everything planned for 1.0 is in, and it is still being proven. It runs on one unit of each make. A star in the

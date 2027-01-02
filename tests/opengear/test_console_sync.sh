@@ -54,7 +54,10 @@ printf '#!/bin/sh\n[ ! -e "%s/fx/none-running" ]\n' "$T" > "$T/bin/pidof"; chmod
 cat > "$T/bin/kill" << EOF
 #!/bin/sh
 echo "kill \$*" >> "$T/calls"
-[ "\$1" != -HUP ] || exit 0 # (sshd reads its configuration again and stays)
+case "\$1" in
+-HUP) exit 0 ;; # (sshd reads its configuration again and stays)
+-USR?) echo "\$1 \$(date +%s%N)" >> "$T/kill-times"; exit 0 ;; # (udhcpc too)
+esac
 for a; do case "\$a" in -*) ;; *) rm -rf "$T/proc/\$a" ;; esac; done
 exit 0
 EOF
@@ -211,7 +214,7 @@ settle() {
 }
 ENV="PATH=$T/bin:$PATH CON_NG_CONSOLED=$T/bin/consoled CON_NG_STATE_DIR=$T/state CON_NG_UPLINK_DIR=$T/uplink CON_NG_RUN=$T/run
 CON_NG_NET_GOOD=$T/good/network.good.json CON_NG_NET_APPLY=$APPLY CON_NG_NET_ROUTES=$T/bin/net-routes CON_NG_DHCP_SCRIPT=$DHCP CON_NG_PROC=$T/proc
-CON_NG_KILL=$T/bin/kill CON_NG_KILLALL=$T/bin/killall CON_NG_IPV6_CONF=$T/v6 CON_NG_RESOLV=$T/resolv.conf
+CON_NG_SYSNET=$T/sys CON_NG_KILL=$T/bin/kill CON_NG_KILLALL=$T/bin/killall CON_NG_IPV6_CONF=$T/v6 CON_NG_RESOLV=$T/resolv.conf
 CON_NG_LOGGER=$T/bin/logger CON_NG_SSHD_PID=$T/sshd.pid CON_NG_ACCOUNTS_MNT=$T/etc-accounts
 CON_NG_UPLINK_FILES=$T/bin/uplink-files CON_NG_SSHD=$T/bin/sshd CON_NG_LIGHTTPD=$T/bin/lighttpd CON_NG_S60LIGHTTPD=$T/bin/S60lighttpd CON_NG_S70=$T/bin/S70console
 CON_NG_S50SSHD=$T/bin/S50sshd CON_NG_SYSLOGD_PID=$T/syslogd.pid CON_NG_KLOGD_PID=$T/klogd.pid CON_NG_S02KLOGD=$T/bin/S02klogd CON_NG_INETD=$T/bin/inetd CON_NG_PIDOF=$T/bin/pidof"
@@ -244,10 +247,10 @@ grep -q '^udhcpc .*-i eth1' "$T/calls" && fail "boot: a DHCP client on eth1 (it 
 grep -q '^udhcpd' "$T/calls" && fail "boot: a DHCP server started by default: $(calls)"
 [ ! -e "$T/run/net/udhcpd-eth1.conf" ] && [ ! -e "$T/run/udhcpd-eth1.pid" ] || fail "boot: a DHCP server's files by default"
 [ -s "$T/run/udhcpc.eth0.pid" ] || fail "boot: the DHCP client's pid file: $(ls "$T/run")"
-# No time server set and none from DHCP: ntpd on the built-in default, pool.ntp.org, with
+# No time server set and none from DHCP: ntpd on the built-in defaults, with
 # net-apply for its events (the RTC set from the clock once synchronised).
-called "ntpd -n -S $APPLY -p pool.ntp.org" || fail "boot: ntpd not on the default time server pool.ntp.org: $(calls)"
-[ "$(cat "$T/run/ntp.servers" 2> /dev/null)" = pool.ntp.org ] || fail "boot: ntp.servers: $(cat "$T/run/ntp.servers" 2>&1)"
+called "ntpd -n -S $APPLY -p 0.pool.ntp.org -p 1.pool.ntp.org -p 2.pool.ntp.org" || fail "boot: ntpd not on the default time servers: $(calls)"
+[ "$(cat "$T/run/ntp.servers" 2> /dev/null)" = "0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org" ] || fail "boot: ntp.servers: $(cat "$T/run/ntp.servers" 2>&1)"
 called "hostname -F $T/run/net/hostname" || fail "boot: the host name: $(calls)"
 [ -e "$T/resolv.conf" ] && fail "boot: resolv.conf written though eth0 takes DHCP"
 [ "$(cat "$T/v6/eth0/autoconf" "$T/v6/eth0/accept_ra" "$T/v6/eth0/disable_ipv6" 2> /dev/null | tr '\n' ' ')" = "1 1 0 " ] ||
@@ -391,7 +394,7 @@ has eth0 10.9.9.9/24 && has eth0 2001:db8::9/64 || fail "links-refused: t4's add
 called "ip -6 route add default via fe80::1 dev eth0" || fail "t4: the IPv6 gateway: $(calls)"
 [ "$(cat "$T/v6/eth0/autoconf" "$T/v6/eth0/accept_ra" "$T/v6/eth0/disable_ipv6" | tr '\n' ' ')" = "0 0 0 " ] || fail "t4: eth0's IPv6 (static with a gateway)"
 [ "$(cat "$T/link.eth1")" = down ] || fail "t4: eth1 (off) is not down"
-called "ntpd -n -S $APPLY -p pool.ntp.org" || fail "t4: ntpd not back on the default when the servers went: $(calls)"
+called "ntpd -n -S $APPLY -p 0.pool.ntp.org -p 1.pool.ntp.org -p 2.pool.ntp.org" || fail "t4: ntpd not back on the default when the servers went: $(calls)"
 [ -n "$ntp_pid" ] && called "kill $ntp_pid" || fail "t4: ntpd ('$ntp_pid') not stopped when the servers went: $(calls)"
 [ "$(cat "$T/resolv.conf")" = "" ] || fail "t4: resolv.conf with no DNS servers is not empty"
 echo t4 > "$T/elsewhere/c"; ln -s "$T/elsewhere/c" "$T/state/network.confirm.l"; rm -f "$T/state/network.confirm"
@@ -473,7 +476,7 @@ grep -q '^ntpd' "$T/calls" && fail "dhcp: the same time server restarted ntpd"
 EV=renew lease ip=192.168.0.1 mask=24 dns=10.1.2.53
 has eth0 192.168.0.1/24 && ! has eth0 10.1.2.4/24 || fail "both-keeps-fixed: a lease of the fixed address: $(cat "$T/addrs")"
 # That lease offers no time server: DHCP's goes, and ntpd is back on the default.
-called "ntpd -n -S $APPLY -p pool.ntp.org" || fail "dhcp: ntpd not back on the default when DHCP's time server went: $(calls)"
+called "ntpd -n -S $APPLY -p 0.pool.ntp.org -p 1.pool.ntp.org -p 2.pool.ntp.org" || fail "dhcp: ntpd not back on the default when DHCP's time server went: $(calls)"
 EV=deconfig lease
 has eth0 192.168.0.1/24 || fail "both-keeps-fixed: deconfig took the fixed address: $(calls)"
 grep -q 'flush\|del 192.168.0.1' "$T/calls" && fail "both-keeps-fixed: deconfig: $(calls)"
@@ -481,6 +484,39 @@ grep -q 'flush\|del 192.168.0.1' "$T/calls" && fail "both-keeps-fixed: deconfig:
 EV=bound lease ip=10.1.2.5 mask=24
 EV=nak lease
 has eth0 192.168.0.1/24 && ! has eth0 10.1.2.5/24 || fail "both-keeps-fixed: nak: $(cat "$T/addrs")"
+
+# ---- link-back: eth0's cable out and in again (on another network, say): its DHCP client lets the
+# lease go and asks again at once (SIGUSR2, a pause, SIGUSR1); once more if no lease has come ten
+# seconds later, the fixed address beside it being none. eth1 (off here) and a DHCP server: never. ----
+mkdir -p "$T/sys/eth0" "$T/sys/eth1"
+link() { echo "$2" > "$T/sys/$1/carrier"; }
+after() { NOW=$((NOW + $1)); cs; }
+signals() { grep '^kill' "$T/calls" | tr '\n' ,; }
+client=$(cat "$T/run/udhcpc.eth0.pid")
+was=$NOW; mv "$T/run/net-trial" "$T/trial.aside" # (its time does not run out here)
+link eth0 1; link eth1 1; after 2
+[ -z "$(signals)" ] || fail "link-back: at the first look: $(signals)"
+link eth0 0; link eth1 0; after 2
+[ -z "$(signals)" ] || fail "link-back: a link going down: $(signals)"
+rm -f "$T/kill-times"; link eth0 1; link eth1 1; after 2
+[ "$(signals)" = "kill -USR2 $client,kill -USR1 $client," ] || fail "link-back: not let go and asked again: '$(signals)'"
+logged "-t console eth0 link up: its DHCP lease let go and asked for again" || fail "link-back: not logged: $(calls)"
+awk '$1 == "-USR2" { a = $2 } $1 == "-USR1" { b = $2 } END { exit !(a && b - a >= 900000000) }' "$T/kill-times" 2> /dev/null || fail "link-back: both signals at once"
+after 2; [ -z "$(signals)" ] || fail "link-back: a link that stayed up: $(signals)"
+after 8; [ "$(signals)" = "kill -USR1 $client," ] || fail "link-back: no lease after ten seconds: '$(signals)'"
+after 20; [ -z "$(signals)" ] || fail "link-back: asked a third time: $(signals)"
+link eth0 0; after 2; link eth0 1; after 2
+EV=bound lease ip=10.9.9.3 mask=24
+after 12; [ -z "$(signals)" ] || fail "link-back: a lease is there, and it was asked once more: $(signals)"
+EV=nak lease
+link eth0 0; after 2; link eth0 1; after 2; link eth0 0; after 12
+[ -z "$(signals)" ] || fail "link-back: the cable is out again, and it was asked: $(signals)"
+rm "$T/sys/eth0/carrier"; after 2; link eth0 1; after 2
+[ "$(signals)" = "kill -USR2 $client,kill -USR1 $client," ] || fail "link-back: a link that could not be read in between: '$(signals)'"
+[ "$(cat "$T/run/udhcpc.eth0.pid")" = "$client" ] && ! grep -q '^udhcp' "$T/calls" && [ ! -e "$T/run/udhcpd-eth1.pid" ] || fail "link-back: a client or server was started: $(calls)"
+has eth0 192.168.0.1/24 || fail "link-back: the fixed address: $(cat "$T/addrs")"
+rm -rf "$T/sys/eth0" "$T/sys/eth1" "$T/run/link.eth0" "$T/run/link.eth1" "$T/run/lease-asked.eth0"
+NOW=$was; mv "$T/trial.aside" "$T/run/net-trial"
 EV=bound lease ip=10.1.2.3 mask=24 'ntpsrv=192.0.2.7 -x'
 grep -q 'logger -t dhcp eth0: a lease with a bad time server was refused' "$T/calls" || fail "dhcp: a bad time server not refused: $(calls)"
 

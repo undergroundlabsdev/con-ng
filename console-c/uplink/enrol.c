@@ -184,7 +184,16 @@ static int to_change(const char *dir, char **b, size_t *n, struct joined *j, cha
 	return fail(err, errlen, DAMAGED);
 }
 
-int enrol_internet(const char *dir, bool on, char *err, size_t errlen)
+/* dir held while its mothership.json is read, changed and written back (safefile_lock): con-mothership
+ * and con-uplink both do that, and the one that wrote last would undo the other's change. */
+static int hold(const char *dir, char *err, size_t errlen)
+{
+	char p[PATH_MAX];
+	safefile_join(p, sizeof p, dir, JOINED);
+	return safefile_lock(p, 2000, err, errlen);
+}
+
+static int set_internet(const char *dir, bool on, char *err, size_t errlen)
 {
 	char *b;
 	size_t n;
@@ -193,6 +202,16 @@ int enrol_internet(const char *dir, bool on, char *err, size_t errlen)
 		return -1;
 	int rc = j.internet == on ? 0 : rewrite(dir, b, n, "\"internet\"", on ? "true" : NULL, err, errlen);
 	free(b);
+	return rc;
+}
+
+int enrol_internet(const char *dir, bool on, char *err, size_t errlen)
+{
+	int lock = hold(dir, err, errlen);
+	if (lock == -1)
+		return -1;
+	int rc = set_internet(dir, on, err, errlen);
+	safefile_unlock(lock);
 	return rc;
 }
 
@@ -206,12 +225,12 @@ static int rewrite_text(const char *dir, const char *b, size_t n, const char *ke
 	return rc;
 }
 
-int enrol_address(const char *dir, const char *address, char out[LNK_ADDR_MAX], char *err, size_t errlen)
+static int set_address(const char *dir, const char *out, char *err, size_t errlen)
 {
 	char *b;
 	size_t n;
 	struct joined j;
-	if (lnk_address(address, out, LNK_ADDR_MAX, err, errlen) != 0 || to_change(dir, &b, &n, &j, err, errlen) != 0)
+	if (to_change(dir, &b, &n, &j, err, errlen) != 0)
 		return -1;
 	int rc = j.id[0] == '\0' ? fail(err, errlen, "this unit has not seen mothership's ID yet: let it link once at "
 						     "its current address first")
@@ -220,7 +239,17 @@ int enrol_address(const char *dir, const char *address, char out[LNK_ADDR_MAX], 
 	return rc;
 }
 
-int enrol_pin(const char *dir, const char *id, char *err, size_t errlen)
+int enrol_address(const char *dir, const char *address, char out[LNK_ADDR_MAX], char *err, size_t errlen)
+{
+	int lock;
+	if (lnk_address(address, out, LNK_ADDR_MAX, err, errlen) != 0 || (lock = hold(dir, err, errlen)) == -1)
+		return -1;
+	int rc = set_address(dir, out, err, errlen);
+	safefile_unlock(lock);
+	return rc;
+}
+
+static int set_pin(const char *dir, const char *id, char *err, size_t errlen)
 {
 	char *b;
 	size_t n;
@@ -233,6 +262,16 @@ int enrol_pin(const char *dir, const char *id, char *err, size_t errlen)
 	else if (rewrite_text(dir, b, n, "\"mothership_id\"", id, err, errlen) != 0)
 		rc = 1;
 	free(b);
+	return rc;
+}
+
+int enrol_pin(const char *dir, const char *id, char *err, size_t errlen)
+{
+	int lock = hold(dir, err, errlen);
+	if (lock == -1)
+		return 1;
+	int rc = set_pin(dir, id, err, errlen);
+	safefile_unlock(lock);
 	return rc;
 }
 

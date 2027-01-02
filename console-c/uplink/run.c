@@ -2229,7 +2229,11 @@ static void connected(struct loop *lp, int fd, short ev, void *arg)
 	l->state = L_HANDSHAKE;
 	timer_set(r, &l->limit, DIAL_MS, connect_late, l);
 	tlsx_peer_free(&l->peer);
-	snprintf(l->pinned, sizeof l->pinned, "%s", r->en->joined.id);
+	/* The one pinned at the joined address; at another, the ID its entry in the signed database
+	 * gives (an entry without one: the one pinned). */
+	const struct joined *j = &r->en->joined;
+	bool other = j->id[0] != '\0' && l->m.id[0] != '\0' && strcmp(l->m.address, j->address) != 0;
+	snprintf(l->pinned, sizeof l->pinned, "%s", other ? l->m.id : j->id);
 	l->peer = (struct tlsx_peer){.ca = r->en->ca, .host = l->host, .pinned = l->pinned};
 	l->showed_last = enrol_shows_last(r->en);
 	l->ssl = tlsx_new(r->ctx, fd, &l->peer, enrol_shown(r->en), r->en->key, why, sizeof why);
@@ -2392,18 +2396,23 @@ static bool other_ip(const char *name, const char *host)
 }
 
 /* The motherships to link to: the database's, else the one joined. The one pinned is where
- * this unit was told it is, whatever address the database gives it. */
+ * this unit was told it is, whatever address the database gives it. With none pinned, the
+ * joined address alone: the ID seen there is pinned, not that of whichever answers first; the
+ * others follow once it is. */
 static int targets(const struct run *r, struct mothership *t)
 {
 	const struct unitdb *db = r->en->db;
 	const struct joined *j = &r->en->joined;
+	const bool pinned = j->id[0] != '\0', sole = db != NULL && db->listed == 1;
 	char host[LNK_ADDR_MAX];
 	int n = 0;
 	for (int i = 0; db != NULL && i < db->n; i++) {
 		struct mothership m = db->m[i];
 		if (m.address[0] == '\0' || lnk_with_port(db->m[i].address, m.address, sizeof m.address) != 0)
 			continue;
-		if (j->id[0] != '\0' && (strcmp(m.id, j->id) == 0 || (m.id[0] == '\0' && db->listed == 1))) {
+		if (!pinned && !sole && strcmp(m.address, j->address) != 0)
+			continue;
+		if ((sole && (!pinned || m.id[0] == '\0')) || (pinned && strcmp(m.id, j->id) == 0)) {
 			strcpy(m.address, j->address);
 			lnk_host(m.address, host, sizeof host);
 			if (m.name[0] != '\0' && other_ip(m.name, host))

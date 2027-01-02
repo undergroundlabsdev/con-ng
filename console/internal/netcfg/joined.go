@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // The words of Config.Joined: eth0 and eth1 as one device, bond0, with eth0's settings
@@ -16,11 +17,28 @@ const (
 	JoinedLACP     = "lacp"
 )
 
-// OfferJoined is the offer of joining the two sockets. No unit has it yet: root's scripts
-// (console-sync, S39ramnet) have to know bond0 first. A file that says it on a unit without
+// OfferJoined is the offer of joining the two sockets. A file that says it on a unit without
 // the offer is read without it (LoadFor), as a version that does not know the name reads it:
 // the unit keeps its address, on eth0.
 const OfferJoined = "joined"
+
+// JoinsFile is in the image of a board that has this offer (the ACM7004-2; not the SLC, whose trial on
+// the hardware is owed). Root's net-join and con-update go by the same file.
+const JoinsFile = "usr/lib/con-ng/joins-1"
+
+// Offers are those of this unit: a program sets them at its start, by OffersOf.
+var Offers = SLCOffers
+
+// OffersOf gives the offers of the unit whose system is under root ("": "/").
+func OffersOf(root string) []string {
+	if root == "" {
+		root = "/"
+	}
+	if _, err := os.Stat(filepath.Join(root, JoinsFile)); err != nil {
+		return SLCOffers
+	}
+	return append(slices.Clone(SLCOffers), OfferJoined)
+}
 
 // bond is the joined device's name.
 const bond = "bond0"

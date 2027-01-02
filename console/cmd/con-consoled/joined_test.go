@@ -18,13 +18,13 @@ import (
 // network-files with the sockets joined and apart again: net-join's word, the devices, and no
 // DHCP server on a socket that is not there.
 func TestJoinedNetworkFiles(t *testing.T) {
-	defer func(was []string) { slcOffers = was }(slcOffers)
+	defer func(was []string) { netcfg.Offers = was }(netcfg.Offers)
 	out, src := t.TempDir(), filepath.Join(t.TempDir(), "network.json")
 	c := netcfg.Config{Hostname: "x", Eth0: netcfg.Iface{Mode: "static", Address: "192.0.2.10/24"}, DNS: []string{"192.0.2.53"},
 		Eth1: netcfg.Iface{Mode: "static", Address: "192.168.250.1/24", DHCPServer: &netcfg.DHCPRange{From: "192.168.250.10", To: "192.168.250.20"}}}
 	files := func(joined string, offers []string, want map[string]string) {
 		t.Helper()
-		slcOffers = offers
+		netcfg.Offers = offers
 		c.Joined = joined
 		if err := netcfg.Save(src, c); err != nil {
 			t.Fatal(err)
@@ -50,7 +50,7 @@ func TestJoinedNetworkFiles(t *testing.T) {
 // con-net with joined sockets: only where offered; what is said before; the second yes; eth1's
 // settings saved and not used; and the panel's way back takes them apart.
 func TestConNetJoined(t *testing.T) {
-	defer func(was []string, f joined.Files) { slcOffers, joinedFiles = was, f }(slcOffers, joinedFiles)
+	defer func(was []string, f joined.Files) { netcfg.Offers, joinedFiles = was, f }(netcfg.Offers, joinedFiles)
 	dir, d := stateDir(t, false), t.TempDir()
 	trial := filepath.Join(d, "net-trial")
 	cfg := config{state: dir, netTrial: trial, netGood: filepath.Join(d, "network.good.json")}
@@ -64,13 +64,19 @@ func TestConNetJoined(t *testing.T) {
 		}
 	}
 	net("hostname [NAME]", "bond", "failover")
-	slcOffers = append([]string{netcfg.OfferJoined}, netcfg.SLCOffers...)
+	netcfg.Offers = append([]string{netcfg.OfferJoined}, netcfg.SLCOffers...)
 	net("bond [off|failover|lacp]", "bond", "both")
-	net("eth1 is no longer an emergency port", "bond", "failover")
+	net("eth1 is no longer an emergency port: if the network fails, only the serial console (and the front panel) are left.", "bond", "failover")
+	cfg.root = t.TempDir()
+	os.MkdirAll(filepath.Join(cfg.root, "etc"), 0o755)
+	os.WriteFile(filepath.Join(cfg.root, "etc/con-ng-board"), []byte("make=Opengear\nmodel=ACM7004-2\nport1=yes\n"), 0o644)
+	net("if the network fails, only the console on port 1, if port 1 is set to be it", "bond", "lacp")
+	cfg.root = ""
+	net("applied", "bond", "failover")
 	net("no lacp suspend-individual", "bond", "lacp")
 	net("after 4 minutes", "bond", "failover")
 	net("saved; not used while eth1 is bonded", "static", "eth1", "192.168.250.1/24")
-	c, _ := netcfg.LoadFor(filepath.Join(dir, "network.json"), slcOffers)
+	c, _ := netcfg.LoadFor(filepath.Join(dir, "network.json"), netcfg.Offers)
 	os.WriteFile(trial, []byte(c.Trial+" 999999999\n"), 0o600)
 	os.WriteFile(joinedFiles.State, []byte("mode=failover\nresult=failed no module\n"), 0o600)
 	net("Ethernet bonding: Failover\n  eth0 and eth1 could not be bonded: no module. eth0 is used alone.\n  eth1's own", "show")
@@ -124,7 +130,7 @@ func TestConNetJoined(t *testing.T) {
 	stop := putOnTrial(t, dir, trial)
 	netKeep(cfg, "eth1", 300*time.Millisecond, io.Discard)
 	stop()
-	if c, _ := netcfg.LoadFor(filepath.Join(dir, "network.json"), slcOffers); c.Joined != "" || c.Eth1.Mode != "dhcp" {
+	if c, _ := netcfg.LoadFor(filepath.Join(dir, "network.json"), netcfg.Offers); c.Joined != "" || c.Eth1.Mode != "dhcp" {
 		t.Errorf("the panel: %+v", c)
 	}
 }

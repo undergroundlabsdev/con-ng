@@ -166,14 +166,22 @@ func TestAckEventCount(t *testing.T) {
 	}
 }
 
+// fakeHwmon is a board's sensor behind another chip's, which is hot and has limits of its own.
 func fakeHwmon(t *testing.T, root string, files map[string]string) {
 	t.Helper()
-	for name, v := range files {
-		p := filepath.Join(root, "sys/class/hwmon/hwmon0", name)
+	put := func(name, v string) {
+		p := filepath.Join(root, "sys/class/hwmon", name)
 		os.MkdirAll(filepath.Dir(p), 0o755)
 		if err := os.WriteFile(p, []byte(v+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for name, v := range map[string]string{"name": "phy", "temp1_input": "95000", "temp1_max": "20000", "temp1_crit": "30000"} {
+		put("hwmon0/"+name, v)
+	}
+	put("hwmon1/name", "lm75")
+	for name, v := range files {
+		put("hwmon1/"+name, v)
 	}
 }
 
@@ -262,6 +270,15 @@ func TestServiceStartEvent(t *testing.T) {
 	if len(evs) != 2 || evs[0].Kind != events.Service || evs[0].Text != "the service started: abc1234, bank 1" ||
 		evs[1].Text != "the service started: abc1234, bank 1, after a settings restore" {
 		t.Fatalf("%+v", evs)
+	}
+	// An ACM7000 has volumes of its flash, or runs from RAM.
+	os.WriteFile(filepath.Join(root, "etc/con-ng-board"), []byte("model=ACM7004-2\n"), 0o644)
+	serviceStarted(ring, root, "")
+	os.Mkdir(filepath.Join(root, "dev"), 0o755)
+	os.WriteFile(filepath.Join(root, "dev/con-ng-flash"), []byte("3\n"), 0o644)
+	serviceStarted(ring, root, "")
+	if evs := all(t, ring); len(evs) != 4 || evs[2].Text != "the service started: abc1234, from RAM" || evs[3].Text != "the service started: abc1234, volume 3" {
+		t.Fatalf("an ACM7000: %+v", evs)
 	}
 }
 

@@ -19,7 +19,7 @@ tr '\0' '\n' <"/proc/$$/environ" >"$rec.env"
 cp "$known" "$rec.known"
 [ -n "$key" ] && { cp "$key" "$rec.key"; stat -c %a "$key" >"$rec.keymode"; }
 case $mode in
-changed | typechanged | forged | permforged | badopt | noauth | noanswer | hang) nopw=1 ;;
+changed | typechanged | forged | permforged | badopt | noauth | noanswer | hang | lostearly) nopw=1 ;;
 esac
 if [ -z "$nopw" ]; then
 	"$SSH_ASKPASS" "netops@$host's password: " >"$rec.password" 2>/dev/null
@@ -32,6 +32,10 @@ Host key verification failed.'
 case $mode in
 refuse) echo "netops@$host: Permission denied (password)." >&2; exit 255 ;;
 noanswer) echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255 ;;
+hangup | lostearly) echo 'Connection closed by 192.0.2.1 port 22' >&2; exit 255 ;; # after the password, or before it
+toomany) echo 'Received disconnect from 192.0.2.1 port 22:2: Too many authentication failures' >&2; exit 255 ;;
+lostlater) echo 'sshconnect2.c:ssh_userauth2():482 (bin=ssh, pid=71): Authenticated to 192.0.2.1 ([192.0.2.1]:22) using "password".
+Connection closed by 192.0.2.1 port 22' >&2; exit 255 ;;
 badopt) echo 'command-line line 0: Bad configuration option: frobnicate' >&2; exit 255 ;;
 unsupported) echo 'command-line line 0: Unsupported option "gssapiauthentication"' >&2 ;;
 permforged) echo "x@h: Permission denied (publickey,

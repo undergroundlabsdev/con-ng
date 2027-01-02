@@ -36,7 +36,7 @@ struct sys {
 	char key_fp[SSHKEY_FP_LEN];
 	unsigned pw_gen;
 	/* the hold and the delay */
-	bool refused;
+	bool refused, dropped; /* dropped: by hanging up, or the connection was lost just then */
 	time_t refused_at;
 	bool changed; /* it showed another host key than the accepted one */
 	time_t changed_at;
@@ -138,7 +138,9 @@ static void learn(struct sys *s, enum sysport_end how)
 		s->fails = 0;
 		break;
 	case SYSPORT_END_REFUSED:
+	case SYSPORT_END_DROPPED:
 		s->refused = true;
+		s->dropped = how == SYSPORT_END_DROPPED;
 		s->refused_at = ts.tv_sec;
 		s->changed = false; /* the system has the accepted key */
 		s->fails = 0;
@@ -166,7 +168,7 @@ static void let_go(struct sys *s)
 static bool may_try(const struct sys *s, char *err, size_t errlen)
 {
 	if (s->refused) {
-		snprintf(err, errlen, "%s", SYSMGR_LOGIN_REFUSED);
+		snprintf(err, errlen, "%s", s->dropped ? SYSMGR_LOGIN_DROPPED : SYSMGR_LOGIN_REFUSED);
 		return false;
 	}
 	if (s->fails == 0)
@@ -805,6 +807,7 @@ void syslogin_json(struct buf *b, const struct syslogin *r)
 }
 
 #define TEST_REFUSED "the system refused the login"
+#define TEST_DROPPED TEST_REFUSED ", or the connection was lost just after the password was given"
 
 static void test_free(struct test *t)
 {
@@ -827,6 +830,8 @@ static void test_answer(struct test *t, const struct syslogin *r)
 		let_go(s);
 	else if (s != NULL && strcmp(r->reason, TEST_REFUSED) == 0)
 		learn(s, SYSPORT_END_REFUSED);
+	else if (s != NULL && strcmp(r->reason, TEST_DROPPED) == 0)
+		learn(s, SYSPORT_END_DROPPED);
 	else if (s != NULL && strncmp(r->reason, SYSPORT_KEY_CHANGED, sizeof SYSPORT_KEY_CHANGED - 1) == 0)
 		learn(s, SYSPORT_END_CHANGED);
 	syslogin_fn done = t->done;
@@ -862,6 +867,8 @@ static void test_ended(void *arg, enum sysport_end how, const char *text)
 			snprintf(r.reason, sizeof r.reason, "%s", w);
 		else if (strcmp(w, SYSPORT_REFUSED) == 0)
 			snprintf(r.reason, sizeof r.reason, "%s", TEST_REFUSED);
+		else if (strcmp(w, SYSPORT_DROPPED) == 0)
+			snprintf(r.reason, sizeof r.reason, "%s", TEST_DROPPED);
 		else if (strncmp(w, share, sizeof share - 1) == 0)
 			snprintf(r.reason, sizeof r.reason, "the unit and the system have no algorithms in common for one kind (%s): use First connection",
 				 w + sizeof share - 1);

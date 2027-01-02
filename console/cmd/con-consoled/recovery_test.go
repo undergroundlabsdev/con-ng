@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"con-ng/console/internal/audit"
+	"con-ng/console/internal/recovery"
 	"con-ng/console/internal/recoverycfg"
 )
 
@@ -220,6 +221,24 @@ func TestTftpStatus(t *testing.T) {
 	cfg.recoveryDir = filepath.Join(cfg.recoveryDir, "gone")
 	if out := tftpMust(t, cfg, "", "status"); !strings.Contains(out, "no store: the log card is not mounted") {
 		t.Errorf("status: %s", out)
+	}
+	acm := cfg // (another board, whose log card is a USB drive)
+	acm.root = t.TempDir()
+	os.Mkdir(filepath.Join(acm.root, "etc"), 0o755)
+	os.WriteFile(filepath.Join(acm.root, "etc/con-ng-board"), []byte("model=ACM7004-2\nusb=yes\n"), 0o644)
+	if _, err := openStore(acm); err == nil || err.Error() != "no store: the log drive is not mounted" {
+		t.Errorf("the store of an ACM7004-2: %v", err)
+	}
+	// the drive is there, the store is not: what console-sync said
+	acm.recoveryDir = filepath.Join(acm.root, "mnt/recovery/files")
+	os.MkdirAll(filepath.Join(acm.root, "mnt/con-ng-logs"), 0o755)
+	if _, err := openStore(acm); err == nil || !strings.Contains(err.Error(), "few seconds after") {
+		t.Errorf("a drive without a store yet: %v", err)
+	}
+	os.MkdirAll(filepath.Join(acm.root, "run/con-ng"), 0o755)
+	os.WriteFile(filepath.Join(acm.root, recovery.SaidFile), []byte("the recovery store was not made: no room\n"), 0o644)
+	if _, err := openStore(acm); err == nil || err.Error() != "no store: the recovery store was not made: no room" {
+		t.Errorf("a drive without room for a store: %v", err)
 	}
 	for _, args := range [][]string{{"list"}, {"add", "a"}, {"rm", "a"}} {
 		if _, err := tftpRun(cfg, "", args...); err == nil || !strings.Contains(err.Error(), "no store") {

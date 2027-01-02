@@ -334,6 +334,8 @@ func (s *Server) ports(c net.Conn, u auth.User) {
 		state := "on"
 		if h.State() == "off" {
 			state = "off"
+		} else if h.Closed() == hub.ErrConsole {
+			state = "console"
 		}
 		if !u.MayUse(n) {
 			state += "\twatch"
@@ -436,6 +438,7 @@ type Port struct {
 	N         int
 	Name      string
 	Off       bool
+	Console   bool // the unit's own console, no device port
 	WatchOnly bool
 }
 
@@ -455,7 +458,7 @@ func Ports(path string) ([]Port, error) {
 		if len(f) < 3 {
 			break
 		}
-		p := Port{Name: f[1], Off: f[2] == "off", WatchOnly: len(f) > 3}
+		p := Port{Name: f[1], Off: f[2] == "off", Console: f[2] == "console", WatchOnly: len(f) > 3}
 		if p.N, err = strconv.Atoi(f[0]); err == nil {
 			out = append(out, p)
 		}

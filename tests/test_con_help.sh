@@ -18,36 +18,43 @@ not_for_people="con-consoled con-uplink con-hold con-help con-announce con-neigh
 of_make() { # of_make OVERLAY MK...: the commands its image has
     o=$1; shift
     ls "$o/usr/sbin" "$o/usr/bin" 2> /dev/null | grep '^con-'
-    cat "$@" | grep 'INSTALL' | sed -n 's|.*$(TARGET_DIR)/usr/s*bin/\(con-[a-z-]*\).*|\1|p'
+    cat "$@" | grep 'INSTALL' | sed -n 's|.*$(TARGET_DIR)/usr/s*bin/\(con-[a-z0-9-]*\).*|\1|p'
 }
-listed() { sed -n 's/^c \(con-[a-z-]*\) .*/\1/p' "$help"; }
+listed() { sed -n 's/^c \(con-[a-z0-9-]*\) .*/\1/p' "$help"; }
 of_make "$slc" "$pam/con-ng-pam.mk" "$R/br-external/package/con-ng-console/con-ng-console.mk" | sort -u > "$T/slc"
 of_make "$og" "$pam/con-ng-pam.mk" "$R/br-external/package/con-ng-console-c/con-ng-console-c.mk" | sort -u > "$T/og"
 [ "$(wc -l < "$T/slc")" -ge 15 ] && [ "$(wc -l < "$T/og")" -ge 8 ] || fail "the test does not find the commands: $(cat "$T/slc" "$T/og" | tr '\n' ' ')"
 # (the C service's programs are installed by its own Makefile)
 echo con-attach >> "$T/og"
-for n in $(cat "$T/slc" "$T/og" | sort -u); do
+# The ACM7000's: the SLC's, and what its board folder adds.
+acm=$R/br-external/board/opengear-acm7000/rootfs-overlay
+{ cat "$T/slc"; of_make "$acm" /dev/null; } | sort -u > "$T/acm"
+grep -qx con-port1 "$T/acm" && ! grep -qx con-port1 "$T/slc" "$T/og" || fail "con-port1 is the ACM7000's alone"
+for n in $(cat "$T/slc" "$T/og" "$T/acm" | sort -u); do
     case " $not_for_people " in *" $n "*) continue ;; esac
     listed | grep -qx "$n" || fail "con-help does not list $n"
 done
-for n in $(listed); do grep -qx "$n" "$T/slc" "$T/og" || fail "con-help lists $n, which no image has"; done
+for n in $(listed); do grep -qx "$n" "$T/slc" "$T/og" "$T/acm" || fail "con-help lists $n, which no image has"; done
 
 # Only what is in the image; for a user without any right.
-for make in slc og; do
+for make in slc og acm; do
     mkdir -p "$T/$make.root/usr/sbin" "$T/$make.root/usr/bin"
     while read -r n; do : > "$T/$make.root/usr/sbin/$n"; chmod 755 "$T/$make.root/usr/sbin/$n"; done < "$T/$make"
     CON_NG_ROOT=$T/$make.root sh "$help" > "$T/out" 2> "$T/err" || fail "con-help on $make: status $?"
     [ ! -s "$T/err" ] || fail "con-help on $make: $(cat "$T/err")"
     [ "$(wc -l < "$T/out")" -le 28 ] || fail "con-help on $make is longer than a screen"
     awk 'length > 79' "$T/out" | grep . && fail "con-help on $make: a line wider than a screen"
-    sed -n 's/^  \(con-[a-z-]*\) .*/\1/p' "$T/out" | sort > "$T/shown"
+    sed -n 's/^  \(con-[a-z0-9-]*\) .*/\1/p' "$T/out" | sort > "$T/shown"
     listed | sort | grep -xF -f "$T/$make" > "$T/want"
     cmp -s "$T/shown" "$T/want" || fail "con-help on $make shows: $(tr '\n' ' ' < "$T/shown")"
 done
 CON_NG_ROOT=$T/slc.root sh "$help" | grep -q con-flash && fail "con-help on an SLC names con-flash"
+CON_NG_ROOT=$T/slc.root sh "$help" | grep -q "con-panel .*what the front panel may do" || fail "con-help on an SLC: con-panel"
+mkdir -p "$T/slc.root/etc"; cp "$R/br-external/board/opengear-acm7000/rootfs-overlay/etc/con-ng-board" "$T/slc.root/etc/"
+CON_NG_ROOT=$T/slc.root sh "$help" | grep -q "con-panel .*what the Erase button may do" || fail "con-help on a unit with an Erase button: con-panel"
 
 # help, -h and --help, with nothing there that they could use.
-for f in "$slc"/usr/sbin/con-* "$pam"/src/power/con-power "$pam"/src/power/con-ups "$R/br-external/package/con-ng-console/con-ldap"; do
+for f in "$slc"/usr/sbin/con-* "$R"/br-external/board/opengear-acm7000/rootfs-overlay/usr/sbin/con-panel "$acm/usr/sbin/con-port1" "$pam"/src/power/con-power "$pam"/src/power/con-ups "$R/br-external/package/con-ng-console/con-ldap"; do
     n=${f##*/}
     for w in help -h --help; do
         env -i PATH="$PATH" CON_NG_RUN="$T/none" CON_NG_STATE_DIR="$T/none" CON_NG_CONSOLED="$T/none/x" sh "$f" $w > "$T/out" 2> "$T/err" < /dev/null

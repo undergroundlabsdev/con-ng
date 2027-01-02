@@ -49,10 +49,13 @@ Honest limits:
 
 ## Installing
 
-1. Back up the CF card (`dd` it on a PC) first. This is the only way back.
-2. Get `con-ng-slc-installer-VERSION.tgz` and its `.md5` (the update's "key") from
-   `https://downloads.undergroundlabs.dev/con-ng/installer/`, and load it with the unit's firmware update (web UI: Firmware & Configurations;
-   or `admin firmware update ...`), with the `.md5` content as the key. `docs/testing.md`
+**Where the commands go:** each is marked *on your PC* (Linux, Mac or Windows), *on the unit* or *at the boot loader*.
+[Where to type the commands](../../docs/commands-on-your-pc.md) explains that and has the commands for each system.
+
+1. Back up the CF card on your PC first ([how](#going-back-to-stock)). This is the only way back.
+2. **On your PC** (any system, with the browser): get `con-ng-slc-installer-VERSION.tgz` and its `.md5` (the update's "key") from
+   `https://downloads.undergroundlabs.dev/con-ng/installer/`. Load it with the firmware update of the unit's stock firmware (its web UI: Firmware & Configurations;
+   or, **on the unit**, in the stock CLI: `admin firmware update ...`), with the `.md5` content as the key. `docs/testing.md`
    describes what to expect, including the old stock web UI's quirks.
 3. When the update's log ends with `con-ng: done`, restart the unit. The installer runs on the
    console (9600 baud) and the front panel, then the unit restarts into con-ng.
@@ -79,13 +82,17 @@ The installer carries the public key and checks the signature, each size and eac
 it changes the card. It takes format 2 only: on a first line of another format it says
 "release format N" and "installer takes format 2", and changes nothing (an installer of before
 says "unknown release format" on a release of format 2): use the installer package published
-with the release. You can check a download yourself:
+with the release. You can check a download yourself. **On your PC (Linux)**, in a checkout of this repository's `installer/slc`:
 
     xxd -r -p manifest.sig > manifest.sig.bin    # any hex decoder will do
     openssl pkeyutl -verify -pubin -inkey keys/release-signing-key.pub.pem -rawin \
         -in manifest -sigfile manifest.sig.bin
     sha256sum con-ng-VERSION-uImage con-ng-VERSION-system.squashfs \
         con-ng-VERSION-con-update                # compare with the manifest
+
+**On a Mac** the same, with OpenSSL 3 (the `openssl` that comes with macOS is another program: `brew install openssl@3`, and call
+it as `$(brew --prefix openssl@3)/bin/openssl`) and `shasum -a 256` in place of `sha256sum`. **On Windows** use a Linux under WSL for the
+signature; the sums alone, in the Command Prompt: `certutil -hashfile FILE SHA256`.
 
 The stock FPGA design file is not part of a release and is in no system image: the installer
 takes it from the unit's own stock firmware and keeps it on the settings filesystem
@@ -104,33 +111,44 @@ original card, an image of it that you made yourself, or an old archived Lantron
 found elsewhere (which may not match your model or hardware revision).
 
 **Before installing, make an image of the internal CF card.** Switch the unit off, take the
-card out, and copy all of it on a PC with a card reader (check the device name with `lsblk`
-first: `dd` overwrites whatever it is given):
+card out, and copy all of it.
 
-```
-sudo dd if=/dev/sdX of=slc-internal-cf.img bs=1M status=progress
-sha256sum slc-internal-cf.img
-```
+**On your PC**, with the card in a card reader:
+
+- **Linux** (`lsblk` shows the card's name; `dd` overwrites whatever it is given, so be sure of it):
+
+      sudo dd if=/dev/sdX of=slc-internal-cf.img bs=1M status=progress
+      sha256sum slc-internal-cf.img
+
+- **Mac** (`diskutil list` shows the card's number, here `N`):
+
+      diskutil unmountDisk /dev/diskN
+      sudo dd if=/dev/rdiskN of=slc-internal-cf.img bs=1m
+      shasum -a 256 slc-internal-cf.img
+
+- **Windows**: no command does this. Use a program that reads a whole card to an image, such as Win32 Disk Imager, and then, in the
+  Command Prompt, `certutil -hashfile slc-internal-cf.img SHA256`.
 
 Keep the image, and better still the original card, somewhere safe.
 
 **Three ways back to stock**, all of which need that saved image:
 
 1. **Write the image back.** Switch the unit off, take the card out, and write the image to
-   it in a card reader (`sudo dd if=slc-internal-cf.img of=/dev/sdX bs=1M conv=fsync`).
+   it in a card reader. **On your PC**: Linux `sudo dd if=slc-internal-cf.img of=/dev/sdX bs=1M conv=fsync`;
+   Mac `diskutil unmountDisk /dev/diskN`, then `sudo dd if=slc-internal-cf.img of=/dev/rdiskN bs=1m`; Windows: the same program as for the copy.
 2. **A spare card.** Write the saved image to a second CF card and keep it ready; to go back,
    switch off and swap the cards. Use a genuine card of the same size from a known brand: the
    SLC's boot loader does not start from every card, and counterfeit CF cards are common, at
    512 MB in particular.
 3. **The boot loader's `imagecopy`.** The SLC's stock boot loader can rewrite the internal
-   card from a USB stick or PC-card, without opening the unit: interrupt the boot loader,
-   `su admin`, and run `imagecopy`. This is the boot loader's own feature (it needs the boot
+   card from a USB stick or PC-card, without opening the unit. **At the unit's boot loader** (serial console):
+   interrupt the start, then `su admin` and `imagecopy`. This is the boot loader's own feature (it needs the boot
    loader's admin password) and is **not yet tested by this project** &mdash; try it before you
    rely on it, and keep method 1 or 2 as your real way back.
 
 ## Building
 
-The installer builds from this directory and from the repository around it (con-ng's
+**On the build machine** (Debian 13 Linux), the installer builds from this directory and from the repository around it (con-ng's
 Buildroot external tree, `br-external/`, and `versions.env`), with a Buildroot tree on a
 build machine: from the repository's root, `make installer-slc-config installer-slc-build
 installer-slc-test` (see the root `Makefile` and `tools/vm.sh`). `tools/make-patch.sh` makes the update package

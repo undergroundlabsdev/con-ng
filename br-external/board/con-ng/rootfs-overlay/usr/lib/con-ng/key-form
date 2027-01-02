@@ -133,12 +133,19 @@ put_form() {
 in_clear() {
     why=$(put_form clear "$1")
     case $? in
-    0) return 0 ;;
+    0) why=$(changed older) && return 0 ;;
     3) why="these stored logins cannot be read, so they cannot be put back in clear for it: $(tr '\n' ';' < "$KEY/unread" | sed 's/;$//; s/;/; /g'). $(unread_do), and then try again" ;;
     esac
     echo "$why"
     return 1
 }
+
+# other_bank: the one beside the running one. changed: called once the logins are in the form wanted.
+# A board whose systems are not in two banks of a card has its own of these and of bank and incoming
+# (the ACM7000: usr/lib/con-ng/key-form.board).
+BANK=bank
+other_bank() { if grep -qw 'x15.bank=1' "$CMDLINE" 2> /dev/null; then echo 2; else echo 1; fi; }
+changed() { :; }
 
 look() {
     was=$(form)
@@ -148,14 +155,13 @@ look() {
     word=$(key_word)
     case "$word" in
     ok | weak)
-        me=2
-        grep -qw 'x15.bank=1' "$CMDLINE" 2> /dev/null && me=1
-        bank $((3 - me))
+        beside=$(other_bank)
+        bank "$beside"
         case "$reads" in
         yes | none) want=sealed why= ;;
         no) want=clear why="$holds, which could not read them" ;;
         *) # it stays as it is
-            want=clear why="it cannot be told what bank $((3 - me)) holds"
+            want=clear why="it cannot be told what $BANK $beside holds"
             [ $held = no ] || want=sealed ;; # (and why: for boot-confirm's warning)
         esac ;;
     none | "") want=clear why="this unit has no master key (con-key create makes one)" ;;
@@ -165,11 +171,13 @@ look() {
     first=no
     [ "$want" != sealed ] || [ $held = yes ] || first=yes
     err=$(put_form "$want" "$why")
-    case $? in
+    rc=$?
+    [ $rc = 1 ] || changed look
+    case $rc in
     1) say "ALERT: $err" ;;
     *)
         if [ "$first" = yes ]; then
-            said="the stored logins for other devices are encrypted with this unit's master key from now on; copies of the settings on the log card from before hold the login servers' shared secret in clear until they are replaced"
+            said="the stored logins for other devices are encrypted with this unit's master key from now on; copies of the settings on the log $(if [ -e /etc/con-ng-board ]; then echo drive; else echo card; fi) from before hold the login servers' shared secret in clear until they are replaced"
             say "$said"
         fi ;;
     esac
@@ -183,7 +191,7 @@ encrypt() {
         echo "The stored logins are encrypted with the unit's master key."
     else
         echo "The stored logins are not encrypted: $(sed -n 2p "$KEY/form")."
-        [ "${reads:-}" != no ] || echo "Update that bank to an image of this version or later, and they will be."
+        [ "${reads:-}" != no ] || echo "Update that $BANK to an image of this version or later, and they will be."
         return 1
     fi
 }
@@ -213,7 +221,7 @@ may_boot() {
     no) in_clear "$holds, which could not read them" ;;
     *)
         [ "$(form)" = sealed ] || [ -s "$KEY/unread" ] || return 0
-        echo "bank $1's system cannot be looked at, and it may not be able to read this unit's encrypted logins"
+        echo "$BANK $1's system cannot be looked at, and it may not be able to read this unit's encrypted logins"
         return 1 ;;
     esac
 }
@@ -228,6 +236,10 @@ lock() {
         sleep 1
     done
 }
+
+OWN=${CON_NG_KEYFORM_BOARD:-/usr/lib/con-ng/key-form.board}
+# shellcheck disable=SC1090
+[ ! -f "$OWN" ] || . "$OWN"
 
 if [ -z "${CON_NG_KEY_LOCKED:-}" ]; then
     mkdir -p "$RUN"

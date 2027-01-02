@@ -82,6 +82,8 @@ func familyName(f string) string {
 		return "SLC family"
 	case images.IM42xx:
 		return "IM4248"
+	case images.ACM7000:
+		return "ACM7004-2"
 	}
 	return f
 }

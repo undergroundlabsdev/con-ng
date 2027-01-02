@@ -124,6 +124,9 @@ func portLine(p attach.Port) string {
 	if p.Off {
 		state = "off"
 	}
+	if p.Console {
+		state = "the unit's own console"
+	}
 	if p.WatchOnly {
 		state += ", watch only"
 	}

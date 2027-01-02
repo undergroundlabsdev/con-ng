@@ -159,7 +159,7 @@ var Windows = (function () {
     o.prog = button("pprog plain small", "", "Stop the paste");
     o.prog.hidden = true;
     o.prog.addEventListener("click", function () { if (o.pasting) o.pasting.stop(); });
-    o.viewBtn = button("viewbtn plain small", "View ▾", "Text size and colours");
+    o.viewBtn = button("viewbtn plain small", "View ▾", "Text size, line ends and colours");
     o.keys = button("keys plain small", "Keys ▾",
       "Keys and sequences for the device: SysRq, the installer's windows, F-keys, control keys, any sequence");
     o.keys.hidden = true;

@@ -878,7 +878,9 @@ static void on_probe(void *arg, const struct openings_offer *o, const char *why)
 
 TEST(probe)
 {
+	start_ms = 200; /* (under qemu on a busy machine, 1 ms is over before the first look) */
 	struct world *w = begin(0, 0);
+	start_ms = 1;
 	char err[300];
 	bool told = false;
 	const struct sysdef *d = systems_def(w->s, 103);

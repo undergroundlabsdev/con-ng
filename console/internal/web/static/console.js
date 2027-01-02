@@ -293,7 +293,7 @@
     view.type = "button";
     // its menu comes with the terminal's tools (attachTerm): until then it says so
     view.disabled = true;
-    view.title = "Text size and colours (once the terminal has loaded)";
+    view.title = "Text size, line ends and colours (once the terminal has loaded)";
     var pop = el("a", "plain small button", "↗");
     pop.href = "/port/" + n;
     pop.target = "_blank";
@@ -400,7 +400,7 @@
     o.term.loadAddon(o.fit);
     o.term.open(o.host);
     o.viewBtn.disabled = false;
-    o.viewBtn.title = "Text size and colours";
+    o.viewBtn.title = "Text size, line ends and colours";
     o.tools = SLCTerm.attach({ term: o.term, host: o.host, n: n, fit: o.fit, button: o.viewBtn,
       label: function () { return byN[n] ? byN[n].name : ""; }, done: function () { o.term.focus(); } });
     o.term.attachCustomKeyEventHandler(function (ev) {
@@ -537,7 +537,7 @@
     setText(o.label, p.name ? labelOf(o.n) + " · " + p.name : p.label);
     o.label.classList.toggle("unnamed", !p.name);
     drawTags(o.tags, p.tags, chip);
-    setText(o.line, p.off ? "turned off" : L.lineOf(p));
+    setText(o.line, p.console ? p.state : p.off ? "turned off" : L.lineOf(p));
     var others = p.attached.filter(function (a) { return a.user !== document.body.dataset.user || a.via.replace(", user from mothership", "") !== "web"; });
     setText(o.who, others.length ? "with " + others.map(function (a) { return a.user + " (" + a.via + ")"; }).join(", ") : "just you");
     setText(o.tmark, m.glyph);
@@ -2687,7 +2687,9 @@ var SLCSettings = (function () {
 })();
 
 // The Update tab of a unit whose flash holds one image (the Opengear): the image sent and
-// checked, then started once from the internal USB drive, or written to the flash.
+// checked, then started once from the internal USB drive, or written to the flash. On an ACM7000
+// (v.target) it is written at once, to the volume that does not run; then the unit restarts into that, or
+// back into it as it was.
 (function () {
   var form = document.getElementById("fw-form");
   if (!form || !SLCSettings || !SLCUI.offered("update-image")) return;
@@ -2700,13 +2702,26 @@ var SLCSettings = (function () {
     try { resp = await fetch("/api/" + path, { method: method, credentials: "same-origin", cache: "no-store", body: body }); } catch (e) { return { away: true, error: "The unit did not answer." }; }
     if (resp.status === 401) { location.href = "/login"; return { error: "logged out" }; }
     try { data = await resp.json(); } catch (e) { }
-    if (!resp.ok) return { away: resp.status >= 502, error: (data && data.error) || ("Refused (" + resp.status + ").") };
+    if (!resp.ok) return { away: resp.status >= 502, error: (data && data.error) || ("Refused (" + resp.status + ")."), more: data };
     return { data: data || {} };
+  }
+  // Joined network sockets, and a system there that runs one alone: a second yes.
+  async function start(path, body) {
+    var r = await call("POST", path, body);
+    if (r.more && r.more.one_socket && confirm(r.error + " Restart all the same?")) r = await call("POST", path + (path.indexOf("?") < 0 ? "?" : "&") + "one_socket=1", body);
+    return r;
   }
   function draw(v) {
     now = v;
     if (v.restarting) leaving = true;
     var busy = sending || leaving || !!v.busy;
+    if (v.target) {
+      if (leaving) v.restarting = true;
+      id("send").textContent = "Send and write to volume " + v.target;
+      id("write").textContent = "Restart into volume " + v.target;
+      id("back").hidden = !!v.ready || busy;
+      id("back-go").textContent = "Go back: restart into volume " + v.target;
+    }
     id("state").textContent = L.fwState(v);
     id("drive").textContent = L.fwDrive(v);
     line("doubt", L.fwDoubt(v));
@@ -2722,7 +2737,7 @@ var SLCSettings = (function () {
     id("mship-state").textContent = m ? m.text : "";
     id("mship-drop").hidden = !(m && m.drop);
     again(busy || v.looking);
-    if (!busy && !v.looking && m && !m.over) timer = setTimeout(refresh, 20000);
+    if (!busy && !v.looking && (m && !m.over || v.target && v.refuse)) timer = setTimeout(refresh, 20000);
   }
   function again(on) {
     clearTimeout(timer);
@@ -2732,7 +2747,8 @@ var SLCSettings = (function () {
     var r = await call("GET", "update/image");
     if (!r.error) { draw(r.data); return; }
     // Its web server is stopped while the flash is written; back, it asks for a login.
-    if (leaving) id("note").textContent = "The unit does not answer while it writes and restarts: about five minutes. Do not cut its power. This page asks for a login once it is back.";
+    if (leaving && now.target) id("note").textContent = "The unit restarts: it does not answer for a few minutes. This page asks for a login once it is back; see here then which volume runs.";
+    else if (leaving) id("note").textContent = "The unit does not answer while it writes and restarts: about five minutes. Do not cut its power. This page asks for a login once it is back.";
     again(sending || leaving);
     if (!sending && !leaving) line("error", r.error);
   }
@@ -2741,12 +2757,17 @@ var SLCSettings = (function () {
     var file = form.elements.namedItem("image").files[0];
     var sum = form.elements.namedItem("image_sha256").value.trim().toLowerCase();
     line("error", "");
-    if (!file) { line("error", "Choose the image (image.bin)."); return; }
+    if (!file) { line("error", "Choose the image (" + (now.target ? "acm7000-flash.img" : "image.bin") + ")."); return; }
     if (!/^[0-9a-f]{64}$/.test(sum)) { line("error", "The SHA-256 of " + file.name + ": 64 hexadecimal digits, from where the image is from."); return; }
     var head = [];
     try { head = new Uint8Array(await file.slice(0, 4).arrayBuffer()); } catch (e) { }
-    var bad = L.fwFile(file.size, head);
+    var bad = L.fwFile(file.size, head, now.target);
     if (bad) { line("error", file.name + ": " + bad + "."); return; }
+    if (now.target) {
+      if (!confirm("Write to volume " + now.target + "? What is there now is replaced.")) return;
+      id("back").hidden = id("back-go").hidden = true; // (it is asked anew when the tab is opened)
+      id("back-why").textContent = "";
+    }
     sending = true;
     id("send").disabled = id("write").disabled = id("try").disabled = true;
     id("note").textContent = "Sending " + file.name + ": keep this page open.";
@@ -2767,14 +2788,36 @@ var SLCSettings = (function () {
     if (!confirm(L.fwConfirm(v, trial, Array.isArray(p.data) ? p.data : null))) return;
     line("error", "");
     id("send").disabled = id("write").disabled = id("try").disabled = true;
-    var r = await call("POST", "update/image/" + (trial ? "try" : "write"), JSON.stringify({ sha256: v.ready.sha256 }));
+    var r = await start("update/image/" + (trial ? "try" : "write"), JSON.stringify({ sha256: v.ready.sha256 }));
     if (r.error && !r.away) { await refresh(); line("error", r.error); return; }
     leaving = true;
     if (r.error) refresh(); else draw(r.data);
   }
   id("write").addEventListener("click", function () { leave(false); });
   id("try").addEventListener("click", function () { leave(true); });
-  SLCSettings.loaders["update-image"] = refresh;
+  // The way back, into the other volume as it is, while nothing was written to it.
+  if (id("back-go")) id("back-go").addEventListener("click", async function () {
+    var p = await call("GET", "ports");
+    if (!confirm(L.fwConfirm(now, false, Array.isArray(p.data) ? p.data : null))) return;
+    line("error", "");
+    id("send").disabled = true;
+    id("back").hidden = true;
+    var r = await start("update/restart?back=1");
+    if (r.error && !r.away) { await refresh(); line("error", r.error); return; }
+    leaving = true;
+    refresh();
+  });
+  async function askBack() {
+    id("back-go").hidden = true;
+    id("back-why").textContent = "Looking whether volume " + now.target + " can start...";
+    var r = await call("GET", "update/back"), why = r.error || r.data.why;
+    id("back-why").textContent = why ? "No way back from here: " + why.replace(/\.$/, "") + "." : "Volume " + r.data.bank + " holds the system that was there before.";
+    id("back-go").hidden = !!why;
+  }
+  SLCSettings.loaders["update-image"] = async function () {
+    await refresh();
+    if (now.target && !id("back").hidden) askBack();
+  };
 })();
 
 // The front panel (the SLC's, owner 2026-12-22; the Opengear's Erase button): the banner of what it is doing (everyone: a
@@ -2846,6 +2889,42 @@ var SLCSettings = (function () {
   if (ru) ru.addEventListener("change", save);
   if (rs) rs.addEventListener("change", save);
   SLCSettings.also("power", load);
+})();
+
+// Port 1 as the unit's own console (administrators; a unit that offers it): saved as soon as it is
+// changed, in force from the next restart on. Turning it on asks first.
+(function () {
+  if (!SLCUI.offered("port1-console") || !SLCSettings) return;
+  var box = document.getElementById("p1-console");
+  if (!box) return;
+  var err = document.getElementById("p1-error"), state = document.getElementById("p1-state");
+  function say(t) { err.textContent = t || ""; err.hidden = !t; }
+  function draw(d) {
+    box.checked = d.console;
+    box.disabled = d.ram;
+    say(d.error);
+    state.textContent = d.ram ? "This system runs from RAM (network recovery): port 1 is the unit's console already, and no setting is kept." :
+      "Now port 1 is " + (d.now ? "the unit's own console" : "a device port") + (d.now === d.console ? "." :
+        "; from the next restart of the unit on it is " + (d.console ? "the unit's own console." : "a device port."));
+  }
+  async function call(opts) {
+    opts.credentials = "same-origin";
+    var resp, data = null;
+    try { resp = await fetch("/api/port1", opts); } catch (e) { say("The unit did not answer."); return false; }
+    try { data = await resp.json(); } catch (e) { }
+    if (!resp.ok || !data) { say((data && data.error) || ("Refused (" + resp.status + ").")); return false; }
+    draw(data);
+    return true;
+  }
+  box.addEventListener("change", async function () {
+    var on = box.checked;
+    if (on && !confirm("From the next restart on, a device wired to port 1 gets a login prompt as typed input, and can no longer be reached through this unit. Take it off port 1 before the restart. Make port 1 the unit's own console?")) {
+      box.checked = false;
+      return;
+    }
+    if (!await call({ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ console: on }) })) box.checked = !on;
+  });
+  SLCSettings.also("power", function () { call({ method: "GET" }); });
 })();
 
 // The tab Restart and reset of Settings (administrators): the restart, and the safe shutdown, for which the
@@ -4161,7 +4240,7 @@ var SLCSettings = (function () {
     if (s.mounted) say("rec-usage", L.formatBytes(s.used) + " used, " + L.formatBytes(s.free) + " free of " + L.formatBytes(s.total));
     else if (!c.enabled) say("rec-usage", "The store is off: turn it on to see its files.");
     else if (tries < 15) say("rec-usage", "The store is being prepared.");
-    else say("rec-usage", "The store is not there: is there a log card in the unit, or a prepared internal USB drive?");
+    else say("rec-usage", "The store is not there: is there " + (SLCUI.offered("log-drive") ? "a log drive in the unit?" : "a log card in the unit, or a prepared internal USB drive?"));
     if (!timer && !!s.mounted !== !!c.enabled && tries < 15) {
       timer = setTimeout(function () { timer = null; tries++; refresh(); }, 2000);
     }

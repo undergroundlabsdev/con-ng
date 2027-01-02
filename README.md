@@ -4,8 +4,9 @@
 
 Replacement firmware for old console servers: a maintained system instead of the landfill. It runs on
 
-- the **Lantronix SLC and SLB** models with the X15 main board, and
-- the **Opengear IM4200** series (new in 1.0.0-rc1).
+- the **Lantronix SLC and SLB** models with the X15 main board,
+- the **Opengear IM4200** series (new in 1.0.0-rc1), and
+- the **Opengear ACM7004-2** (new in 1.0.1-rc1).
 
 It gives a web UI with a terminal on each serial port, SSH to the ports, port logs and alerts, users with
 rights for each port, RADIUS and TACACS+, up to 16 devices on the network reached by SSH or Telnet and used as
@@ -19,10 +20,61 @@ Website: <https://undergroundlabs.dev/con-ng/>.
 | [Release notes](docs/release-notes.md) | what is new, and what to know before an update |
 | [Install on a Lantronix SLC](installer/slc/README.md) | |
 | [Install on an Opengear IM4200](installer/opengear/README.md) | with the way back |
-| [User guide](docs/user-guide.md) | for both makes |
+| [Install on an Opengear ACM7004-2](installer/opengear/ACM7004-2.md) | with the way back |
+| [User guide](docs/user-guide.md) | for all three |
+| [Where to type the commands](docs/commands-on-your-pc.md) | your PC (Linux, Mac, Windows), the unit, its boot loader |
 | [Install a mothership](docs/mothership-install.md) | |
 
 Not affiliated with Lantronix or Opengear. SLC is a trademark of Lantronix, Inc.; Opengear is a trademark of its owner.
+
+## Features
+
+"Yes" means that con-ng has it on that unit. Not everything has been tried on each unit's hardware yet: the
+[full feature table](docs/features.md) marks with a star what is tested in software only, and has the details.
+
+| | Lantronix SLC / SLB | Opengear IM4200 | Opengear ACM7004-2 |
+|---|---|---|---|
+| **Serial ports** | | | |
+| Web terminal; several people on a port; watch only | Yes | Yes | Yes |
+| SSH straight to each port | Yes | Yes | Yes |
+| Break, SysRq and hang-up, from the web and by SSH | Yes | Yes | Yes |
+| Find a port's speed by itself | Yes | Yes | Yes |
+| Port logs, with search | On a log card | On the internal USB drive | On a USB drive |
+| Alerts for texts a device sends, and what the port showed then | Yes | Yes | Yes |
+| A port's output to a syslog server | Yes | No | Yes |
+| **More than serial ports** | | | |
+| USB serial adapters as ports (up to 16) | Models with USB sockets | Yes | Yes |
+| Devices on the network as ports, by SSH or Telnet (up to 16) | Yes | Yes | Yes |
+| VNC and Remote Desktop in the browser | With 96 MB of memory or more | No: too little memory | Yes |
+| Recovery store: firmware files for other devices by TFTP, scp, sftp | Yes | Yes | Yes |
+| **People and security** | | | |
+| Users with rights for each port (watch, use, manage) | Yes | Yes | Yes |
+| RADIUS and TACACS+ | Yes | Yes | Yes |
+| Rights from the login server | Yes | No | Yes |
+| Password rules, login notice, activity record | Yes | Yes | Yes |
+| Choice of TLS and SSH algorithms | Yes | Yes | Yes |
+| Saved logins encrypted with the unit's own master key | Yes | Yes | Yes |
+| Web certificate renewed by acme.sh | Yes | Yes | Yes |
+| **Network** | | | |
+| Two network sockets, IPv4 and IPv6, DHCP or fixed address | Yes | Yes | Yes |
+| A network change that nobody confirms is undone | Yes | Yes | Yes |
+| Static routes; DHCP server on eth1 | Yes | Yes | Yes |
+| Ethernet bonding (Failover, LACP) | No | No | Yes |
+| Neighbours (LLDP, CDP) | Yes (under 128 MB: sends only) | Sends only | Yes |
+| Syslog server for the unit's own log | Yes | Yes | Yes |
+| SNMPv3 traps | Yes | No | Yes |
+| **The unit itself** | | | |
+| Update from the web UI or by command | Yes | Yes | Yes |
+| A second system to fall back on | The other bank of the card | On the internal USB drive | A second copy in the flash |
+| The maker's own system stays on the unit | No | No: you keep a copy | Yes, in the flash |
+| Backup and restore of the settings; copies on a server | Yes | Yes | Yes |
+| Restart and safe shutdown from the web UI or by command | Yes | Yes | Yes |
+| Factory reset at the unit | Front panel | Erase button | Erase button |
+| A UPS over the network (NUT) | Yes | Yes | Yes |
+| Temperature | Yes | No | Yes |
+| **Many units** | | | |
+| Link to a mothership: ports, alerts and health in one place | Yes | Yes | Yes |
+| Users, updates and restarts from mothership (each off until the unit allows it) | Yes | Yes | Yes |
 
 ## Hardware
 
@@ -39,15 +91,38 @@ Not affiliated with Lantronix or Opengear. SLC is a trademark of Lantronix, Inc.
 **Opengear**
 
 - **Tested:** one IM4248-2-DAC-X2 (48 ports).
-- **Not tested:** the other IM4200 models.
+- **Tested:** one ACM7004-2-LMV (4 ports). See [below](#the-opengear-acm7004-2).
+- **Not tested:** the other IM4200 and ACM7000 models.
 
-The unit's own boot loader is used as it is and never written, on both makes.
+The unit's own boot loader is used as it is and never written, on all of them.
+
+### The Opengear ACM7004-2
+
+It runs the same software as the SLC (the IM4200 has a console service of its own, in C, for its small memory), so it
+has nearly everything the SLC has; the [feature table](docs/features.md) has a column for it. What is particular to it:
+
+| | |
+|---|---|
+| Hardware | Marvell Armada 370, 256 MB of memory; 4 serial ports, 2 network sockets, 4 USB sockets |
+| Serial ports | All four are for devices, port 1 too. It can be made the unit's own console (`con-port1 console`) |
+| Network | eth0 and eth1 apart, or as one (Ethernet bonding: Failover or LACP); off unless set |
+| con-ng in the flash | Two copies. An update writes the one that does not run, from the web UI or by command, and after three bad starts in a row the unit goes back to the other |
+| The factory system | Stays in the flash, under another name, with its settings |
+| Port logs, recovery store | On a USB drive of 256 MB or more that you put into one of its sockets and prepare once (`con-logcard format`). Without one the ports are not logged, and there is no recovery store |
+| Settings | In the flash, with a second copy there, and more copies on the USB drive |
+| Erase button | A press, then a press held for 10 seconds: factory reset of con-ng's settings |
+| Lights | Power, Heartbeat, Serial (bytes to or from a device), Service (the link to a mothership) |
+| Not used | The cellular modem of the models that have one |
+
+**Tried on the real unit:** the install, starts after a power cut, updates by command, serial port 1 as the console on a real cable,
+port logs and the recovery store (TFTP) on a USB drive, the master key, the link to a mothership.
+**Not yet:** going back to the factory system, the update from the web UI, a factory reset with the button, and bonding with two cables.
 
 ## Release candidate
 
 This works on the maker's own units. Known limits:
 
-- Tested on one unit of each make only. The [feature table](docs/features.md) marks what has not yet been tried on hardware.
+- Tested on one unit of each model only. The [feature table](docs/features.md) marks what has not yet been tried on hardware.
 - SLC: the 512 MB card has been rehearsed in software, not on a real unit.
 - IPv6: the SLC's link to mothership has run over IPv6 on the hardware; the rest (the
   web UI, SSH and the network settings over IPv6) is tested in software only.
@@ -59,11 +134,22 @@ This works on the maker's own units. Known limits:
 
 Use the guide for your hardware. They are in `installer/`, one directory a vendor.
 
+**Where the commands go:** each one is marked *on your PC* (with Linux, Mac and Windows named, as they differ), *on the unit*, *at the
+unit's boot loader*, *on the server* or *on the build machine*. [One page](docs/commands-on-your-pc.md) explains that and has the same
+command for each system. On Windows use the Command Prompt, not PowerShell.
+
 ### Opengear IM4200
 
 [`installer/opengear`](installer/opengear/README.md): con-ng is started over the network once, from memory,
 and then writes itself to the flash. **Save the factory system first**, as the guide says: it is the only way back.
 The image is with each release from 1.0.0-rc1 on; you can also build it (below).
+
+### Opengear ACM7004-2
+
+[Its guide](installer/opengear/ACM7004-2.md): con-ng is started from memory over the network once, with the Erase button held
+and a serial cable on port 1, and looks at the flash without writing. Then it writes itself into a part that the factory
+system left empty. The factory system stays on the unit. Later updates need neither the button nor the serial cable. The files
+are with each release from 1.0.1-rc1 on; you can also build them (below).
 
 ### Lantronix SLC
 
@@ -78,28 +164,39 @@ original card, an image of it that you made yourself, or an old archived Lantron
 found elsewhere (which may not match your model or hardware revision).
 
 **Before installing, make an image of the internal CF card.** Switch the unit off, take the
-card out, and copy all of it on a PC with a card reader (check the device name with `lsblk`
-first: `dd` overwrites whatever it is given):
+card out, and copy all of it.
 
-```
-sudo dd if=/dev/sdX of=slc-internal-cf.img bs=1M status=progress
-sha256sum slc-internal-cf.img
-```
+**On your PC**, with the card in a card reader:
+
+- **Linux** (`lsblk` shows the card's name; `dd` overwrites whatever it is given, so be sure of it):
+
+      sudo dd if=/dev/sdX of=slc-internal-cf.img bs=1M status=progress
+      sha256sum slc-internal-cf.img
+
+- **Mac** (`diskutil list` shows the card's number, here `N`):
+
+      diskutil unmountDisk /dev/diskN
+      sudo dd if=/dev/rdiskN of=slc-internal-cf.img bs=1m
+      shasum -a 256 slc-internal-cf.img
+
+- **Windows**: no command does this. Use a program that reads a whole card to an image, such as Win32 Disk Imager, and then, in the
+  Command Prompt, `certutil -hashfile slc-internal-cf.img SHA256`.
 
 Keep the image, and better still the original card, somewhere safe.
 
 **Three ways back to stock**, all of which need that saved image:
 
 1. **Write the image back.** Switch the unit off, take the card out, and write the image to
-   it in a card reader (`sudo dd if=slc-internal-cf.img of=/dev/sdX bs=1M conv=fsync`). Put it
-   back and start the unit.
+   it in a card reader. **On your PC**: Linux `sudo dd if=slc-internal-cf.img of=/dev/sdX bs=1M conv=fsync`;
+   Mac `diskutil unmountDisk /dev/diskN`, then `sudo dd if=slc-internal-cf.img of=/dev/rdiskN bs=1m`; Windows: the same program as for the copy.
+   Put the card back and start the unit.
 2. **A spare card.** Write the saved image to a second CF card and keep it ready; to go back,
    switch off and swap the cards. Use a genuine card of the same size from a known brand: the
    SLC's boot loader does not start from every card, and counterfeit CF cards are common, at
    512 MB in particular.
 3. **The boot loader's `imagecopy`.** The SLC's stock boot loader can rewrite the internal
-   card from a USB stick or PC-card, without opening the unit: interrupt the boot loader,
-   `su admin`, and run `imagecopy`. This is the boot loader's own feature (it needs the boot
+   card from a USB stick or PC-card, without opening the unit. **At the unit's boot loader** (serial console):
+   interrupt the start, then `su admin` and `imagecopy`. This is the boot loader's own feature (it needs the boot
    loader's admin password) and is **not yet tested by this project** &mdash; try it before you
    rely on it, and keep method 1 or 2 as your real way back.
 
@@ -116,8 +213,10 @@ ports do not work.
 
 ## Building
 
-The image is built with Buildroot on a Debian 13 machine, normally a VM (about 20 GB free
-under `/srv/slc16`; the packages are in `tools/vm-packages.txt`):
+The image is built with Buildroot on the **build machine**: Debian 13 Linux, normally a VM (about 20 GB free
+under `/srv/slc16`; the packages are in `tools/vm-packages.txt`). It is not built on a Mac or on Windows.
+
+**On your PC (Linux)**, in the checkout of this repository, which the script copies to the build machine and builds there:
 
     export CON_NG_VM=user@build-vm      # or put it in local/site.env (not in git)
     tools/vm.sh sync                     # copy the committed tree to /srv/slc16/src
@@ -128,7 +227,7 @@ under `/srv/slc16`; the packages are in `tools/vm-packages.txt`):
 `origin/main`); work on another branch deploys to a tree of its own with
 `CON_NG_VM_SRC=/srv/slc16/src-NAME`, whose runs keep their files in `/srv/slc16/log/src-NAME`.
 
-On the VM itself it is `make all` in the tree. The output is in `/srv/slc16/out/images`:
+**On the build machine itself** it is `make all` in the tree. The output is in `/srv/slc16/out/images`:
 `uImage-uncompressed` (kernel with the system built in, for a kernel partition) and
 `rootfs.squashfs` (the system, a SquashFS image for a system partition) and `con-update`
 (the unit's update program, published beside a release for units of an older one). Without the FPGA design file in the
@@ -136,7 +235,7 @@ tree, `make config` makes a public release (`BR2_CON_NG_PUBLIC_RELEASE`), which 
 out by design. Kernel and Buildroot versions are pinned, with their hashes, in
 `versions.env`.
 
-The Opengear IM4248 build (`make opengear-kernel-src`, then `make opengear-build`, with
+The Opengear IM4248 build (**on the build machine**: `make opengear-kernel-src`, then `make opengear-build`, with
 `CON_NG_VM_SRC=/srv/slc16/src-opengear`; design in
 `docs/superpowers/specs/2026-12-12-opengear-im4248-design.md`) puts its output in
 `/srv/slc16/out-opengear` (for a tree `src-NAME`: `out-NAME-og`); `images/image.bin` there is
@@ -145,13 +244,18 @@ kernel source in that directory's `dl`, where `con_ng_opengear_defconfig` takes 
 cache is `/srv/slc16/ccache`: another machine needs that path, or that line changed. The
 Opengear's console service is in C (`console-c/`, `make console-c-check`).
 
+The Opengear ACM7004-2 build is, **on the build machine**, `make acm7000-build`, with a tree of its own (`CON_NG_VM_SRC=/srv/slc16/src-NAME`) and
+`TMPDIR` under `/srv/slc16`. Its output is in `/srv/slc16/out-NAME-acm/images`: `acm7000-flash.img` is for the flash (the install and every
+update), `acm7000-ram.img` only for the first start over the network, and `acm7000.sha256` has their sums. The design is in
+`docs/superpowers/specs/2026-12-31-acm7004-flash-install-design.md`.
+
 For trial images, `KEPT_TOOLS=yes` (`make config build KEPT_TOOLS=yes`,
 `make opengear-build KEPT_TOOLS=yes`) keeps the finished compiler and host tools in
 `/srv/slc16/kept-tools` and starts the next new output tree at the same path with them, as long
 as nothing they are made of has changed (`tools/kept-tools.sh`). Without it a build makes
 everything itself; images to install or publish are built that way.
 
-The console service and mothership (Go, in `console/`) are tested on a workstation with Go
+The console service and mothership (Go, in `console/`) are tested **on your PC (Linux)** with Go
 and, for the page tests, Node: `make console-test`. `make console-run` runs the service
 against 16 simulated ports (see `console/README.md`). `tests/` has the shell and C tests that
 `make unit` runs.

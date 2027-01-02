@@ -547,7 +547,7 @@ func (s *Server) policy() Reply {
 		r.UsersMark = usersMark(s.PushedUsers.Key())
 	}
 	if s.Updates != nil {
-		r.Takes, r.TakeUpdates, r.Update = mupdate.Family, s.Updates.Allowed(), s.Updates.State()
+		r.Takes, r.TakeUpdates, r.Update = s.Updates.Takes(), s.Updates.Allowed(), s.Updates.State()
 	}
 	if s.Kept != nil {
 		r.HasCopy, r.Kept = true, s.Kept()

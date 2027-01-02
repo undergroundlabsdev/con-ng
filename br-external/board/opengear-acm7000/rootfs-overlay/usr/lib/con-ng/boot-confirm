@@ -1,0 +1,75 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Says that this start from the ACM7000's flash was a good one: the count of starts in the volume con-ng_boot goes to 0.
+# con-ubi (the first program of a start) counts each one, and after three that nobody confirmed it chooses
+# the other copy of con-ng, or, if con-ng never had a good start on this unit, Opengear's own system. And if the start
+# is not good, this program causes those starts: usr/lib/con-ng/start-watch, which has the rules.
+#
+#   boot-confirm        from S99bootconfirm, in the background: looks until the start is good, then keeps the
+#                       copy of the settings (usr/lib/con-ng/settings)
+#   boot-confirm now    at a shutdown: confirms the start if it is good at this moment and its image is
+#                       proven, so that quick restarts by hand do not count as failures; and the copy of the settings
+#
+# Good: the SSH server greets, the console service answers, the users' accounts are in place, for a minute. And for an
+# image that never had a good start on this unit: the network is there. Without it nobody could reach the unit, and
+# only somebody at its Erase button could help. A system in RAM has nothing to confirm.
+WATCH=${CON_NG_START_WATCH:-/usr/lib/con-ng/start-watch}
+UBI=${CON_NG_UBI:-/usr/lib/con-ng/con-ubi}
+SETTINGS=${CON_NG_SETTINGS:-/usr/lib/con-ng/settings}
+FLASH=${CON_NG_FLASH_MARK:-/dev/con-ng-flash}
+[ -e "$FLASH" ] || exit 0
+. "$WATCH" || exit 0
+
+vol=$(cat "$FLASH") # (what runs; "con-ubi active" may be another one by now)
+NAME="volume $vol"
+field() { "$UBI" record 2> /dev/null | sed -n "s/^$1 //p"; }
+NET=${CON_NG_SYSNET:-/sys/class/net}
+# network: a port has a link and an address, and the gateway, if there is one, answers (to ARP at least).
+network() {
+    up=
+    for i in eth0 eth1 bond0; do
+        [ "$(cat "$NET/$i/carrier" 2> /dev/null)" = 1 ] && ip addr show dev "$i" 2> /dev/null | grep -q 'inet6\{0,1\} .*scope global' && up=yes
+    done
+    [ -n "$up" ] || return 1
+    gw=$(ip route 2> /dev/null | sed -n 's/^default via \([0-9.]*\) .*/\1/p' | head -n 1)
+    [ -n "$gw" ] || return 0
+    ping -c 1 -W 2 "$gw" > /dev/null 2>&1 && return 0
+    awk -v g="$gw" '$1 == g && $3 == "0x2" { f = 1 } END { exit !f }' "$PROC/net/arp"
+}
+check() {
+    looked
+    proven || network || lacks n "the network (a link, an address, the gateway)"
+    "$MOUNTPOINT" -q "${CON_NG_STATE_MNT:-/var/lib/con-ng}" 2> /dev/null || lacks m "the settings"
+}
+confirm() {
+    if ! "$UBI" set "tries$vol" 0 "good$vol" 1 > /dev/null 2>&1; then why="the record of starts cannot be written"; return 1; fi
+    : > "$CONFIRMED"
+}
+proven() { [ "$(field "good$vol")" = 1 ]; }
+way() { "$UBI" way > /dev/null 2>&1 || { why="there is no other system to go to"; return 1; }; }
+note_try() { [ "$(field "tries$vol")" != 0 ] || { why="the starts are not counted, and restarts without a count could go on for ever"; return 1; }; }
+by_force() { return 1; }
+
+if [ "${1:-}" = now ]; then
+    if [ ! -e "$GIVENUP" ] && [ ! -e "$CONFIRMED" ]; then
+        check
+        [ -n "$missing" ] || ! proven || ! confirm || say confirmed
+    fi
+    "$SETTINGS" snapshot > /dev/null 2>&1
+    exit 0
+fi
+if [ ! -e "$CONFIRMED" ]; then
+    mkdir -p "$RUN"
+    rm -f "$MARK" "$GIVENUP"
+    tried=$(field "tries$vol")
+    watch "$((${tried:-1} > 1))"
+    say confirmed
+    fell=$(field fell)
+    case "$fell" in
+    3 | 5)
+        alert "the unit came back to volume $vol by itself: the con-ng in volume $fell had three starts in a row that were not good. Write a good one there: con-update image"
+        "$UBI" set fell 0 ;;
+    esac
+fi
+wait
+exec "$SETTINGS" keep

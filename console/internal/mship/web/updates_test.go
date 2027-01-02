@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"con-ng/console/internal/flashimage"
 	"con-ng/console/internal/guard"
 	"con-ng/console/internal/mship/images"
 	"con-ng/console/internal/mship/link"
@@ -275,6 +276,23 @@ func TestIM4248Warnings(t *testing.T) {
 	l.srv.Images.Put(id, "image", bytes.NewReader(b), nil)
 	wantIn(t, l.alice.get("/updates/new?image="+id).Body.String(), "A power cut while the flash is written can leave a unit that does not start", "the new one is confirmed",
 		"first script", "in clear", "not offered: the image is for another kind of unit")
+}
+
+func TestACM7000Update(t *testing.T) {
+	l := newChangeLab(t)
+	b := flashimage.Sample("1.2.3", 9000)
+	id, err := l.srv.Images.Begin("test", images.ACM7000, "2", false, map[string]int64{"image": int64(len(b))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := l.srv.Images.Put(id, "image", bytes.NewReader(b), nil); err != nil {
+		t.Fatal(err)
+	}
+	page := l.alice.get("/updates/new?image=" + id).Body.String()
+	wantIn(t, page, "stays in the other volume of its flash", "after three starts", "until that volume gets", "not offered: the image is for another kind of unit")
+	wantNotIn(t, page, "bank", "power cut while the flash")
+	page = l.alice.get("/images").Body.String()
+	wantIn(t, page, "ACM7004-2", "acm7000-flash.img")
 }
 
 func TestSteerUpdate(t *testing.T) {

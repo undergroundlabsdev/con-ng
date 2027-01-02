@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	mrand "math/rand/v2"
 	"net"
 	"net/http"
@@ -29,6 +30,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -2002,6 +2004,33 @@ func TestResetRefusesWhatIsNotAMothershipState(t *testing.T) {
 		cfg = initialised(t)
 		os.Remove(filepath.Join(cfg.state, n))
 		refused(t, cfg, n)
+	}
+}
+
+// A temporary folder without room for the database's copy is said as that, not as a database
+// that cannot be read; nothing changes.
+func TestResetSaysTheTemporaryFolderIsFull(t *testing.T) {
+	cfg := initialised(t)
+	cfg.yes = true
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	copyFS = func(dir string, _ fs.FS) error {
+		return &os.PathError{Op: "Copy", Path: dir, Err: &os.PathError{Op: "write", Path: dir, Err: syscall.ENOSPC}}
+	}
+	t.Cleanup(func() { copyFS = os.CopyFS })
+	before, _ := self(t, cfg)
+	_, err := cmd(cfg, "", "reset")
+	if err == nil || !strings.Contains(err.Error(), tmp) || !strings.Contains(err.Error(), "no space left on device") ||
+		strings.Contains(err.Error(), "cannot be read") || strings.Contains(err.Error(), "does not look like") {
+		t.Fatalf("a full temporary folder: %v", err)
+	}
+	if now, _ := self(t, cfg); now != before {
+		t.Fatal("the state changed")
+	}
+	// another failure is the database's
+	copyFS = func(string, fs.FS) error { return syscall.EIO }
+	if _, err := cmd(cfg, "", "reset"); err == nil || !strings.Contains(err.Error(), "the database cannot be read") {
+		t.Fatalf("a database that cannot be read: %v", err)
 	}
 }
 

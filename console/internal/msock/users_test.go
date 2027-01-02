@@ -127,7 +127,12 @@ func TestUsers(t *testing.T) {
 	if _, n, _ := k.count(); n != 1 {
 		t.Errorf("%d reached it", n)
 	}
-	if n, _, _ := k.count(); n != 0 {
+	// (a place is given back just after the answer went out)
+	n, _, _ := k.count()
+	for end := time.Now().Add(5 * time.Second); n != 0 && time.Now().Before(end); n, _, _ = k.count() {
+		time.Sleep(time.Millisecond)
+	}
+	if n != 0 {
 		t.Errorf("%d places still taken", n)
 	}
 }

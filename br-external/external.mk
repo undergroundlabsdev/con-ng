@@ -56,6 +56,14 @@ ROOTFS_CPIO_PRE_GEN_HOOKS += CON_NG_CPIO_WITHOUT_CONSOLE
 
 endif # BR2_mipsel (the SLC)
 
+# The Opengear ACM7000's kernel sources (the driver of the key's place in the flash), in the same way.
+ifneq ($(findstring opengear-acm7000,$(BR2_LINUX_KERNEL_INTREE_DTS_NAME)),)
+define CON_NG_LINUX_OVERLAY_ACM7000
+	cp -a $(BR2_EXTERNAL_CON_NG_PATH)/board/opengear-acm7000/linux-overlay/drivers/. $(@D)/drivers/
+endef
+LINUX_POST_PATCH_HOOKS += CON_NG_LINUX_OVERLAY_ACM7000
+endif
+
 
 # Who built the kernel, as "Linux version ... (USER@HOST)" says: neutral, not the build
 # machine's account (it is published).

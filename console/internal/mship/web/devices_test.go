@@ -39,6 +39,18 @@ func TestDevicesList(t *testing.T) {
 	wantRedirect(t, f.browser("192.0.2.77").get("/devices"), "/login")
 }
 
+// A unit runs from a bank; an ACM7000 from a volume of its flash.
+func TestBankOrVolume(t *testing.T) {
+	for n, want := range map[int][2]string{2: {"<td>2</td>", "v1, bank 2<"}, 3: {"<td>volume 3</td>", "v1, volume 3<"}, 0: {"<td>0</td>", "v1<"}} {
+		f := newFixture(t)
+		id := f.device("unit", f.root)
+		f.online(id, f.reg.NextConn(), link.Unit{Model: "M", Version: "v1", Bank: n})
+		b, _ := f.admin("alice")
+		wantIn(t, b.get("/devices").Body.String(), want[0])
+		wantIn(t, b.get("/d/"+id).Body.String(), want[0], want[1])
+	}
+}
+
 func TestAddUnitDefaultsToRoot(t *testing.T) {
 	f := newFixture(t)
 	admin, _ := f.admin("alba")

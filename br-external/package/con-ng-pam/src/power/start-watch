@@ -25,6 +25,7 @@
 RUN=${CON_NG_RUN:-/run/con-ng}
 PROC=${CON_NG_PROC:-/proc}
 SYSTTY=${CON_NG_SYSTTY:-/sys/class/tty}
+PORT1=${CON_NG_PORT1:-/dev/con-ng-port1-console} # (an ACM7000's: usr/lib/con-ng/port1)
 CONSOLED=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
 STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
 POWER=${CON_NG_POWER:-/usr/sbin/con-power}
@@ -113,6 +114,8 @@ at_work() {
     tty="" dev=""
     read -r tty 2> /dev/null < "$SYSTTY/console/active"
     tty=${tty##* }
+    # (port 1, where it is set to be the console: the kernel writes to another port)
+    [ ! -s "$PORT1" ] || read -r tty 2> /dev/null < "$PORT1"
     [ -z "$tty" ] || read -r dev 2> /dev/null < "$SYSTTY/$tty/dev"
     case "$dev" in
     [0-9]*:[0-9]*) nr=$(((${dev%:*} << 8) | (${dev#*:} & 255) | ((${dev#*:} & ~255) << 12))) ;;

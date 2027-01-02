@@ -321,7 +321,7 @@ type Hello struct {
 	DBHash   string            `json:"db_hash,omitempty"`
 	TagsHash string            `json:"tags_hash,omitempty"`
 	Systems  string            `json:"systems,omitempty"`
-	// Takes is the family of con-ng images the unit starts ("slc", "im42xx"); none from a unit
+	// Takes is the family of con-ng images the unit starts ("slc", "im42xx", "acm7000"); none from a unit
 	// that takes no update from mothership.
 	Takes string `json:"takes,omitempty"`
 }

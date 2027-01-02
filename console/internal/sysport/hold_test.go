@@ -79,6 +79,58 @@ func TestRefusedLoginHeld(t *testing.T) {
 	}
 }
 
+// A system that hangs up once it has the password, in place of saying that it refuses it, is
+// held as after a refused login, in words that say it may have been a lost connection too. One
+// lost before the password was given, or once the login was done, is no more than a failure.
+func TestHungUpAfterThePasswordHeld(t *testing.T) {
+	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	clock = func() time.Time { mu.Lock(); defer mu.Unlock(); return at }
+	t.Cleanup(func() { clock = time.Now })
+	e := newEnv(t, nil)
+	hosts := []string{"hangup.test", "toomany.test", "lostearly.test", "lostlater.test"}
+	for i, host := range hosts {
+		n, held := 101+i, i < 2
+		e.define(t, n, host, "expired")
+		c := e.attach(t, n, "alice")
+		var got bytes.Buffer
+		want := "[connection closed: the connection was lost]"
+		if held {
+			want = "[connection closed: the login was refused, or the connection was lost just after the password was given]"
+		}
+		collect(t, c, &got, want)
+		if held {
+			heldNow(t, e, n)
+		} else {
+			waitFor(t, "the failure counted", func() bool { return e.m.failures(n) == 1 })
+		}
+		mu.Lock()
+		at = at.Add(time.Hour) // no delay after a failure stands in the way
+		mu.Unlock()
+		c.Write([]byte("\r"))
+		if !held {
+			waitFor(t, "another attempt", func() bool { return attempts(t, e, host) == 2 })
+			if _, h := e.m.LoginRefused(n); h {
+				t.Errorf("%s: held", host)
+			}
+			continue
+		}
+		collect(t, c, &got, "\r\n[the login was refused, or the connection was lost just after the password was given: an administrator tests the connection in Settings › Systems]\r\n")
+		quiet(t, e, host, 1, "typing after it")
+	}
+	// the administrator's test says the same, and holds too
+	e.define(t, 105, "hangup.b.test", "expired")
+	if res := e.m.TestLogin(context.Background(), 105); res.OK || res.Reason != "the system refused the login, or the connection was lost just after the password was given" {
+		t.Errorf("the login test: %+v", res)
+	}
+	e.m.mu.Lock()
+	known := e.m.systems[105] != nil
+	e.m.mu.Unlock()
+	if _, held := e.m.LoginRefused(105); !held && known {
+		t.Error("not held after the login test")
+	}
+}
+
 // Each event that lets the hold go makes exactly one attempt at the next typing (the fake
 // still refusing, the system is held again after it): a new password, a cleared one, a key
 // chosen, another user name, another host, another TCP port.

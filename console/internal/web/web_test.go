@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1837,6 +1838,12 @@ func TestStatus(t *testing.T) {
 	if _, body := f.send(t, "GET", "/api/status", ""); !strings.Contains(body, `"supplies":{"kind":"ac","monitored":true,"text":"supply A ok","list":[{"name":"supply A","state":"ok"}]}`) {
 		t.Errorf("supplies: %s", body)
 	}
+	// An ACM7000 has volumes, no banks.
+	os.MkdirAll(filepath.Join(root, "dev"), 0o755)
+	os.WriteFile(filepath.Join(root, "dev/con-ng-flash"), []byte("5\n"), 0o644)
+	if _, body := f.send(t, "GET", "/api/status", ""); !strings.Contains(body, `"volume":5`) || strings.Contains(body, `"bank"`) {
+		t.Errorf("an ACM7000: %s", body)
+	}
 }
 
 // The Keys menu is on both terminal pages: its script (with the page logic it uses) is
@@ -1931,6 +1938,31 @@ func TestOffersInPage(t *testing.T) {
 	if !strings.HasPrefix(body, `{"host":`) || !strings.Contains(body, `"offers":["aaa",`) {
 		t.Errorf("/api/me: %s", body)
 	}
+}
+
+// An ACM7004-2's log card is a USB drive: the page's words say so there, and only there.
+func TestLogDriveInPage(t *testing.T) {
+	f := setup(t)
+	f.login(t)
+	cards := []string{"(on the log card, or on the internal USB drive)", "The log card put in or released", "Copies are also kept on the log card whenever"}
+	drives := []string{"(on the log drive)", "The log drive put in or released", "Copies are also kept on the log drive whenever", "the log drive is not wiped"}
+	check := func(there, gone []string) {
+		t.Helper()
+		_, page := f.get(t, "/")
+		for _, w := range there {
+			if !strings.Contains(page, w) {
+				t.Errorf("the page lacks %q", w)
+			}
+		}
+		for _, w := range gone {
+			if strings.Contains(page, w) {
+				t.Errorf("the page has %q", w)
+			}
+		}
+	}
+	check(cards, drives)
+	f.srv.Offers = append(slices.Clone(AllOffers), OfferErase, OfferLogDrive)
+	check(drives, cards)
 }
 
 func TestOffersExplicit(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"con-ng/console/internal/audit"
+	"con-ng/console/internal/board"
 	"con-ng/console/internal/events"
 	"con-ng/console/internal/supply"
 )
@@ -34,6 +35,10 @@ func supplyCommand(root string, args []string, out io.Writer) (int, error) {
 		return 1, errors.New("usage: con-supply")
 	}
 	st := supply.Once(root, 200*time.Millisecond)
+	if _, other := board.Read(root); st == nil && other { // (not an SLC: no signal of its supply is known)
+		fmt.Fprintln(out, "power supplies: this unit cannot tell their state")
+		return 3, nil
+	}
 	for _, l := range st.Lines() {
 		fmt.Fprintln(out, l)
 	}

@@ -8,7 +8,8 @@
 # unstable; 3 not known. It reads the supplies for a second: one that fails now and then is in
 # the web UI's status line and the activity record.
 # An SLC with one supply (the SLC16) says "one supply, not monitored". Read from the stock
-# firmware's code; not checked on a unit with two supplies.
+# firmware's code; not checked on a unit with two supplies. An ACM7004-2 cannot tell: nothing in
+# it reports its supply.
 #:
 case "${1:-}" in help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;; esac
 exec /usr/sbin/con-consoled supply "$@"

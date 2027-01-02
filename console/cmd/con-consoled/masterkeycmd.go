@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"con-ng/console/internal/board"
 	"con-ng/console/internal/masterkey"
 )
 
@@ -37,6 +38,27 @@ type keyCmd struct {
 	root  string // "/", for the model, version and addresses
 	now   func() time.Time
 	wait  time.Duration // for the lock, at a start and in a reset; 0: keyWait
+	// Set for an ACM7000, whose places the factory left full of zeros: they are erased before the first key.
+	acm  string // the unit, as its board file says: "Opengear ACM7004-2"
+	note string // where the erase of a place is noted while it lasts; "" for a system that runs from RAM
+}
+
+// forBoard is the command for the board that root's files name.
+func (k keyCmd) forBoard() keyCmd {
+	b, other := board.Read(k.root)
+	if other {
+		k.acm = strings.TrimSpace(b.Make + " " + b.Model)
+		if _, err := os.Stat(filepath.Join(k.root, "dev/con-ng-flash")); err == nil {
+			k.note = filepath.Join(k.root, "var/lib/con-ng/key-erase")
+		}
+	}
+	if k.dev == "" {
+		k.dev = "/dev/x15-keyflash"
+		if other {
+			k.dev = "/dev/acm-keyflash"
+		}
+	}
+	return k
 }
 
 // keyWait is far longer than anything holds the lock but an update, which ends before a reset does
@@ -126,6 +148,18 @@ func (w *watched) saw(err error) error {
 func (w *watched) Read(p, at int, b []byte) error  { return w.saw(w.Flash.Read(p, at, b)) }
 func (w *watched) Write(p, at int, b []byte) error { return w.saw(w.Flash.Write(p, at, b)) }
 
+// watchedEraser is the same of a flash whose places are erased first.
+type watchedEraser struct {
+	*watched
+	e masterkey.Eraser
+}
+
+func (w watchedEraser) Erase(p int) error { return w.saw(w.e.Erase(p)) }
+func (w watchedEraser) Begun(p int) bool  { return w.e.Begun(p) }
+
+// errNoDriver: an ACM7000's system whose kernel does not know the chip.
+var errNoDriver = errors.New("this system has no driver for the flash chip that holds it")
+
 // chipSaid says that the chip is stuck, and leaves the note for which con-power and con-reset refuse a
 // restart: the boot loader is in that chip, and it may not be there for it.
 func (k keyCmd) chipSaid(w *watched, out io.Writer) {
@@ -142,6 +176,17 @@ func (k keyCmd) chipSaid(w *watched, out io.Writer) {
 // open gives the flash; without the device, one that cannot be read, so that every command
 // says so in the same way.
 func (k keyCmd) open(write bool, out io.Writer) (masterkey.Flash, func()) {
+	if k.acm != "" {
+		d, err := masterkey.OpenACM(k.dev, k.note, k.line("sys/class/net/eth0/address"), write)
+		if errors.Is(err, os.ErrNotExist) {
+			err = errNoDriver
+		}
+		if err != nil {
+			return noFlash{err}, func() {}
+		}
+		w := watchedEraser{&watched{Flash: d}, d}
+		return w, func() { d.Close(); k.chipSaid(w.watched, out) }
+	}
 	d, err := masterkey.OpenDevice(k.dev, write)
 	if err != nil {
 		return noFlash{err}, func() {}
@@ -157,6 +202,12 @@ func (k keyCmd) status(out io.Writer, chip bool) error {
 	stored := masterkey.Look(k.state)
 	state, why := c.State(stored.Any())
 	line := "master key: " + state
+	if k.acm != "" && state == masterkey.None {
+		why = "this unit has none yet, and stores its logins for other devices unencrypted. con-key create makes one"
+	}
+	if n, ok := f.(noFlash); ok && errors.Is(n.err, errNoDriver) {
+		why = errNoDriver.Error()
+	}
 	if why != "" {
 		line += " (" + why + ")"
 	}
@@ -200,6 +251,9 @@ func (k keyCmd) status(out io.Writer, chip bool) error {
 			fmt.Fprint(out, "  "+l)
 		}
 	}
+	if w, ok := f.(watchedEraser); ok && chip {
+		return acmChip(out, w, c)
+	}
 	if chip {
 		var d *masterkey.Device
 		if w, ok := f.(*watched); ok {
@@ -217,20 +271,45 @@ func (k keyCmd) status(out io.Writer, chip bool) error {
 	return nil
 }
 
+// acmChip says what the ACM7000's chip answers, and what each of the two places holds.
+func acmChip(out io.Writer, w watchedEraser, c *masterkey.Contents) error {
+	a, err := w.e.(*masterkey.ACMDevice).State()
+	if err != nil {
+		return fmt.Errorf("the chip could not be asked: %w", err)
+	}
+	mode := 3 + int(a.Flags&1)
+	fmt.Fprintf(out, "chip: number %x, status %02x, flags %02x (%d-byte address mode)\n", a.ID[:6], a.Status, a.Flags, mode)
+	for i, why := range a.Why {
+		if why == "ok" {
+			why = "could be written"
+		} else {
+			why = "is not written: " + why
+		}
+		fmt.Fprintf(out, "place %d: %s; %s\n", i+1, c.Holds(i), why)
+	}
+	return nil
+}
+
 func uuidText(u [16]byte) string {
 	h := hex.EncodeToString(u[:])
 	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
 
+// line is the first line of a file under root, "" without one.
+func (k keyCmd) line(p string) string {
+	b, _ := os.ReadFile(filepath.Join(k.root, p))
+	s, _, _ := strings.Cut(string(b), "\n")
+	return strings.TrimSpace(s)
+}
+
 func (k keyCmd) identity() masterkey.Identity {
-	line := func(p string) string {
-		b, _ := os.ReadFile(filepath.Join(k.root, p))
-		s, _, _ := strings.Cut(string(b), "\n")
-		return strings.TrimSpace(s)
-	}
+	line := k.line
 	id := masterkey.Identity{Make: 1, Version: line("etc/con-ng-root"), Model: line("sys/firmware/x15/model")}
 	if n, err := strconv.Atoi(id.Model); err == nil {
 		id.Model = fmt.Sprintf("X15 model %d", n)
+	}
+	if k.acm != "" {
+		id.Make, id.Model = 2, k.acm
 	}
 	if t := k.now(); t.Year() >= 2026 { // before that the clock was not set
 		id.Born = uint64(t.Unix())
@@ -268,6 +347,15 @@ func (k keyCmd) create(lock *os.File, in io.Reader, out io.Writer) error {
 	f, done := k.open(true, out)
 	defer done()
 	c := masterkey.Read(f)
+	if blank := c.Blank(); len(blank) > 0 {
+		if err := c.Prepare(f); err != nil {
+			return fmt.Errorf("no key was made: %w", err)
+		}
+		fmt.Fprintln(out, "erased, and found empty:", placesText(blank))
+		if c = masterkey.Read(f); len(c.Blank()) > 0 {
+			return errors.New("no key was made: an erased place does not stay so")
+		}
+	}
 	err = c.Create(f, k.identity())
 	if _, ok := c.InUse(); !ok {
 		if err == nil {
@@ -281,12 +369,32 @@ func (k keyCmd) create(lock *os.File, in io.Reader, out io.Writer) error {
 	return k.hand(f, out)
 }
 
+func placesText(at []int) string {
+	if len(at) == 1 {
+		return fmt.Sprintf("place %d", at[0]+1)
+	}
+	return "places 1 and 2"
+}
+
 // mayCreate says whether a key can be made, and what is to be said before: given is what it gives up.
 func (k keyCmd) mayCreate(write bool) (ask, given string, err error) {
 	f, done := k.open(write, io.Discard)
 	defer done()
+	if n, ok := f.(noFlash); ok && errors.Is(n.err, errNoDriver) {
+		return "", "", fmt.Errorf("no key can be made: %w", errNoDriver)
+	}
 	c := masterkey.Read(f)
 	stored := masterkey.Look(k.state)
+	defer func() {
+		if blank := c.Blank(); err == nil && len(blank) > 0 {
+			if k.note == "" {
+				err = errors.New("no key can be made in a system that runs from RAM: make it in the one on the flash")
+				return
+			}
+			given += " erase " + placesText(blank)
+			ask += "The factory left zeros in the blocks for it, which are erased first, one after the other: " + placesText(blank) + ".\n"
+		}
+	}()
 	switch state, why := c.State(stored.Any()); state {
 	case masterkey.OK, masterkey.Weak:
 		return "", "", errors.New("the unit has a master key (con-key status)")
@@ -392,6 +500,10 @@ func (k keyCmd) put(path string, data []byte, mode os.FileMode, service bool) er
 }
 
 func (k keyCmd) reset(out io.Writer) error {
+	if k.acm != "" && k.note == "" {
+		// The logins on the flash are encrypted with the key, and not seen from here.
+		return errors.New("not in a system that runs from RAM: the settings on the flash need the key there is")
+	}
 	f, done := k.open(true, out)
 	defer done()
 	c := masterkey.Read(f)

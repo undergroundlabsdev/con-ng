@@ -23,6 +23,7 @@
 //	con-consoled -state DIR recovery-record      console-sync's changes of the store, one a line
 //	con-consoled [-state DIR] -user NAME tftp-serve -dir DIR -iface eth0,eth1 [-upload] [-slow]
 //	con-consoled -state DIR panel-settings [KEY on|off]   what the front panel is allowed (con-panel)
+//	con-consoled -state DIR port1 [console [-y] | device] whether port 1 is the unit's own console (con-port1)
 //	con-consoled supply                           the power supplies' state (con-supply)
 //
 // DIR holds the users, the TLS key and the certificate; it must exist and be private
@@ -78,6 +79,7 @@ import (
 	"con-ng/console/internal/attach"
 	"con-ng/console/internal/audit"
 	"con-ng/console/internal/auth"
+	"con-ng/console/internal/board"
 	"con-ng/console/internal/connlimit"
 	"con-ng/console/internal/cryptocfg"
 	"con-ng/console/internal/enrolment"
@@ -93,6 +95,7 @@ import (
 	"con-ng/console/internal/notice"
 	"con-ng/console/internal/offbox"
 	"con-ng/console/internal/port"
+	"con-ng/console/internal/port1"
 	"con-ng/console/internal/portcfg"
 	"con-ng/console/internal/portlabel"
 	"con-ng/console/internal/portlog"
@@ -163,7 +166,7 @@ func followLogs(ctx context.Context, cfg config, every time.Duration, logger *lo
 		switch {
 		case state == "checking", state == "unknown" && unknown < logsUnknownMost:
 		case logsThere(cfg):
-			logger.Printf("port logs in %s, at most %d MB", cfg.logs, cfg.logsMax)
+			logger.Printf("port logs in %s, at most %d MB", cfg.logs, logsMost(cfg)>>20)
 			ready(cfg.logs)
 			keepLogsSmall(ctx, cfg.logs, portLogsMost(cfg), logger)
 			return
@@ -179,10 +182,21 @@ func followLogs(ctx context.Context, cfg config, every time.Duration, logger *lo
 	}
 }
 
+// logsMost is what the logs may take, in bytes: the limit given, or three quarters of a storage that is so
+// small that they would fill it before (console-sync's logs_most says the same).
+func logsMost(cfg config) int64 {
+	most := int64(cfg.logsMax) << 20
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(cfg.logs, &st); err == nil && st.Blocks > 0 {
+		most = min(most, int64(st.Blocks)*int64(st.Bsize)/4*3)
+	}
+	return most
+}
+
 // portLogsMost is what the port logs may take of the log storage's room: the alert snapshots, which
 // are in the same folder, have the rest.
 func portLogsMost(cfg config) int64 {
-	most := int64(cfg.logsMax) << 20
+	most := logsMost(cfg)
 	return max(most-snapshot.StorageMost, most/2)
 }
 
@@ -332,6 +346,8 @@ func commandOf(verb string) string {
 		return "con-mothership"
 	case "panel-settings":
 		return "con-panel"
+	case "port1":
+		return "con-port1"
 	case "settings-backup", "settings-restore":
 		return "con-settings"
 	case "passwd", "keys", "role", "deluser", "password-policy", "list", "ports", "login-servers", "ssh-passwords":
@@ -385,11 +401,12 @@ func main() {
 	resetPath := flag.String("reset", "/usr/sbin/con-reset", "the factory reset the front panel runs")
 	panelConsole := flag.String("panel-console", "/dev/console", "where the front panel's resets are said, as they happen (con-consoled panel)")
 	panelStatus := flag.String("panel-status", web.DefaultPanelStatus, "where the front panel says what it is doing, for the web UI (con-consoled panel)")
-	keyDev := flag.String("key-dev", "/dev/x15-keyflash", "the master key's places in the board flash (con-consoled master-key)")
+	keyDev := flag.String("key-dev", "", "the master key's places in the board flash (con-consoled master-key); without it the board's own")
 	keyRun := flag.String("key-run", "/run/con-ng", "where the service finds its key (con-consoled master-key)")
 	flag.Parse()
 	masterkey.Dir = filepath.Join(*keyRun, "key")
 	cfg.root = fsRoot
+	netcfg.Offers = netcfg.OffersOf(cfg.root)
 	if flag.NArg() == 1 && flag.Arg(0) == "panel" {
 		// The panel's network changes go through the service's state, the unit's own
 		// unless -state says otherwise. S70console starts the panel without -state: its
@@ -398,6 +415,15 @@ func main() {
 			cfg.state = "/var/lib/con-ng/console"
 		}
 		log := stderrLog("panel", "")
+		if b, ok := board.Read(cfg.root); ok && b.Erase {
+			record := audit.Outside(filepath.Join(cfg.state, "audit.log"), time.Now)
+			ctx, stop := signalContext()
+			eraseMain(ctx, theEraseUnit(cfg.state, *panelStatus, *resetPath), record, log, nil)
+			stop()
+			record.Close()
+			log.Close(logEnd)
+			return
+		}
 		out := panelOut{console: *panelConsole, status: *panelStatus, record: audit.Outside(filepath.Join(cfg.state, "audit.log"), time.Now),
 			log: log, now: time.Now}
 		if err := panelMain(*panelDev, *resetPath, *powerPath, cfg, out); err != nil {
@@ -433,7 +459,7 @@ func main() {
 	}
 	// The unit's master key, for root alone (con-key).
 	if flag.NArg() >= 1 && flag.Arg(0) == "master-key" {
-		k := keyCmd{dev: *keyDev, state: cfg.state, run: *keyRun, root: "/", now: time.Now, wait: keyWaitEnv()}
+		k := keyCmd{dev: *keyDev, state: cfg.state, run: *keyRun, root: "/", now: time.Now, wait: keyWaitEnv()}.forBoard()
 		if k.state == "" {
 			k.state = "/var/lib/con-ng/console"
 		}
@@ -710,6 +736,12 @@ func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) 
 			hubs[i] = hub.New(fmt.Sprintf("port-%02d", i+1), port.OpenSerial(fmt.Sprintf(cfg.ports, i), port.Default))
 		}
 	}
+	// Port 1, where this start made it the unit's own console: no device port.
+	unit, _ := board.Read(cfg.root)
+	if unit.Port1 && count > 0 && port1.Now(cfg.root) {
+		hubs[0].BeConsole()
+		logger.Printf("port 1 is the unit's own console (con-port1), and no device port")
+	}
 	portSet, err := portcfg.NewManager(portsFile, hubs, cfgs, func(line string) { logger.Print(line) })
 	if err != nil {
 		return err
@@ -727,16 +759,17 @@ func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) 
 	snaps := snapshot.New(filepath.Dir(cfg.attachSocket), snapCfg, logger.Printf)
 	defer func() { unsaved.logs.Also(snaps.End()) }()
 	portSet.Snapshots(snaps)
+	logStore := board.LogStore(cfg.root)
 	switch state := logsStateNow(cfg); {
 	case state == "checking" || state == "unknown":
 		// The ports do not wait for the card's check, which can take minutes: what they send
 		// is kept, and written once the card is mounted (followLogs, below).
 		portSet.LogsWait()
-		logger.Printf("the log card is being checked: the port logs go to it when that is done")
+		logger.Printf("the %s is being checked: the port logs go to it when that is done", logStore)
 	case logsThere(cfg):
 		logDir = cfg.logs
 		portSet.Logs(cfg.logs)
-		logger.Printf("port logs in %s, at most %d MB", cfg.logs, cfg.logsMax)
+		logger.Printf("port logs in %s, at most %d MB", cfg.logs, logsMost(cfg)>>20)
 		go keepLogsSmall(ctx, cfg.logs, portLogsMost(cfg), logger)
 	}
 	// The output of the ports set to: to the syslog server the network settings in force have.
@@ -832,7 +865,7 @@ func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) 
 	go watchTemp(ctx, root, ring, unitAlert(ring, record, logger.Printf), tempEvery)
 	supplies := newSupplyWatch(root, ring, record, logger.Printf)
 	go supplies.Run(ctx, supplyEvery)
-	if slices.Contains(slcOffers, netcfg.OfferJoined) {
+	if slices.Contains(netcfg.Offers, netcfg.OfferJoined) {
 		sockets := &joined.Watch{Files: joinedFiles, Alert: unitAlert(ring, record, logger.Printf),
 			Record: func(text string) { record.Event("-", "", text, audit.Mark{}) }}
 		go sockets.Run(ctx, joined.Every)
@@ -917,14 +950,14 @@ func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) 
 			}
 			if dir == "" {
 				wasOff = true
-				record.Event("-", "", "port logs off: no log card in use", audit.Mark{})
+				record.Event("-", "", "port logs off: no "+logStore+" in use", audit.Mark{})
 				return
 			}
 			if sysPorts != nil {
 				sysPorts.SetLogDir(dir)
 			}
 			if wasOff {
-				record.Event("-", "", "port logs on: the log card is in use", audit.Mark{})
+				record.Event("-", "", "port logs on: the "+logStore+" is in use", audit.Mark{})
 			}
 		})
 	}
@@ -1013,8 +1046,17 @@ func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) 
 	// While it is false the page has no setting for it, its route and con-mothership policy
 	// systems refuse, and con-uplink (asking the socket) tells no mothership the setting.
 	unitOffers := web.AllOffers
-	if slices.Contains(slcOffers, netcfg.OfferJoined) {
+	if slices.Contains(netcfg.Offers, netcfg.OfferJoined) {
 		unitOffers = append(slices.Clone(unitOffers), netcfg.OfferJoined)
+	}
+	if unit.Erase {
+		unitOffers = append(slices.Clone(unitOffers), web.OfferErase)
+	}
+	if unit.Port1 {
+		unitOffers = append(slices.Clone(unitOffers), web.OfferPort1)
+	}
+	if unit.USB { // (a board's own, in its con-ng-board: not an SLC's)
+		unitOffers = append(slices.Clone(unitOffers), web.OfferLogDrive)
 	}
 	if !offersSystems(msockServer) {
 		unitOffers = web.NotOffered(unitOffers, "mship-systems")
@@ -1053,10 +1095,15 @@ func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) 
 		}
 		return ws.Power().FromMothership(user, about)
 	}
-	// Updates of the bank not running: not with simulated ports, which is no unit.
+	// Updates of the bank not running: not with simulated ports, which is no unit, and not on an ACM7000
+	// that runs from RAM.
 	var updater *sysupdate.Client
 	var fromMothership *mupdate.Unit
-	if !cfg.sim || fsRoot != "" {
+	part, runs := board.Running(cfg.root)
+	if part == board.Volume {
+		unitOffers = web.UpdateOffers(unitOffers, runs)
+	}
+	if (!cfg.sim || fsRoot != "") && runs != 0 {
 		updater = &sysupdate.Client{Root: root, Run: powerRun}
 		fromMothership = &mupdate.Unit{Dir: cfg.state, Policy: msockServer.Policy, Root: root, Update: updater,
 			Place: func() *sysupdate.Place {
@@ -1132,6 +1179,9 @@ func run(ctx context.Context, cfg config, logTo io.Writer, ready chan<- string) 
 			}
 		}}
 	ws.MothershipUsers = keeper
+	if unit.Port1 {
+		ws.Port1 = &web.Port1{Root: cfg.root}
+	}
 	ws.UplinkStatus, ws.Uplink = cfg.uplinkStatus, cfg.uplinkProg
 	if cfg.devtls != "" && sysStore != nil {
 		// The bytes to the browsers are encrypted in this process, which serves the ports: the
@@ -1578,6 +1628,8 @@ func command(cfg config, args []string, in io.Reader, msg io.Writer) error {
 		return policyCommand(cfg, args[1:], msg)
 	case len(args) >= 1 && args[0] == "panel-settings":
 		return panelCommand(cfg, args[1:], msg)
+	case len(args) >= 1 && args[0] == "port1":
+		return port1Command(cfg, args[1:], in, msg)
 	case len(args) == 2 && args[0] == "notice-copy":
 		return noticeCopy(cfg.state, args[1])
 	case len(args) == 2 && args[0] == "settings-backup":
@@ -1613,7 +1665,7 @@ func command(cfg config, args []string, in io.Reader, msg io.Writer) error {
 			return errors.New("accounts: say where with -accounts-out DIR")
 		}
 	default:
-		return fmt.Errorf("unknown command %q (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], tftp ..., recovery-env, recovery-record)", strings.Join(args, " "))
+		return fmt.Errorf("unknown command %q (list, passwd USER, ports USER all|none|1-4,9, keys USER [off], role USER admin|user, deluser USER, login-servers [off], ssh-passwords [on|off], password-policy [KEY NUMBER ...], accounts, net ..., cert install|show, crypto show|default, policy [KEY VALUE], panel-settings [KEY on|off], port1 [console|device], tftp ..., recovery-env, recovery-record)", strings.Join(args, " "))
 	}
 	if cfg.accountsOut == "" {
 		return nil
@@ -1750,6 +1802,9 @@ func listeners(cfg config, conf, gate string, msg io.Writer) error {
 // hasUSB says whether the unit is one of the models with USB ports (49 to 97, by the
 // product block, as con-logcard tells them); the others have PC-card slots.
 func hasUSB(root string) bool {
+	if b, ok := board.Read(root); ok {
+		return b.USB
+	}
 	b, err := os.ReadFile(filepath.Join(root, "sys/firmware/x15/model"))
 	m, perr := strconv.Atoi(strings.TrimSpace(string(b)))
 	return err == nil && perr == nil && m >= 49 && m <= 97

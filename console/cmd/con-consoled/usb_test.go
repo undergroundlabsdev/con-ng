@@ -32,6 +32,12 @@ func TestHasUSB(t *testing.T) {
 			t.Errorf("model %q: want %v", m, want)
 		}
 	}
+	acm := t.TempDir() // another board says it in its image
+	os.MkdirAll(filepath.Join(acm, "etc"), 0o755)
+	os.WriteFile(filepath.Join(acm, "etc/con-ng-board"), []byte("model=ACM7004-2\nports=4\nusb=yes\n"), 0o644)
+	if !hasUSB(acm) {
+		t.Error("the ACM7004-2 has USB sockets")
+	}
 	if hasUSB(t.TempDir()) {
 		t.Error("no product block, and USB")
 	}

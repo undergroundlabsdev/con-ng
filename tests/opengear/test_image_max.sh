@@ -35,6 +35,6 @@ is "con-second's IMAGE_SIZE" "$(sed -n 's/^#define IMAGE_SIZE \(0x[0-9a-f]*\)L.*
 is "con-second's image partition" "$(sed -n 's/^static.* image_part = {"con-ng-image", \(0x[0-9a-f]*\)L, IMAGE_SIZE};$/\1/p' $c)" "$image"
 is "con-second's record" "$(sed -n 's/^static.* record_part = {"con-ng-bootrec", \(0x[0-9a-f]*\)L, BOOTREC_BLOCK};$/\1/p' $c)" "$rec"
 is "fwhelper.h's FW_IMAGE_MAX" "$(sed -n 's/^#define FW_IMAGE_MAX \(0x[0-9a-f]*\)$/\1/p' console-c/src/fwhelper.h)" "$max"
-is "the web page's largest image" "$(sed -n 's/^ *if (size > \([0-9]*\)) return "it is too big for this unit.s flash";$/\1/p' console/internal/webterm/term/logic.js)" "$max"
+is "the web page's largest image" "$(sed -n 's/^ *if (size > (copies ? [0-9]* : \([0-9]*\))) return "it is too big for this unit.s flash";$/\1/p' console/internal/webterm/term/logic.js)" "$max"
 is "imagebin_check.py's FLASH_IMAGE_SIZE" "$(sed -n 's/^FLASH_IMAGE_SIZE = \(0x[0-9A-F]*\)$/\1/p' tests/opengear/imagebin_check.py)" "$max"
 [ "$bad" = 0 ] && echo "PASS: the image partition's size, the same everywhere ($((max)) bytes)" || exit 1

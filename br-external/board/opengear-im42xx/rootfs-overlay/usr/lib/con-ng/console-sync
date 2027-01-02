@@ -64,6 +64,8 @@
 # only when each is a plain file with one name. What has ended without being stopped is started
 # again: ntpd, a socket's DHCP client or server, syslogd (net-apply), klogd, sshd, inetd.
 # A syslogd that hangs is ended and another started (usr/lib/con-ng/syslogd-watch).
+# The links: a socket that takes DHCP and gets its link back after it was down asks for its
+# address again at once (see links).
 #
 # The recovery file server (recovery.json): its store on the internal USB drive, the TFTP server
 # and the device account's scp and sftp are the work of a process of their own
@@ -84,6 +86,7 @@ PORTS=${CON_NG_PORTS:-/dev/ttyS%d}
 FIRST=${CON_NG_FIRST:-0}
 SSHD_PID=${CON_NG_SSHD_PID:-/var/run/sshd.pid}
 PROC=${CON_NG_PROC:-/proc}
+SYSNET=${CON_NG_SYSNET:-/sys/class/net}
 KILL=${CON_NG_KILL:-kill}
 KILLALL=${CON_NG_KILLALL:-killall}
 ACCOUNTS_MNT=${CON_NG_ACCOUNTS_MNT:-/etc/accounts}
@@ -196,6 +199,7 @@ round() {
     network
     proxies_due
     [ $((turn % 5)) != 0 ] || ntp_alive
+    links # (before others_alive: a client it has just started may not take signals yet)
     others_alive
     log_watch
     proxies_due
@@ -633,6 +637,53 @@ ntp_alive() {
     [ -n "$p" ] || return 0
     [ "$(cat "$PROC/$p/comm" 2> /dev/null)" = ntpd ] && return 0
     "$NETAPPLY" ntp > /dev/null 2>&1 < /dev/null
+}
+
+# links: as the SLC's: when a socket that takes its address by DHCP gets its link back after it was
+# down (its cable moved to another network, say), its DHCP client lets the lease go and asks again at
+# once (SIGUSR2, then SIGUSR1); else it would keep the old address until the lease ran out. Not both
+# signals at once: the second one's handler may run first, and the client would ask, let go and then
+# wait for ever. A link that cannot be read (the socket is down) counts neither way. $RUN/link.IFACE
+# is written after the signals: a service that is ended between them does it all again. No program
+# is started for a round in which nothing changed.
+links() {
+    for i in eth0 eth1; do
+        c=""
+        { read -r c < "$SYSNET/$i/carrier"; } 2> /dev/null
+        case "$c" in 0 | 1) ;; *) continue ;; esac
+        was=""
+        { read -r was < "$RUN/link.$i"; } 2> /dev/null
+        [ "$c" = "$was" ] && continue
+        if [ "$c" = 1 ] && [ "$was" = 0 ] && dhcp_client $i &&
+            "$KILL" -USR2 "$pid" && sleep 1 && "$KILL" -USR1 "$pid"; then
+            now > "$RUN/lease-asked.$i"
+            logger -t console "$i link up: its DHCP lease let go and asked for again"
+        fi
+        echo "$c" > "$RUN/link.$i"
+    done
+    ask_again
+}
+# dhcp_client IFACE: its DHCP client's pid, in "pid", if it takes its address so and one runs.
+dhcp_client() {
+    grep -qx 'mode=dhcp\|mode=both' "$NET/$1" 2> /dev/null || return 1
+    pid=$(head -c 16 "$RUN/udhcpc.$1.pid" 2> /dev/null)
+    case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+    [ "$(cat "$PROC/$pid/comm" 2> /dev/null)" = udhcpc ]
+}
+
+# ask_again: the client was told to let go and to ask ($RUN/lease-asked.IFACE: when). On a busy unit it
+# may have taken the two the wrong way round after all: with no lease ten seconds later (the DHCP
+# script's records: a socket in mode both has its fixed address all the same) it is told to ask once
+# more, and not again after that. One that is asking still takes no notice of it.
+ask_again() {
+    for i in eth0 eth1; do
+        [ -e "$RUN/lease-asked.$i" ] || continue
+        if num "$RUN/lease-asked.$i" && [ $(($(now) - NUM)) -lt 10 ]; then continue; fi
+        rm -f "$RUN/lease-asked.$i"
+        if [ -e "$RUN/dhcp.$i" ] || [ -e "$RUN/dhcp-resolv.$i" ]; then continue; fi
+        [ "$(cat "$SYSNET/$i/carrier" 2> /dev/null)" = 1 ] && dhcp_client $i || continue
+        "$KILL" -USR1 "$pid" && logger -t console "$i: no DHCP lease yet: asked for once more"
+    done
 }
 
 # dead PIDFILE NAME: the pid file names a process that is no running NAME, now and a second

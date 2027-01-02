@@ -21,7 +21,7 @@ if [ -z "${PART:-}" ]; then
     parts=""
     for d in ${PAIRS:-$PAIRS_ALL}; do for b in 1 2; do for c in 0 1 2 3; do parts="$parts worst:$d:$b:$c"; done; done; done
     [ -n "${PAIRS:-}" ] || parts="$parts note good new:nossh new:nocon new:none new:noaccounts new:flap new:rescue older after never pidfile
-        time:late work:0 work:1 work:2 work:3 work:4 people nobody page hold refused locks unread noreboot down requested deaf"
+        time:late work:0 work:1 work:2 work:3 work:4 work:5 people nobody page hold refused locks unread noreboot down requested deaf"
     printf '%s\n' $parts | xargs -P "${JOBS:-6}" -I{} sh -c 'PART=$1 sh "$2" > "$3/$1" 2>&1; echo $? > "$3/$1.rc"' x {} "$0" "$T"
     failures=0 most=0
     for p in $parts; do
@@ -123,7 +123,7 @@ printf '#!/bin/sh\nexec "$SH" "%s" "$@"\n' "$S/usr/sbin/con-update" | tool con-u
 printf '#!/bin/sh\nexec "$SH" "%s" "$@"\n' "$S/usr/lib/con-ng/boot-confirm" | tool boot-confirm
 rec=$T/sys/bus/i2c/devices/0-0057
 export T W S SH PATH="$T/bin:$PATH"
-export CON_NG_START_WATCH="$P/start-watch" CON_NG_ROOT_MODE="$W/mode" CON_NG_RUN="$W/run" CON_NG_PROC="$W/proc" \
+export CON_NG_PORT1="$T/port1" CON_NG_START_WATCH="$P/start-watch" CON_NG_ROOT_MODE="$W/mode" CON_NG_RUN="$W/run" CON_NG_PROC="$W/proc" \
     CON_NG_CMDLINE="$W/proc/cmdline" CON_NG_DEVDIR="$T/card" CON_NG_SYSFS="$T/sys" CON_NG_SYSTTY="$T/tty" CON_NG_CONSOLE="$W/console" \
     CON_NG_CONSOLED="$T/bin/consoled" CON_NG_ANSWERS="$T/bin/answers" CON_NG_PIDFILE="$W/sshd.pid" CON_NG_ACCOUNTS="$W/accounts" \
     CON_NG_MOUNTPOINT="$T/bin/mountpoint" CON_NG_SLEEP="$T/bin/vsleep" CON_NG_POWER="$T/bin/con-power" CON_NG_CON_UPDATE="$T/bin/con-update" \
@@ -349,7 +349,7 @@ at() { echo "proc() { mkdir -p \"\$W/proc/\$1\"; echo \"\$2\" > \"\$W/proc/\$1/c
 came() { grep -q "$1" "$T/said" || fail "$2: $(cat "$T/said")"; }
 if part 'work:*'; then
 i=0
-for who in "proc 700 sh 1 1088|on the serial console (sh)" "proc 700 'a) b(' 1 1088|on the serial console$" "proc 700 sshd-session 500 0; proc 701 sh 700 34816|over SSH" "proc 700 sshd 500 0; proc 701 top 700 0|over SSH" ": > \$W/run/console.stopped|stopped by hand"; do
+for who in "proc 700 sh 1 1088|on the serial console (sh)" "proc 700 'a) b(' 1 1088|on the serial console$" "proc 700 sshd-session 500 0; proc 701 sh 700 34816|over SSH" "proc 700 sshd 500 0; proc 701 top 700 0|over SSH" ": > \$W/run/console.stopped|stopped by hand" "echo ttyS4 > \$T/tty/console/active; echo ttyS0 > \$T/port1; proc 700 sh 1 1088|on the serial console (sh)"; do
     [ "$PART" = work:$i ] || { i=$((i + 1)); continue; }
     i=$((i + 1))
     unit 2 0; bad; MAX=3000; export MAX; events "$(at "[ \$1 != 400 ] || { ${who%|*}; }")"

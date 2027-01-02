@@ -112,6 +112,36 @@ var AllOffers = []string{"aaa", "accept-ra", "alerts", "backup", "bank", "con-cr
 	"dhcp-server", "dhcp-server-eth1", "doas", "findspeed", "fips", "fpga", "ldap", "logcard", "mothership", "mship-systems",
 	"neighbours", "network", "offbox-backup", "panel", "password-policy", "port-syslog", "power", "proxy", "recovery-tftp", "snapshots", "snmp-traps", "systems", "telnet", "temperature", "update", "ups", "usb-consoles"}
 
+// OfferErase is the offer of a unit that has an Erase button in the front panel's place: the page's words
+// are the button's, and of the panel's settings there is the factory reset alone.
+const OfferErase = "erase-button"
+
+// OfferPort1 is the offer of a unit whose port 1 can be made its own console (package port1).
+const OfferPort1 = "port1-console"
+
+// OfferUpdateImage is the offer of a unit whose update is one image, as the IM4248's page calls it;
+// OfferUpdateCopies: its flash has two copies of con-ng, and the one that does not run is written (the
+// ACM7000). Both are in the place of "update".
+const (
+	OfferUpdateImage  = "update-image"
+	OfferUpdateCopies = "update-copies"
+)
+
+// UpdateOffers is offers for an ACM7000 that runs from volume n of its flash; 0: from RAM, where there is
+// nothing to update, and no volume to tell.
+func UpdateOffers(offers []string, n int) []string {
+	offers = NotOffered(offers, "update")
+	if n == 0 {
+		return NotOffered(offers, "bank")
+	}
+	return append(offers, OfferUpdateImage, OfferUpdateCopies)
+}
+
+// OfferLogDrive is the offer of a unit whose log card is a USB drive, called the log drive in the page's words.
+const OfferLogDrive = "log-drive"
+
+func (s *Server) logDrive() bool { return slices.Contains(s.Offers, OfferLogDrive) }
+
 // NotOffered is offers without name.
 func NotOffered(offers []string, name string) []string {
 	return slices.DeleteFunc(slices.Clone(offers), func(o string) bool { return o == name })
@@ -121,6 +151,9 @@ func NotOffered(offers []string, name string) []string {
 type Server struct {
 	hashing atomic.Int32 // the password checks under way (hashSlot)
 	tested  ldapTested   // the last test of an LDAP setting that went well
+
+	// Port1 is the setting of port 1 as the unit's own console; nil: the unit has none.
+	Port1 *Port1
 
 	// JoinedFiles is where the joined network sockets' state is read (the unit's own unless set).
 	JoinedFiles joined.Files
@@ -336,6 +369,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/status", s.api(s.status))
 	mux.HandleFunc("GET /api/panel", s.api(s.admin(s.getPanel)))
 	mux.HandleFunc("PUT /api/panel", s.api(s.admin(s.putPanel)))
+	mux.HandleFunc("GET /api/port1", s.api(s.admin(s.withPort1(s.getPort1))))
+	mux.HandleFunc("PUT /api/port1", s.api(s.admin(s.withPort1(s.putPort1))))
 	mux.HandleFunc("GET /api/power", s.api(s.admin(s.getPower)))
 	mux.HandleFunc("POST /api/power", s.api(s.admin(s.postPower)))
 	mux.HandleFunc("POST /api/power/hold", s.api(s.admin(s.holdStart)))
@@ -382,6 +417,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/update", s.api(s.admin(s.withUpdate(s.getUpdate))))
 	mux.HandleFunc("GET /api/update/back", s.api(s.admin(s.withUpdate(s.getUpdateBack))))
 	mux.HandleFunc("PUT /api/update/{kind}", s.api(s.adminLong(s.withUpdate(s.putUpdate))))
+	mux.HandleFunc("GET /api/update/image", s.api(s.admin(s.withUpdate(s.getUpdateImage))))
+	mux.HandleFunc("POST /api/update/image/write", s.api(s.adminLong(s.withUpdate(s.startUpdateImage))))
 	mux.HandleFunc("DELETE /api/update/mothership", s.api(s.admin(s.withUpdate(s.dropMothershipUpdate))))
 	mux.HandleFunc("POST /api/update/restart", s.api(s.adminLong(s.withUpdate(s.restartUpdate))))
 	mux.HandleFunc("GET /api/password-policy", s.api(s.admin(s.getPolicy)))
@@ -877,7 +914,7 @@ func (s *Server) ports(w http.ResponseWriter, r *http.Request, user string) {
 		host = ""
 	}
 	render(w, http.StatusOK, "console.html", map[string]any{"User": user, "Role": u.Role, "Host": host, "Enrolled": s.enrolled(),
-		"Offers": strings.Join(s.offers(), " ")})
+		"Offers": strings.Join(s.offers(), " "), "LogDrive": s.logDrive()})
 }
 
 // hostName is the unit's name now (it can change in the network settings); Host, if set,

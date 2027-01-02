@@ -114,3 +114,37 @@ func TestPanelRestartSettingAndAudit(t *testing.T) {
 		t.Errorf("recorded: %q", got)
 	}
 }
+
+// On a unit with the Erase button: its one setting, in the button's words.
+func TestPanelCommandEraseButton(t *testing.T) {
+	dir, root := t.TempDir(), t.TempDir()
+	os.Chmod(dir, 0o700)
+	os.Mkdir(filepath.Join(root, "etc"), 0o755)
+	os.WriteFile(filepath.Join(root, "etc/con-ng-board"), []byte("make=Opengear\nmodel=ACM7004-2\nerase=yes\n"), 0o644)
+	cfg := config{state: dir, root: root}
+	path := filepath.Join(dir, panelcfg.File)
+	panelcfg.Save(path, panelcfg.Config{FactoryReset: true})
+	t.Setenv("DOAS_USER", "alice")
+	var msg bytes.Buffer
+	run := func(want string, args ...string) {
+		t.Helper()
+		msg.Reset()
+		if err := command(cfg, append([]string{"panel-settings"}, args...), nil, &msg); err != nil || msg.String() != want {
+			t.Errorf("%v: %q, %v", args, msg.String(), err)
+		}
+	}
+	run("factory-reset on (the Erase button's factory reset is allowed)\n")
+	run("Erase button: factory reset not allowed (the button takes it within 2 s)\n", "factory-reset", "off")
+	run("factory-reset off (the Erase button's factory reset is turned off)\n")
+	if c, err := panelcfg.Load(path); err != nil || c != (panelcfg.Config{}) {
+		t.Errorf("the other settings are not kept: %+v %v", c, err)
+	}
+	if got, _ := audit.Tail(filepath.Join(dir, "audit.log"), 5, ""); !strings.HasSuffix(got, " alice - Erase button: factory reset not allowed (con-panel)\n") {
+		t.Errorf("recorded: %q", got)
+	}
+	for _, bad := range [][]string{{"reset-users", "off"}, {"restart", "off"}, {"x"}} {
+		if err := command(cfg, append([]string{"panel-settings"}, bad...), nil, &msg); err == nil || strings.Contains(err.Error(), "reset-users or") {
+			t.Errorf("%v: %v", bad, err)
+		}
+	}
+}

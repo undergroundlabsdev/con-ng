@@ -1928,6 +1928,57 @@ test("page: update-image: sent with its sum, the write asked with who is on the 
   assert.deepEqual(r.errors, []);
 });
 
+// On an ACM7000 the image goes to the volume that does not run, and the way back is there.
+test("page: update-copies: written to the other volume, then the restart, or back", async () => {
+  const sum = "ab".repeat(32);
+  const st = { busy: "", looking: false, restarting: false, size: 0, sent: 0, booted: "flash", flash: "con-ng", flash_version: "con-ng 1",
+    confirmed: true, refuse: "", volume: 3, target: 5, next: 3, ready: null, error: "" };
+  const ready = Object.assign({}, st, { ready: { version: "con-ng 2", sha256: sum, size: 5, where: "flash" } });
+  const answers = { "/api/update/image": st, ["/api/update/image?sha256=" + sum]: ready, "/api/update/back": { bank: 5, why: "" },
+    "/api/update/restart?back=1": { __status: 400, error: "volume 5 holds no whole con-ng" }, "/api/update/image/write": Object.assign({}, ready, { restarting: true }) };
+  const r = await run("update-image update-copies", null, answers);
+  const ticks = async function () { for (let i = 0; i < 16; i++) await new Promise(function (x) { setImmediate(x); }); };
+  const id = function (x) { return r.doc.getElementById("fw-" + x); };
+  const fire = async function (n, ev) { (n.listeners[ev] || []).forEach(function (f) { f({ preventDefault() { }, target: n }); }); await ticks(); };
+  const sentNow = function () { return r.calls.filter(function (c) { return c.method !== "GET"; }).map(function (c) { return c.method + " " + c.url; }); };
+  let asked = [];
+  r.ctx.confirm = function (t) { asked.push(t); return true; };
+  await fire(r.doc.getElementById("settings-open"), "click");
+  assert.deepEqual(r.errors, []);
+  assert.equal(id("state").textContent, "Running con-ng 1 from volume 3 of the flash.");
+  assert.equal(id("send").textContent, "Send and write to volume 5");
+  assert.equal(id("write").textContent, "Restart into volume 5");
+  assert.equal(id("write").disabled, true);
+  assert.equal(id("back").hidden, false);
+  assert.equal(id("back-go").hidden, false);
+  await fire(id("back-go"), "click");
+  assert.match(asked[0], /the system that was there before in volume 5/);
+  assert.deepEqual(sentNow(), ["POST /api/update/restart?back=1"]);
+  assert.equal(id("error").textContent, "volume 5 holds no whole con-ng");
+  id("form").elements.namedItem("image").files = [{ name: "acm7000-flash.img", size: 5, slice: function () { return { arrayBuffer: async function () { return new Uint8Array([0x45, 0x3d, 0xcd, 0x28]).buffer; } }; } }];
+  id("form").elements.namedItem("image_sha256").value = sum;
+  await fire(id("form"), "submit");
+  assert.match(asked[1], /^Write to volume 5\? What is there now is replaced/);
+  assert.match(id("ready").textContent, /^Written to volume 5/);
+  assert.equal(id("back").hidden, true);
+  assert.equal(id("try").hidden, true);
+  assert.equal(id("write").disabled, false);
+  // a system that does not know that the network sockets are joined: refused, until a second yes
+  const write = answers["/api/update/image/write"];
+  answers["/api/update/image/write"] = { __status: 409, error: "It runs eth0 alone.", one_socket: true };
+  answers["/api/update/image/write?one_socket=1"] = write;
+  await fire(id("write"), "click");
+  assert.match(asked[2], /^Restart into con-ng 2 in volume 5\?/);
+  assert.match(asked[3], /^It runs eth0 alone\. Restart all the same\?$/);
+  assert.deepEqual(sentNow().slice(2), ["POST /api/update/image/write", "POST /api/update/image/write?one_socket=1"]);
+  assert.match(id("note").textContent, /restarting/);
+  answers["/api/update/image"] = "__unreachable";
+  r.timers[r.timers.length - 1].f(); await ticks();
+  assert.match(id("note").textContent, /which volume runs/);
+  assert.equal(id("send").disabled, true);
+  assert.deepEqual(r.errors, []);
+});
+
 test("page: update-image: a refused image says why, a flash in doubt is said", async () => {
   const sum = "cd".repeat(32);
   const st = { busy: "", booted: "flash", confirmed: true, flash: "unsure", flash_version: "", drive: false, second: "", previous: "", ready: null, error: "the flash did not keep what was written" };
@@ -2995,4 +3046,47 @@ test("page: UPS: shown, a shutdown stopped, a certificate accepted, saved whole 
   assert.deepEqual(all[4], ["PUT", "/api/ups/1/password", { password: "secret" }]);
   assert.equal(field("u1_password").value, "");
   assert.deepEqual(r.errors, []);
+});
+
+test("page: port 1 as the unit's own console: asked first, saved, and only on a unit that offers it", async () => {
+  const ticks = async function () { for (let i = 0; i < 5; i++) await new Promise(function (x) { setImmediate(x); }); };
+  const fire = function (node, ev) { (node.listeners[ev] || []).forEach(function (f) { f({ stopPropagation() { }, preventDefault() { }, target: node }); }); };
+  const ans = { "/api/port1": { console: false, now: false, ram: false }, "/api/panel": {} };
+  const r = await run("erase-button panel port1-console", [], ans);
+  const box = r.doc.getElementById("p1-console"), state = r.doc.getElementById("p1-state");
+  const puts = function () { return r.calls.filter(function (c) { return c.url === "/api/port1" && c.method === "PUT"; }); };
+  r.ctx.SLCSettings.open("power");
+  await ticks();
+  assert.equal(box.checked, false);
+  assert.equal(state.textContent, "Now port 1 is a device port.");
+  let asked = "";
+  r.ctx.confirm = function (t) { asked = t; return false; };
+  box.checked = true;
+  fire(box, "change");
+  await ticks();
+  assert.match(asked, /login prompt as typed input/);
+  assert.equal(box.checked, false, "not confirmed");
+  assert.equal(puts().length, 0);
+  r.ctx.confirm = function () { return true; };
+  ans["/api/port1"] = { console: true, now: false, ram: false };
+  box.checked = true;
+  fire(box, "change");
+  await ticks();
+  assert.deepEqual(JSON.parse(puts()[0].body), { console: true });
+  assert.equal(state.textContent, "Now port 1 is a device port; from the next restart of the unit on it is the unit's own console.");
+  asked = "";
+  r.ctx.confirm = function (t) { asked = t; return true; };
+  ans["/api/port1"] = { __status: 500, error: "no room" };
+  box.checked = false;
+  fire(box, "change");
+  await ticks();
+  assert.equal(asked, "", "turning it off asks nothing");
+  assert.equal(box.checked, true, "not saved: as it was");
+  assert.equal(r.doc.getElementById("p1-error").textContent, "no room");
+  assert.deepEqual(r.errors, []);
+  const s = await run("backup panel", [], {});
+  assert.equal(s.doc.getElementById("p1-console"), null, "an SLC has no such setting");
+  s.ctx.SLCSettings.open("power");
+  await ticks();
+  assert.equal(s.requests.indexOf("/api/port1"), -1);
 });

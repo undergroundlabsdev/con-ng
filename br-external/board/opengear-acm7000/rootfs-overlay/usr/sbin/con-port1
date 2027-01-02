@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Serial port 1: a device port, or the unit's own console. As root on the unit; the web UI's Settings,
+# tab Restart and reset, sets the same:
+#
+#   con-port1               what port 1 is now, and after the next restart
+#   con-port1 console [-y]  from the next restart on the unit's own console: a login prompt at
+#                             115200 8N1. It asks first; -y: it does not
+#   con-port1 device        from the next restart on a device port (as the unit comes)
+#
+# As the console, port 1 is no device port: the web page, SSH and con-attach say so. A device
+# wired to it gets the login prompt as typed input: take it off port 1 first. Administrators
+# log in there with their own password; root cannot (doas). The kernel's messages do not go to it.
+#
+# The setting is kept with the others, through restarts and updates, and is in their backup; a
+# factory reset (con-reset) makes port 1 a device port again. An older con-ng does not know it:
+# port 1 is a device port there. With the Erase button held at power-on the unit starts from
+# the network, and port 1 is its console whatever is set here.
+#:
+case "${1:-}" in help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;; esac
+STATE=${CON_NG_STATE_DIR:-/var/lib/con-ng/console}
+BIN=${CON_NG_CONSOLED:-/usr/sbin/con-consoled}
+[ -d "$STATE" ] || { echo "con-port1: the console service's state is not there (see the log, tag console)" >&2; exit 1; }
+exec "$BIN" -state "$STATE" port1 "$@"

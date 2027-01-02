@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Thu, 31 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ubi: MLC NAND if asked, and volumes that are never written
+
+For the Opengear ACM7000. Its flash is MLC NAND, which UBI refuses; the factory system
+has always used it with UBI (ubi.mlc=1 allows it). And the factory system's own volumes are on it
+beside con-ng's: with ubi.protect they can be read and renamed, never written, resized or removed.
+(UBI still moves their blocks as a whole, for wear and for bits that begin to flip.)
+---
+--- a/drivers/mtd/ubi/build.c
++++ b/drivers/mtd/ubi/build.c
+@@ -69,6 +69,15 @@ struct mtd_dev_param {
+ /* Numbers of elements set in the @mtd_dev_param array */
+ static int mtd_devs;
+ 
++/* Attach MLC NAND too (the factory system of the board does) */
++static bool ubi_mlc;
++module_param_named(mlc, ubi_mlc, bool, 0400);
++MODULE_PARM_DESC(mlc, "attach MLC NAND too");
++
++unsigned int ubi_protect;
++module_param_named(protect, ubi_protect, uint, 0400);
++MODULE_PARM_DESC(protect, "volumes that are never written to or removed (a bit for each number)");
++
+ /* MTD devices specification parameters */
+ static struct mtd_dev_param mtd_dev_param[UBI_MAX_DEVICES];
+ #ifdef CONFIG_MTD_UBI_FASTMAP
+@@ -895,7 +904,7 @@ int ubi_attach_mtd_dev(struct mtd_info *
+ 	 * Relax this rule if the partition we're attaching to operates in SLC
+ 	 * mode.
+ 	 */
+-	if (mtd->type == MTD_MLCNANDFLASH &&
++	if (mtd->type == MTD_MLCNANDFLASH && !ubi_mlc &&
+ 	    !(mtd->flags & MTD_SLC_ON_MLC_EMULATION)) {
+ 		pr_err("ubi: refuse attaching mtd%d - MLC NAND is not supported\n",
+ 			mtd->index);
+--- a/drivers/mtd/ubi/eba.c
++++ b/drivers/mtd/ubi/eba.c
+@@ -449,7 +449,7 @@ int ubi_eba_unmap_leb(struct ubi_device
+ {
+ 	int err, pnum, vol_id = vol->vol_id;
+ 
+-	if (ubi->ro_mode)
++	if (ubi->ro_mode || ubi_protected(vol_id))
+ 		return -EROFS;
+ 
+ 	err = leb_write_lock(ubi, vol_id, lnum);
+@@ -1017,7 +1017,7 @@ int ubi_eba_write_leb(struct ubi_device
+ 	struct ubi_vid_io_buf *vidb;
+ 	struct ubi_vid_hdr *vid_hdr;
+ 
+-	if (ubi->ro_mode)
++	if (ubi->ro_mode || ubi_protected(vol_id))
+ 		return -EROFS;
+ 
+ 	err = leb_write_lock(ubi, vol_id, lnum);
+@@ -1121,7 +1121,7 @@ int ubi_eba_write_leb_st(struct ubi_devi
+ 	struct ubi_vid_hdr *vid_hdr;
+ 	uint32_t crc;
+ 
+-	if (ubi->ro_mode)
++	if (ubi->ro_mode || ubi_protected(vol_id))
+ 		return -EROFS;
+ 
+ 	if (lnum == used_ebs - 1)
+@@ -1199,7 +1199,7 @@ int ubi_eba_atomic_leb_change(struct ubi
+ 	struct ubi_vid_hdr *vid_hdr;
+ 	uint32_t crc;
+ 
+-	if (ubi->ro_mode)
++	if (ubi->ro_mode || ubi_protected(vol_id))
+ 		return -EROFS;
+ 
+ 	if (len == 0) {
+--- a/drivers/mtd/ubi/ubi.h
++++ b/drivers/mtd/ubi/ubi.h
+@@ -811,6 +811,7 @@ struct ubi_work {
+ #include "debug.h"
+ 
+ extern struct kmem_cache *ubi_wl_entry_slab;
++extern unsigned int ubi_protect;
+ extern const struct file_operations ubi_ctrl_cdev_operations;
+ extern const struct file_operations ubi_cdev_operations;
+ extern const struct file_operations ubi_vol_cdev_operations;
+@@ -1244,4 +1245,10 @@ static inline struct ubi_wl_entry *ubi_f
+ 	return NULL;
+ }
+ 
++/* Volumes that are only read (ubi.protect, a bit for each number): renaming them is all that is allowed. */
++static inline bool ubi_protected(int vol_id)
++{
++	return vol_id >= 0 && vol_id < 32 && (ubi_protect >> vol_id) & 1;
++}
++
+ #endif /* !__UBI_UBI_H__ */
+--- a/drivers/mtd/ubi/upd.c
++++ b/drivers/mtd/ubi/upd.c
+@@ -118,6 +118,8 @@ int ubi_start_update(struct ubi_device *
+ 
+ 	dbg_gen("start update of volume %d, %llu bytes", vol->vol_id, bytes);
+ 	ubi_assert(!vol->updating && !vol->changing_leb);
++	if (ubi_protected(vol->vol_id))
++		return -EROFS;
+ 	vol->updating = 1;
+ 
+ 	vol->upd_buf = vmalloc(ubi->leb_size);
+--- a/drivers/mtd/ubi/vmt.c
++++ b/drivers/mtd/ubi/vmt.c
+@@ -368,7 +368,7 @@ int ubi_remove_volume(struct ubi_volume_
+ 	ubi_assert(desc->mode == UBI_EXCLUSIVE);
+ 	ubi_assert(vol == ubi->volumes[vol_id]);
+ 
+-	if (ubi->ro_mode)
++	if (ubi->ro_mode || ubi_protected(vol_id))
+ 		return -EROFS;
+ 
+ 	spin_lock(&ubi->volumes_lock);
+@@ -452,7 +452,7 @@ int ubi_resize_volume(struct ubi_volume_
+ 	struct ubi_eba_table *old_eba_tbl = NULL;
+ 	int vol_id = vol->vol_id;
+ 
+-	if (ubi->ro_mode)
++	if (ubi->ro_mode || ubi_protected(vol_id))
+ 		return -EROFS;
+ 
+ 	dbg_gen("re-size device %d, volume %d to from %d to %d PEBs",

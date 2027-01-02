@@ -1,0 +1,7 @@
+make=Opengear
+model=ACM7004-2
+ports=4
+usb=yes
+usbhub=2-1
+erase=yes
+port1=yes

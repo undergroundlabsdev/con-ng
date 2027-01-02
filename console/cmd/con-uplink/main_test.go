@@ -151,7 +151,10 @@ func fakeRoot(t *testing.T) string {
 	write(t, root, "run/slc-fpga.status", "fpga: loaded board_id=1 fpga_rev=15 load_ms=5300 ports=online\n")
 	write(t, root, "proc/uptime", "12345.67 20000.00\n")
 	write(t, root, "proc/meminfo", "MemTotal:         126000 kB\nMemFree:           50000 kB\nMemAvailable:      87000 kB\n")
-	write(t, root, "sys/class/hwmon/hwmon0/temp1_input", "41500\n")
+	write(t, root, "sys/class/hwmon/hwmon0/name", "phy\n")
+	write(t, root, "sys/class/hwmon/hwmon0/temp1_input", "70000\n")
+	write(t, root, "sys/class/hwmon/hwmon1/name", "ad7414\n")
+	write(t, root, "sys/class/hwmon/hwmon1/temp1_input", "41500\n")
 	write(t, root, "proc/mounts", "/dev/root / ext2 ro 0 0\n/dev/sda2 /var/lib/con-ng ext2 rw,noatime 0 0\n")
 	return root
 }

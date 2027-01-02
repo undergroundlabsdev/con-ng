@@ -18,7 +18,7 @@
 #   net-apply ntp   ntpd on the time servers set, else those DHCP offered (the DHCP script
 #                   records them in /run/con-ng/ntp-dhcp.IFACE and runs this when they
 #                   change; console-sync runs it when ntpd has died), else the built-in
-#                   default, pool.ntp.org (owner, 2026-12-23); started again only when they
+#                   defaults, 0, 1 and 2.pool.ntp.org (owner, 2026-12-31); started again only when they
 #                   change or it is not running (client only).
 #   net-apply step | stratum | periodic | unsync
 #                   ntpd's events (ntpd -S runs this, with stratum in the environment): on
@@ -66,8 +66,8 @@ NETROUTES=${CON_NG_NET_ROUTES:-/usr/lib/con-ng/net-routes}
 SCRIPT=${CON_NG_DHCP_SCRIPT:-/usr/lib/con-ng/dhcp-script}
 HWCLOCK=${CON_NG_HWCLOCK:-hwclock}
 RTC=${CON_NG_RTC:-/dev/rtc0}
-# The time server when none is set and DHCP offers none.
-NTP_DEFAULT=pool.ntp.org
+# The time servers when none is set and DHCP offers none (console-sync of the SLC has the same).
+NTP_DEFAULT="0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org"
 RUN=${CON_NG_RUN:-/run/con-ng}
 RESOLV=${CON_NG_RESOLV:-/etc/resolv.conf}
 V6CONF=${CON_NG_IPV6_CONF:-/proc/sys/net/ipv6/conf}

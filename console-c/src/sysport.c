@@ -362,6 +362,10 @@ static void finish(struct sysport *p)
 			raw = p->msg.last; /* said after the login, perhaps by the system: it decides nothing */
 			text = WIFEXITED(p->status) && WEXITSTATUS(p->status) == 255 ? REASON_LOST : REASON_ENDED;
 		}
+		if (!changed && how != SYSPORT_END_REFUSED && p->ask.asked && !p->connected && !p->msg.login) {
+			text = SYSPORT_DROPPED; /* many devices hang up on a wrong password, and say nothing of it */
+			how = SYSPORT_END_DROPPED;
+		}
 	}
 	if (p->telnet ? p->heard || (code & TELNET_HEARD) != 0 : p->connected) /* (killed, it has no code) */
 		how = SYSPORT_END_CONNECTED;

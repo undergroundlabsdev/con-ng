@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-// Package mupdate is a mothership's update of con-ng on a unit with two banks (the SLC family):
+// Package mupdate is a mothership's update of con-ng on a unit with two banks (the SLC family), or with
+// two volumes of its flash, which an update of one image is for (the ACM7000: sysupdate.State.One):
 // the job that the unit holds, its image taken into the bank that is not running, and the restart
 // into it. It writes and restarts through package sysupdate, as the unit's own page does, with one
 // place for both.
@@ -30,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"con-ng/console/internal/flashimage"
 	"con-ng/console/internal/mpolicy"
 	"con-ng/console/internal/mship/link"
 	"con-ng/console/internal/power"
@@ -37,7 +39,7 @@ import (
 	"con-ng/console/internal/sysupdate"
 )
 
-// Family is the images' that this unit starts, as in its hello.
+// Family is the images' that a unit with two banks starts, as in its hello (Takes).
 const Family = "slc"
 
 // What a mothership is refused with. NoSuchJob is in the protocol: mothership knows it.
@@ -45,7 +47,7 @@ const (
 	NoSuchJob  = "no such job here"
 	NotAllowed = "this unit's setting does not let mothership update it"
 	NoPolicy   = "the unit's policy does not take updates from mothership"
-	noTrial    = "this unit has no trial of an image: it starts the other bank"
+	noTrial    = "this unit has no trial of an image: it starts the other "
 )
 
 const (
@@ -65,7 +67,7 @@ type Updater interface {
 type Job struct {
 	ID    string            `json:"id"`
 	Label string            `json:"label"`
-	Parts []link.UpdatePart `json:"parts"` // the kernel, then the rootfs
+	Parts []link.UpdatePart `json:"parts"` // the kernel, then the rootfs; or the one image
 	State string            `json:"state"` // link.Update…
 	Why   string            `json:"why,omitempty"`
 	By    string            `json:"by"`
@@ -75,6 +77,14 @@ type Job struct {
 	Bound bool              `json:"bound,omitempty"` // "once" is this job's: a step was asked for
 	Spent bool              `json:"spent,omitempty"` // "once" was turned off for the step asked for
 	Asked int64             `json:"asked,omitempty"` // the unit's uptime in seconds when the step was asked for
+}
+
+// sums are the SHA-256 of the job's two images; of one image its own, and "".
+func (j *Job) sums() (string, string) {
+	if len(j.Parts) == 1 {
+		return j.Parts[0].SHA256, ""
+	}
+	return j.Parts[0].SHA256, j.Parts[1].SHA256
 }
 
 // helperTime is how long root's helper may be at a restart that was asked for, at the most: it goes on when
@@ -174,7 +184,7 @@ func (u *Unit) Load() {
 		dec := json.NewDecoder(bytes.NewReader(b))
 		if err = dec.Decode(&f); err == nil && f.Job != nil {
 			j := f.Job
-			err = valid(link.Update{Job: j.ID, Label: j.Label, Parts: j.Parts})
+			err = u.valid(link.Update{Job: j.ID, Label: j.Label, Parts: j.Parts})
 			if err == nil && (!known(j.State) || j.Boot == "" || j.For == "") {
 				err = errors.New("it is no job")
 			}
@@ -261,10 +271,23 @@ func (u *Unit) allowed() (why string, once, sure bool) {
 // Allowed says whether the unit takes updates from its mothership now.
 func (u *Unit) Allowed() bool { why, _, _ := u.allowed(); return why == "" }
 
-func (u *Unit) holds(st sysupdate.State) bool {
-	p := u.f.Job.Parts
-	return st.Holds(p[0].SHA256, p[1].SHA256)
+// Takes is the family of images that this unit starts, as in its hello.
+func (u *Unit) Takes() string {
+	if u.Update.State().One {
+		return flashimage.Family
+	}
+	return Family
 }
+
+// half is what the unit has two of, in words.
+func half(st sysupdate.State) string {
+	if st.One {
+		return "copy"
+	}
+	return "bank"
+}
+
+func (u *Unit) holds(st sysupdate.State) bool { return st.Holds(u.f.Job.sums()) }
 
 // look sees what has become of the job since: the unit's or the service's restart, an
 // administrator's change. u.mu is held.
@@ -321,7 +344,7 @@ func (u *Unit) look() {
 		case !same:
 			again("the unit has restarted since the image was sent")
 		default:
-			u.end(link.UpdateDropped, "the other bank was written by hand")
+			u.end(link.UpdateDropped, "the other "+half(st)+" was written by hand")
 		}
 	case link.UpdateAskedFinal:
 		switch {
@@ -403,13 +426,18 @@ func (u *Unit) Ask(job string) (*link.Update, error) {
 func validID(id string) bool { return len(id) == 32 && strings.Trim(id, "0123456789abcdef") == "" }
 
 // valid looks at an offer.
-func valid(up link.Update) error {
+func (u *Unit) valid(up link.Update) error {
+	one := u.Update.State().One
 	switch {
 	case !validID(up.Job):
 		return errors.New("the job has no id")
 	case len(up.Label) > maxLabel || strings.ContainsFunc(up.Label, func(c rune) bool { return c < ' ' || c == 0x7f || c == 0xfffd }):
 		return errors.New("the update's name is not one")
-	case len(up.Parts) != 2 || up.Parts[0].Kind != sysupdate.Kernel || up.Parts[1].Kind != sysupdate.Rootfs:
+	case one && (len(up.Parts) != 1 || up.Parts[0].Kind != sysupdate.Image):
+		return errors.New("this unit takes one image")
+	case one && up.Parts[0].Size > flashimage.Max:
+		return errors.New("the image is too big for this unit")
+	case !one && (len(up.Parts) != 2 || up.Parts[0].Kind != sysupdate.Kernel || up.Parts[1].Kind != sysupdate.Rootfs):
 		return errors.New("this unit takes a kernel and a rootfs, in that order")
 	}
 	for _, p := range up.Parts {
@@ -445,14 +473,14 @@ func (u *Unit) GiveWay(why string, most time.Duration) {
 	}
 }
 
-// Offer takes a job, whose image then comes in two streams (Take).
+// Offer takes a job, whose image then comes in a stream for each part (Take).
 func (u *Unit) Offer(user string, up link.Update) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if up.Step != "" || up.Idle || up.State != "" || up.Why != "" {
 		return errors.New("an offer has no other fields")
 	}
-	if err := valid(up); err != nil {
+	if err := u.valid(up); err != nil {
 		return err
 	}
 	u.look()
@@ -463,8 +491,8 @@ func (u *Unit) Offer(user string, up link.Update) error {
 	if why != "" {
 		return errors.New(why)
 	}
-	if u.Update.State().Unsound != "" {
-		return errors.New(sysupdate.NotSound)
+	if st := u.Update.State(); st.Unsound != "" {
+		return errors.New(st.NotSound())
 	}
 	if slices.ContainsFunc(u.f.Ends, func(e End) bool { return e.ID == up.Job }) {
 		return errors.New("this update has ended here already")
@@ -498,7 +526,11 @@ func (u *Unit) Offer(user string, up link.Update) error {
 		return err
 	}
 	u.mine, u.next = true, 0
-	u.record(user, fmt.Sprintf("an update to %q (%s) is offered and taken: the kernel's SHA-256 is %s, the system's %s", up.Label, up.Job, up.Parts[0].SHA256, up.Parts[1].SHA256))
+	sums := "the image's SHA-256 is " + up.Parts[0].SHA256
+	if len(up.Parts) == 2 {
+		sums = fmt.Sprintf("the kernel's SHA-256 is %s, the system's %s", up.Parts[0].SHA256, up.Parts[1].SHA256)
+	}
+	u.record(user, fmt.Sprintf("an update to %q (%s) is offered and taken: %s", up.Label, up.Job, sums))
 	return nil
 }
 
@@ -537,10 +569,13 @@ func (u *Unit) Take(job, kind string, cut func()) (*Taking, error) {
 	if why := u.battery(); why != "" {
 		return nil, errors.New(why)
 	}
-	if u.Update.State().Unsound != "" {
-		return nil, errors.New(sysupdate.NotSound)
+	if st := u.Update.State(); st.Unsound != "" {
+		return nil, errors.New(st.NotSound())
 	}
-	t := &Taking{u: u, job: job, n: u.next, part: j.Parts[u.next], with: j.Parts[1-u.next].SHA256, by: j.By, place: u.Place()}
+	t := &Taking{u: u, job: job, n: u.next, part: j.Parts[u.next], by: j.By, place: u.Place()}
+	if len(j.Parts) == 2 {
+		t.with = j.Parts[1-u.next].SHA256
+	}
 	if t.place == nil || !t.place.Begin(kind, t.part.Size) {
 		return nil, sysupdate.ErrBusy
 	}
@@ -588,13 +623,16 @@ func (t *Taking) over(text string, err error) error {
 		u.record(t.by, fmt.Sprintf("the update's %s (%s) was not written: %v", t.part.Kind, t.job, err))
 		return err
 	}
-	if t.n == 0 {
-		u.next = 1
+	if t.n < len(j.Parts)-1 {
+		u.next = t.n + 1
 		return nil
 	}
 	st := u.Update.State()
 	if !u.holds(st) {
 		u.next = 0
+		if st.One {
+			return errors.New(st.Copy(st.Target) + " does not hold the image")
+		}
 		return errors.New("the bank does not hold both images")
 	}
 	if err := u.set(func(j *Job) { j.State, j.Why, j.Bank = link.UpdateReady, "", st.Target }); err != nil {
@@ -602,7 +640,7 @@ func (t *Taking) over(text string, err error) error {
 		return err
 	}
 	u.mine = false
-	u.record(t.by, fmt.Sprintf("the update to %q (%s) is written to bank %d and verified", j.Label, j.ID, st.Target))
+	u.record(t.by, fmt.Sprintf("the update to %q (%s) is written to %s and verified", j.Label, j.ID, st.Copy(st.Target)))
 	return nil
 }
 
@@ -639,17 +677,18 @@ func (u *Unit) Start(ctx context.Context, user string, up link.Update) error {
 	}
 	why, once, _ := u.allowed()
 	ran, ok := u.up()
+	st := u.Update.State()
 	switch {
 	case why != "":
 		return errors.New(why)
 	case up.Step == link.StepTrial:
-		return errors.New(noTrial)
+		return errors.New(noTrial + half(st))
 	case up.Step != link.StepFinal:
 		return errors.New("the step is not one")
 	case j.State != link.UpdateReady || u.starting:
 		return errors.New("the unit is not ready for this step: its state is " + j.State)
-	case u.Update.State().Unsound != "":
-		return errors.New(sysupdate.NotSound)
+	case st.Unsound != "":
+		return errors.New(st.NotSound())
 	case !ok:
 		return errors.New(power.NoUptime)
 	case ran < power.MinUp:
@@ -687,7 +726,8 @@ func (u *Unit) Start(ctx context.Context, user string, up link.Update) error {
 
 	// The last look, when root's helper has done its own: then it is written down, then done.
 	wrote := false
-	rep, err := u.Update.RestartJob(ctx, j.Parts[0].SHA256, j.Parts[1].SHA256, func(bank int) error {
+	first, second := j.sums()
+	rep, err := u.Update.RestartJob(ctx, first, second, func(bank int) error {
 		u.mu.Lock()
 		defer u.mu.Unlock()
 		if why, now, _ := u.allowed(); why != "" {
@@ -705,7 +745,7 @@ func (u *Unit) Start(ctx context.Context, user string, up link.Update) error {
 			return err
 		}
 		if bank != j.Bank {
-			return errors.New("the image is in another bank")
+			return errors.New("the image is in another " + half(st))
 		}
 		if once {
 			if err := mpolicy.SpendUpdates(u.Dir, j.ID); err != nil {
@@ -724,7 +764,7 @@ func (u *Unit) Start(ctx context.Context, user string, up link.Update) error {
 			return err
 		}
 		wrote = true
-		u.record(user, fmt.Sprintf("a restart into the update %q (%s) in bank %d is asked for", j.Label, j.ID, bank))
+		u.record(user, fmt.Sprintf("a restart into the update %q (%s) in %s is asked for", j.Label, j.ID, st.Copy(bank)))
 		return nil
 	})
 	u.mu.Lock()

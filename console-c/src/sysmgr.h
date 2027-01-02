@@ -35,6 +35,7 @@
 #define SYSMGR_LOGS_HELD "system-logs-held.json"
 
 #define SYSMGR_LOGIN_REFUSED "the login was refused: an administrator tests the connection in Settings › Systems"
+#define SYSMGR_LOGIN_DROPPED SYSPORT_DROPPED ": an administrator tests the connection in Settings › Systems"
 #define SYSMGR_COULD_NOT_START "the connection could not be started: see the unit's log"
 
 struct sysmgr;

@@ -1,0 +1,69 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# First program of the con-ng system on the ACM7000. Two starts:
+#
+#   from RAM (network recovery: Erase held at power-on): the first program of all. Port 1 is the unit's console, as
+#   the boot loader makes it. The kernel refuses to write to the flash. The settings are in
+#   RAM too, and gone at the next restart.
+#
+#   from the flash (CON_NG_START=flash): con-ubi has counted the start and mounted this system out of its volume.
+#   Port 1 is a device's, like the others: no login, no kernel messages; with the setting of con-port1 it has the
+#   login. The settings are on the flash, in the volume con-ng_settings.
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export PATH
+flash=no
+[ "${CON_NG_START:-}" != flash ] || flash=yes
+unset CON_NG_START
+if [ $flash = no ]; then
+    mount -t proc proc /proc
+    mount -t sysfs sysfs /sys
+    mount -t devtmpfs devtmpfs /dev 2> /dev/null
+fi
+exec 0< /dev/console 1> /dev/console 2>&1
+
+# The device ports under the names the console service knows. While the system runs from RAM the
+# unit's port 1 is the console, so port 1 of the web page is the processor's own UART, which goes to no
+# socket: it stays silent.
+n=0
+ports="68 65 66 67"
+[ $flash = no ] || ports="64 65 66 67"
+for minor in $ports; do
+    mknod -m 0600 "/dev/ttyM$n" c 4 "$minor" && chown consoled "/dev/ttyM$n"
+    n=$((n + 1))
+done
+
+# A normal start does not use the network in the boot loader, so it may not have told the chip its address: the one
+# the installer noted then. (Without it the driver makes one up at every start, and DHCP gives another address.)
+case "${CON_NG_MAC:-}" in
+??:??:??:??:??:??) [ "$(cat /sys/class/net/eth0/address 2> /dev/null)" = "$CON_NG_MAC" ] || ip link set eth0 address "$CON_NG_MAC" ;;
+esac
+unset CON_NG_MAC
+
+# Port 2's address is the one after port 1's (the boot loader's settings say so); without this the
+# driver makes one up at every start.
+a=$(cat /sys/class/net/eth0/address 2> /dev/null)
+if [ -n "$a" ]; then
+    ip link set eth1 address "${a%:*}:$(printf '%02x' $(((0x${a##*:} + 1) & 255)))"
+fi
+
+# A clock that was never set shows any year (2074 on the first unit): the date of
+# the system's source instead (post-build.sh; every file here is of 1970).
+year=$(date +%Y)
+if [ "$year" -lt 2026 ] || [ "$year" -gt 2060 ]; then
+    date -s "@$(cat /usr/lib/con-ng/source-date)" > /dev/null
+fi
+
+# "card" is what the start scripts call a system that is whole, unlike the SLC's rescue copy.
+echo card > /dev/con-ng-root-mode
+if [ $flash = yes ]; then
+    echo "$CON_NG_VOLUME" > /dev/con-ng-flash
+    unset CON_NG_VOLUME
+    /usr/lib/con-ng/settings mount
+    # No login on port 1, unless it is set to be the console (con-port1); and the system itself is read-only.
+    { /usr/lib/con-ng/port1 || sed '/^ttyS0:/d; / remount,rw /d' /etc/inittab > /dev/con-ng-inittab; } && mount --bind /dev/con-ng-inittab /etc/inittab
+    echo "init: con-ng runs from the flash"
+else
+    mount -t tmpfs -o size=32m,mode=0755,nodev,nosuid,noexec tmpfs /var/lib/con-ng
+    echo "init: con-ng runs from RAM; the unit's flash is not touched, and settings are lost at a restart"
+fi
+exec /sbin/init "$@"

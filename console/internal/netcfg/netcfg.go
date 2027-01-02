@@ -57,7 +57,7 @@ const (
 	OfferDHCPServerEth1 = "dhcp-server-eth1"
 )
 
-// SLCOffers are those of the extensions that the SLC offers.
+// SLCOffers are those of the extensions that the SLC offers, and every unit with its software (see Offers).
 var SLCOffers = []string{OfferAcceptRA, OfferDHCPServer, OfferDHCPServerEth1}
 
 func offered(offers []string, name string) bool {
@@ -174,7 +174,7 @@ type Config struct {
 	// alone, on the same address.
 	Joined string   `json:"joined,omitempty"`
 	DNS    []string `json:"dns,omitempty"` // used when no socket takes DHCP
-	// NTP are the time servers (addresses or names); none: those DHCP offers, if any.
+	// NTP are the time servers (addresses or names); none: those DHCP offers, else the built-in ones.
 	NTP []string `json:"ntp,omitempty"`
 	// Syslog is a server the unit's log (alerts included) is sent to: an address or a
 	// name, with ":port" if not 514; "" for none.
@@ -695,7 +695,7 @@ func Syslog(c Config) string {
 	return t
 }
 
-// NTP is the time servers, one a line ("" when none are set: DHCP's are used).
+// NTP is the time servers, one a line ("" when none are set: DHCP's or the built-in ones are used).
 func NTP(c Config) string {
 	var b strings.Builder
 	for _, n := range c.NTP {

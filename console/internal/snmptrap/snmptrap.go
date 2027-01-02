@@ -414,7 +414,7 @@ func (s *Sender) trapsOf(e events.Event) []trap {
 			t.oid = oidColdStart
 		}
 		out := []trap{t}
-		for _, why := range []string{"the log card was released", "a log card was put in"} {
+		for _, why := range []string{"the log card was released", "a log card was put in", "the log drive was released", "a log drive was put in"} {
 			if strings.HasSuffix(e.Text, ", "+why) {
 				out = append(out, trap{event: "logcard", oid: oidSyslogMsg, msgID: "logCard", severity: 4, proc: "-", text: why, at: e.Time})
 			}

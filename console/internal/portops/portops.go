@@ -28,6 +28,7 @@ type Port struct {
 	Name     string        `json:"name"`
 	Label    string        `json:"label"` // the name, or "port N" (a system: "NET-A"; a USB console: what its adapter is)
 	Off      bool          `json:"off"`
+	Console  bool          `json:"console,omitempty"` // it is the unit's own console, no device port (and off)
 	State    string        `json:"state"`
 	Settings port.Settings `json:"settings"`
 	Line     string        `json:"line"` // "9600 8N1"
@@ -141,7 +142,7 @@ func Of(hubs *portset.Set, ports *portcfg.Manager, n int) (Port, bool) {
 // of is a port with settings cfg, as a serial port's.
 func of(h *hub.Hub, n int, cfg portcfg.Config, pending portcfg.Pending) Port {
 	i := h.Info()
-	p := Port{N: n, Kind: Serial, Name: cfg.Name, Label: portcfg.Label(n, cfg), Off: i.Off, State: i.State, Settings: i.Settings,
+	p := Port{N: n, Kind: Serial, Name: cfg.Name, Label: portcfg.Label(n, cfg), Off: i.Off, Console: i.Console, State: i.State, Settings: i.Settings,
 		Line: i.Settings.String(), CTS: i.CTS, DSR: i.DSR, Attached: []Attached{}, BytesIn: i.BytesIn,
 		BytesOut: i.BytesOut, IdleS: -1, SSHOff: cfg.SSHOff, SSHPort: cfg.SSHPort, LogOff: cfg.LogOff, Syslog: &cfg.Syslog, Alerts: cfg.Alerts, IdleMin: cfg.IdleMin,
 		Device: cfg.Device, Alert: pending}

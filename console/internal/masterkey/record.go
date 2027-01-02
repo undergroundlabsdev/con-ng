@@ -37,6 +37,17 @@ type Flash interface {
 	Write(place int, at int, b []byte) error
 }
 
+// Eraser is the flash of a board whose places must be erased once, before the first record: the
+// factory left them full of zeros (the ACM7000). Nothing but Prepare, for the unit's first key, erases.
+type Eraser interface {
+	Flash
+	// Erase erases a place that holds nothing of use, and keeps a note of it until it is done.
+	Erase(place int) error
+	// Begun says whether such a note is there: the power went while this place was erased, and whatever
+	// it holds is what that left.
+	Begun(place int) bool
+}
+
 // Identity is what a record says of the unit.
 type Identity struct {
 	Make    byte // 1 Lantronix SLC, 2 Opengear
@@ -115,6 +126,7 @@ func newKey(generation uint16) Key {
 
 type place struct {
 	foreign  bool // begins with something that is not ours
+	blank    bool // an Eraser's, to be erased before its first record: zeros, or an erase cut off
 	unstable bool // two reads differed
 	err      error
 	data     []byte
@@ -139,6 +151,15 @@ func erased(b []byte) bool {
 	return true
 }
 
+func zeros(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // ours is the driver's own rule (x15_kf_ours): the mark, or nothing but a part of it.
 func ours(b []byte) bool {
 	for i, c := range mark {
@@ -153,6 +174,7 @@ func ours(b []byte) bool {
 // one without a key.
 func Read(f Flash) *Contents {
 	c := &Contents{}
+	eraser, _ := f.(Eraser)
 	for i := range c.places {
 		p := &c.places[i]
 		p.whole = map[Number]bool{}
@@ -162,6 +184,10 @@ func Read(f Flash) *Contents {
 			p.err = f.Read(i, 0, again)
 		}
 		if p.err != nil {
+			continue
+		}
+		if eraser != nil && !bytes.Equal(p.data[:len(mark)], mark) && (zeros(p.data) || eraser.Begun(i)) {
+			p.blank = true
 			continue
 		}
 		p.foreign = !ours(p.data)
@@ -308,6 +334,8 @@ func (c *Contents) writeRecord(f Flash, at int, k Key, leave int) error {
 	switch {
 	case p.err != nil:
 		return p.err
+	case p.blank:
+		return errors.New("it was never erased")
 	case p.foreign:
 		return errors.New("it holds something that is not con-ng's")
 	case p.unstable:
@@ -359,6 +387,60 @@ func (c *Contents) writeBoth(f Flash, k Key) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Blank says which places Prepare would erase.
+func (c *Contents) Blank() (at []int) {
+	for i := range c.places {
+		if c.places[i].blank {
+			at = append(at, i)
+		}
+	}
+	return at
+}
+
+// Prepare erases, for a unit without a key, the places that Blank names, one after the other. Read is to
+// be called again before Create. Nothing is erased where a key can be read, or anything unknown is.
+func (c *Contents) Prepare(f Flash) error {
+	if len(c.keys) > 0 {
+		return errors.New("the unit has a master key")
+	}
+	if state, why := c.State(false); state != None {
+		return errors.New(why)
+	}
+	for _, i := range c.Blank() {
+		e, ok := f.(Eraser)
+		if !ok {
+			return errors.New("there is no way to erase on this unit")
+		}
+		if err := e.Erase(i); err != nil {
+			return fmt.Errorf("place %d could not be erased: %w", i+1, err)
+		}
+	}
+	return nil
+}
+
+// Holds says in a few words what a place holds.
+func (c *Contents) Holds(place int) string {
+	p := &c.places[place]
+	switch {
+	case p.err != nil:
+		return "it cannot be read: " + p.err.Error()
+	case p.blank && zeros(p.data):
+		return "zeros, as the factory left it (con-key create erases it first)"
+	case p.blank:
+		return "what was left when the power went while it was erased (con-key create erases it again)"
+	case p.foreign:
+		return "something that is not con-ng's"
+	case p.unstable:
+		return "it reads differently each time"
+	case erased(p.data):
+		return "nothing: erased, and ready for a key"
+	}
+	if n, ok := c.InUse(); ok && p.whole[n] {
+		return "the unit's master key"
+	}
+	return "con-ng's, but no whole copy of a key in use"
 }
 
 // Create makes the unit's first key, or a new one where the old is lost (the caller has
@@ -453,7 +535,7 @@ func (c *Contents) ZeroOld(f Flash, named []Number) error {
 	zero := make([]byte, 2*keySize)
 	for i := range c.places {
 		p := &c.places[i]
-		if p.err != nil || p.foreign || p.unstable {
+		if p.err != nil || p.foreign || p.unstable || p.blank {
 			continue
 		}
 		for s := range p.next {

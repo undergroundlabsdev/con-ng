@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# The recovery TFTP store on the log card, as root on the unit:
+# The recovery TFTP store on the log card (an ACM7004-2's log drive), as root on the unit:
 #
 #   con-tftp status                     what is set, and how full the store is
 #   con-tftp on|off                     the server

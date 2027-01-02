@@ -31,6 +31,7 @@
 	"the saved login of this system cannot be read on this unit: an administrator must enter it again in Settings \xe2\x80\xba Systems"
 #define SYSPORT_KEY_NOT_HERE "the key this system logs in with is not on this unit"
 #define SYSPORT_REFUSED "the login was refused"
+#define SYSPORT_DROPPED "the login was refused, or the connection was lost just after the password was given"
 #define SYSPORT_CLOSED "connection closed: "
 
 /* What the client said on its standard error, looked at (Go's messages): only its own words
@@ -54,6 +55,7 @@ enum sysport_end {
 	SYSPORT_END_UNIT,      /* the unit ended it before it was made: nothing learnt */
 	SYSPORT_END_CONNECTED, /* it was made: the system wrote to the terminal */
 	SYSPORT_END_REFUSED,   /* the login was refused */
+	SYSPORT_END_DROPPED,   /* it ended after the password was given, before the login was done */
 	SYSPORT_END_CHANGED,   /* the host key is not the accepted one */
 	SYSPORT_END_FAILED,    /* no answer, lost, nothing shared, the client's own options */
 };

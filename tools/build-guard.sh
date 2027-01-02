@@ -47,6 +47,8 @@ config_now=$(grep -v -e '^BR2_LINUX_KERNEL' -e '^#' -e '^[[:space:]]*$' "$defcon
 kernel_now=$(
     {
         cat "$board/linux.fragment"
+        # A board's own base configuration, if it has one.
+        [ ! -f "$board/linux.defconfig" ] || cat "$board/linux.defconfig"
         grep '^BR2_LINUX_KERNEL' "$defconfig" || true
         for p in "$board"/patches/linux/*; do
             [ -f "$p" ] || continue
@@ -119,6 +121,15 @@ rootfs_now=$(
         if [ -d "$board/rootfs-overlay" ]; then
             (cd "$board/rootfs-overlay" && find . ! -type d | LC_ALL=C sort) | sed 's/^/== overlay name /'
         fi
+        # What a board takes from another one's folder: its overlay, and the post-build script its own calls.
+        for d in $(sed -n 's/^BR2_ROOTFS_OVERLAY="\(.*\)"$/\1/p' "$defconfig" | sed 's/\$(BR2_EXTERNAL_CON_NG_PATH)/@/g'); do
+            d=$repo/br-external/${d#@/}
+            [ -d "$d" ] && [ "$d" != "$board/rootfs-overlay" ] || continue
+            (cd "$d" && find . ! -type d | LC_ALL=C sort) | sed "s|^|== overlay name ${d#"$repo"/} |"
+            for f in "${d%/*}/post-build.sh" "${d%/*}"/post-build.d/*; do
+                [ ! -f "$f" ] || { echo "== ${f#"$repo"/}"; cat "$f"; }
+            done
+        done
     } | sha256sum | cut -d' ' -f1
 )
 

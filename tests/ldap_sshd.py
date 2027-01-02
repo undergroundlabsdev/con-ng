@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """test_ldap_sshd.sh's part inside the namespaces: ldap_sshd.py FOLDER"""
+import hashlib
 import json
 import os
 import re
@@ -136,6 +137,8 @@ def setting(**more):
     own = more.pop("own", None)
     ldap = dict(kind="ad", encryption="ldaps", account="cn=reader,dc=example,dc=com", password="reader's own", base="dc=example,dc=com",
                 filter="(&(objectCategory=person)(objectClass=user)(sAMAccountName={user}))", group="", keys=True, key_field="sshPublicKey", keep_hours=24)
+    with open(f"{STATE}/aaa-ca.pem", "rb") as f: # (the password counts only with the CA it was entered with)
+        ldap["ca_sha256"] = hashlib.sha256(f.read()).hexdigest()
     ldap.update(more)
     c = dict(mode="ldap", servers=[address], secret="", timeout_s=2, ldap=ldap)
     if own:
@@ -199,8 +202,8 @@ try:
     setting(keep_hours=0)
     until(75, "0 hours: his key goes", lambda: not ssh("bob", "one"))
     directory(True)
-    setting()
     subprocess.run(["cp", f"{DIR}/ca.pem", f"{STATE}/aaa-ca.pem"], check=True)
+    setting()
     until(150, "the directory is back: so is his key", lambda: ssh("bob", "one"))
     put(f"{STATE}/aaa.json", '{"mode":"off"}')
     until(75, "switched off: nobody has a key from there", lambda: not ssh("bob", "one"))

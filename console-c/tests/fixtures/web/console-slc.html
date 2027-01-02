@@ -252,7 +252,7 @@
 <div data-needs="joined">
 <label>Ethernet bonding <span class="dim">(eth0 and eth1 as one)</span><select name="joined"><option value="">off</option><option value="failover">Failover</option><option value="lacp">LACP (LAG)</option></select></label>
 <div id="joined-before" hidden>
-<p class="note"><b>eth1 is no longer an emergency port:</b> if the network fails, only the serial console and the front panel are left.</p>
+<p class="note"><b>eth1 is no longer an emergency port:</b> if the network fails, only <span data-needs="!erase-button">the serial console and the front panel</span><span data-needs="erase-button">the console on port 1, if port 1 is set to be it, and a factory reset with the Erase button</span> are left.</p>
 <p class="dim">eth0 and eth1 work as one, with eth0's settings; eth1's own address and DHCP server are not used until it is taken out of the bond. <span data-joined="failover">Both cables must lead to the same network and the same router; any switch will do, two switches as well. eth1 is used only while the gateway known from eth0 answers there: with two different routers there is no failover (two with one virtual address, VRRP or HSRP, are one).</span> At the change the network is away for about a minute, and the page may stand still for a minute while the second cable is tried. Unconfirmed, it is undone after 4 minutes or more (LACP: 6).</p>
 <p class="dim" data-joined="lacp">LACP, in this order: apply it here, then make the group of the two ports on the switch, then confirm. The switch must let a port of the group work alone (<code>no lacp suspend-individual</code>, "LACP fallback" or "individual"), for every way back leads to a plain port; if it cannot, use Failover. A static group without LACP cuts the unit off.</p>
 </div>
@@ -287,7 +287,7 @@
 <div data-pane="dns">
 <p class="dim">DNS servers, the first asked first: IPv4 or IPv6, up to 3. Used when no socket uses DHCP.</p>
 <input type="hidden" name="dns"><div class="listedit" data-name="dns" data-max="3" data-placeholder="192.0.2.1 or 2001:db8::53"></div>
-<p class="dim">Time servers (NTP), addresses or names, up to 3. None: those DHCP offers<span data-needs="ntp-default">, else pool.ntp.org</span>.</p>
+<p class="dim">Time servers (NTP), addresses or names, up to 3. None: those DHCP offers, else 0, 1 and 2.pool.ntp.org.</p>
 <input type="hidden" name="ntp"><div class="listedit" data-name="ntp" data-max="3" data-placeholder="pool.ntp.org or 192.0.2.1"></div>
 </div>
 </div>
@@ -654,17 +654,21 @@
 <p id="fw-mship-state" role="status"></p>
 <p><button type="button" class="plain" id="fw-mship-drop">Drop the update from mothership</button></p>
 </div>
-<p class="dim">An update is one file, image.bin. Take it, and its SHA-256, only from where you trust it: the unit checks that the file is whole, that it is the one with that sum and that it is an Opengear image of con-ng, not who made it.</p>
+<p class="dim" data-needs="!update-copies">An update is one file, image.bin. Take it, and its SHA-256, only from where you trust it: the unit checks that the file is whole, that it is the one with that sum and that it is an Opengear image of con-ng, not who made it.</p>
+<p class="dim" data-needs="update-copies">An update is one file, acm7000-flash.img, written to the volume of the flash that does not run; the settings are not touched. Take it, and its SHA-256, only from where you trust it: the unit checks that the file is whole, that it is the one with that sum and that it is an image of con-ng for this unit, not who made it.</p>
 <p class="error" id="fw-error" role="alert" hidden></p>
 <form id="fw-form" autocomplete="off">
-<label>Image (image.bin) <input type="file" name="image"></label>
+<label>Image (<span data-needs="!update-copies">image.bin</span><span data-needs="update-copies">acm7000-flash.img</span>) <input type="file" name="image"></label>
 <label>Its SHA-256 <input name="image_sha256" maxlength="64" spellcheck="false"></label>
 <div class="actions"><button type="submit" id="fw-send">Send and check</button><span class="dim" id="fw-note" role="status"></span></div>
 </form>
-<p class="dim">Sending changes nothing in the flash, and nobody's session ends.</p>
+<p class="dim" data-needs="!update-copies">Sending changes nothing in the flash, and nobody's session ends.</p>
+<p class="dim" data-needs="update-copies">Nobody's session ends while it is sent and written, and the next start stays as it is.</p>
 <p id="fw-ready"></p>
 <div class="actions"><button type="button" id="fw-try" hidden>Restart into it once</button> <button type="button" id="fw-write" disabled>Write to the flash and restart</button></div>
-<p class="dim">Writing ends every session, and this page is gone for about five minutes. The power must stay on: the boot loader starts the flash's image alone, and one half written needs the network recovery (the Erase button held at power-on). The settings are not touched.</p>
+<p class="dim" data-needs="!update-copies">Writing ends every session, and this page is gone for about five minutes. The power must stay on: the boot loader starts the flash's image alone, and one half written needs the network recovery (the Erase button held at power-on). The settings are not touched.</p>
+<p class="dim" data-needs="update-copies">The restart ends every session, and this page is gone for a few minutes. If the new system does not come up well, the unit starts the present one again by itself after three starts that nothing confirmed.</p>
+<div id="fw-back" data-needs="update-copies" hidden><button type="button" class="plain" id="fw-back-go" hidden>Go back: restart into the other volume</button> <span class="dim" id="fw-back-why" role="status"></span></div>
 </div>
 <div data-pane="ups" id="ups" data-needs="ups">
 <p class="dim">A UPS over the network: a NUT server (upsd), as many NAS and Linux servers run it, says how the UPS is. The unit only reads: it never sends a command to the UPS.</p>
@@ -748,6 +752,11 @@
 <label class="check" data-needs="!erase-button"><input type="checkbox" id="fp-reset-users"> Front panel: reset users allowed <span class="dim">(its "Reset users?" screen: every user removed, admin / admin back; an outside password check stays set, and its server decides while it answers)</span></label>
 <label class="check" data-needs="!erase-button"><input type="checkbox" id="fp-restart"> Front panel: restart allowed <span class="dim">(its "Restart?" screen, SELECT held 5 seconds)</span></label>
 <p class="dim"><span data-needs="!erase-button">Turned off, that screen says it is disabled by the administrator and SELECT does nothing there. The panel is the way back in when every password is lost: with Reset users off (above all with both off), keep a backup or root's SSH key. eth0 / eth1 to DHCP always work. These settings are in the backup; a factory reset turns them all on again.</span><span data-needs="erase-button">Turned off, a press of the button is logged and does nothing. The button is the way back in when every password is lost: with it off, keep a backup. This setting is in the backup; a factory reset turns it on again. The button held while the unit is powered on or restarts starts the boot loader's own network recovery: this does not change it.</span> <span class="dim" id="fp-state" role="status"></span></p>
+</fieldset>
+<fieldset data-needs="port1-console"><legend>Serial port 1</legend>
+<p class="error" id="p1-error" role="alert" hidden></p>
+<label class="check"><input type="checkbox" id="p1-console"> Port 1 is the unit's own console <span class="dim">(a login prompt at 115200 8N1; it is then no device port)</span></label>
+<p class="dim"><strong>A device wired to port 1 gets the login prompt as typed input:</strong> take it off port 1 first. It takes effect at the next restart of the unit. Administrators log in there with their own password; the kernel's messages do not go to it. This setting is in the backup; a factory reset turns it off. <span id="p1-state" role="status"></span></p>
 </fieldset>
 </div>
 </div>

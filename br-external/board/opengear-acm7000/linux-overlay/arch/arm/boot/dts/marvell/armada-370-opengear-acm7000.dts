@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Opengear ACM7004-2 (Marvell Armada 370, 256 MB). Written from what the unit's own
+ * firmware shows of its hardware, on mainline's armada-370.dtsi.
+ *
+ * The boot loader is of 2011: it leaves the internal registers at 0xd0000000 and knows no
+ * device tree, so this one is appended to the zImage. Its network recovery loads the image at
+ * 0x2000000; make-image.py puts the place of the RAM system into /chosen.
+ */
+
+/dts-v1/;
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include "armada-370.dtsi"
+
+/ {
+	model = "Opengear ACM7004-2";
+	compatible = "opengear,acm7004-2", "marvell,armada370", "marvell,armada-370-xp";
+
+	/* The device ports are ttyS0 to ttyS3, as on the case less one; the SoC's own UART,
+	 * which goes to no socket we know of, comes after them. */
+	aliases {
+		/* armada-370-xp.dtsi calls the SoC's UARTs 0 and 1: the first name counts. */
+		/delete-property/ serial0;
+		/delete-property/ serial1;
+		serial4 = &uart0;
+		ethernet0 = &eth0;
+		ethernet1 = &eth1;
+	};
+
+	/* pcie_aspm=off: setting power saving up trains the link again, and that resets the serial
+	 * chip after its address was given: it then answers nothing but ff.
+	 * ubi.*: the flash is MLC, and volumes 0, 1, 2 and 4 are Opengear's (patches/linux/0006).
+	 * An image for the flash has no console on port 1 (make-image.py). */
+	chosen {
+		bootargs = "console=ttyS4,115200 console=ttyS0,115200 pcie_aspm=off ubi.mlc=1 ubi.protect=23";
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x00000000 0x10000000>;
+	};
+
+	soc {
+		ranges = <MBUS_ID(0xf0, 0x01) 0 0xd0000000 0x100000
+			  MBUS_ID(0x01, 0xe0) 0 0xfff00000 0x100000
+			  MBUS_ID(0x09, 0x01) 0 0xf1100000 0x10000>;
+
+		internal-regs {
+			serial@12000 {
+				status = "okay";
+			};
+
+			ethernet@70000 {
+				status = "okay";
+				phy = <&phy0>;
+				phy-mode = "rgmii-id";
+			};
+
+			ethernet@74000 {
+				pinctrl-0 = <&ge1_rgmii_pins>;
+				pinctrl-names = "default";
+				status = "okay";
+				phy = <&phy1>;
+				phy-mode = "rgmii-id";
+			};
+
+			usb@50000 {
+				status = "okay";
+			};
+
+			usb@51000 {
+				status = "okay";
+			};
+
+			/* spi0's registers: two blocks of the boot loader's flash, for the master key. */
+			keyflash@10600 {
+				compatible = "opengear,acm7000-keyflash";
+				reg = <0x10600 0x28>;
+			};
+		};
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-0 = <&erase_pin>;
+		pinctrl-names = "default";
+
+		erase {
+			label = "Erase Button";
+			linux,code = <KEY_RESTART>;
+			gpios = <&gpio1 23 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	/* Power, heartbeat and service are con-consoled panel's (erasebutton.go); serial is the 8250
+	 * driver's (patches/linux/0009), as in Opengear's kernel; the signal lights are not used. */
+	leds {
+		compatible = "gpio-leds";
+
+		led-power {
+			label = "acm7000:green:power";
+			gpios = <&leds_gpio 0 GPIO_ACTIVE_HIGH>;
+			default-state = "on";
+		};
+		led-heartbeat {
+			label = "acm7000:green:heartbeat";
+			gpios = <&leds_gpio 1 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "heartbeat";
+		};
+		led-serial {
+			label = "acm7000:green:serial";
+			gpios = <&leds_gpio 2 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "serial";
+		};
+		led-service {
+			label = "acm7000:green:service";
+			gpios = <&leds_gpio 3 GPIO_ACTIVE_HIGH>;
+		};
+		led-sig1 {
+			label = "acm7000:green:sig_1";
+			gpios = <&leds_gpio 4 GPIO_ACTIVE_HIGH>;
+		};
+		led-sig2 {
+			label = "acm7000:green:sig_2";
+			gpios = <&leds_gpio 5 GPIO_ACTIVE_HIGH>;
+		};
+		led-sig3 {
+			label = "acm7000:green:sig_3";
+			gpios = <&leds_gpio 6 GPIO_ACTIVE_HIGH>;
+		};
+		led-sig4 {
+			label = "acm7000:green:sig_4";
+			gpios = <&leds_gpio 7 GPIO_ACTIVE_HIGH>;
+		};
+	};
+};
+
+&i2c0 {
+	clock-frequency = <100000>;
+	status = "okay";
+
+	leds_gpio: gpio@22 {
+		compatible = "ti,tca6424";
+		reg = <0x22>;
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+
+	temperature-sensor@48 {
+		compatible = "national,lm75";
+		reg = <0x48>;
+	};
+};
+
+&mdio {
+	pinctrl-0 = <&mdio_pins>;
+	pinctrl-names = "default";
+
+	phy0: ethernet-phy@0 {
+		reg = <0>;
+	};
+
+	phy1: ethernet-phy@1 {
+		reg = <1>;
+	};
+};
+
+&pinctrl {
+	erase_pin: erase-pin {
+		marvell,pins = "mpp55";
+		marvell,function = "gpio";
+	};
+};
+
+/* The first slot has the Exar XR17V354 of the four device ports. */
+&pciec {
+	status = "okay";
+
+	pcie@1,0 {
+		status = "okay";
+	};
+
+	pcie@2,0 {
+		status = "okay";
+	};
+};
+
+/* The boot loader, its settings and the factory image: never con-ng's to touch, but for two unused blocks of 64 KB,
+ * which have a driver of their own (keyflash, above). */
+&spi0 {
+	status = "disabled";
+};
+
+/* The factory system's flash (UBI). The check bytes are soft BCH, 40 bits in each 1024 bytes, at the
+ * end of the OOB: read on a unit, although the factory kernel speaks of 4 bits. The driver refuses
+ * every write until it is told otherwise (patches/linux/0005): a system started from the flash is, by
+ * its boot arguments, for its settings are there. One in RAM is not. */
+&nand_controller {
+	status = "okay";
+
+	nand@0 {
+		reg = <0>;
+		label = "acm-nand";
+		nand-rb = <0>;
+		marvell,nand-keep-config;
+		nand-on-flash-bbt;
+		nand-ecc-mode = "soft";
+		nand-ecc-algo = "bch";
+		nand-ecc-strength = <40>;
+		nand-ecc-step-size = <1024>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "ubi";
+				reg = <0x0 0xffe00000>;
+			};
+		};
+	};
+};

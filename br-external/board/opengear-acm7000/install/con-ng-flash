@@ -1,0 +1,244 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Puts con-ng on the flash of an ACM7000 (ACM7004-2), run as root in a con-ng that was started from RAM. In one folder with it:
+# acm7000-flash.img, its SHA-256 in acm7000.sha256, con-ubi, and acm-mlc.ko if the kernel needs it.
+#
+#   con-ng-flash check      only looks: the kernel refuses every write to the flash meanwhile
+#   con-ng-flash dry-run    the same, and says each step that "install" would take
+#   con-ng-flash install    con-ng into volume 3 (Opengear's empty image_2) and a new volume 5, the settings of the
+#                           running con-ng into a new volume 7; all of it compared; then, as the very last
+#                           step and in one go, the names are changed: image_1 (what the boot loader starts) is
+#                           con-ng, and Opengear's system is called factory_1
+#   con-ng-flash back       the next start runs Opengear's system; con-ng stays there
+#   con-ng-flash again      the next start runs the con-ng that is there
+#   con-ng-flash remove     back, and con-ng's volumes are emptied and removed: as it was before
+#
+# Before the first of these, a trial: a block's worth is written into the empty volume 3, compared and erased. And nothing is
+# written unless the kernel keeps the chip's last 8 blocks (the bad block tables') away from UBI, as the boot loader does.
+#
+# Volumes 0, 1, 2 and 4 are Opengear's: never written, only volume 2's name changes. Cut short at any point (power,
+# too), either Opengear's system starts or the whole con-ng; "install" can then simply be run again.
+D=${CON_NG_FILES:-$(cd "$(dirname "$0")" && pwd)}
+UBI=$D/con-ubi
+IMG=$D/acm7000-flash.img
+ALLOW=${CON_NG_ALLOW:-/sys/module/marvell_nand/parameters/allow_write}
+SETTINGS=${CON_NG_STATE_MNT:-/var/lib/con-ng}
+SYSU=/sys/class/ubi/ubi0
+M=/run/con-ng-flash
+B_LEBS=17 BOOT_LEBS=2 SET_LEBS=33
+LEB=2080768
+mode=${1:-}
+case "$mode" in check | dry-run | install | back | again | remove) ;; *) sed '1,2d; /^D=/,$d; s/^# \{0,1\}//' "$0" >&2; exit 2 ;; esac
+say() { echo "$*" 2> /dev/null; echo "con-ng-flash: $*" > /dev/kmsg 2> /dev/null; }
+loaded= attached=
+allow() { [ ! -e "$ALLOW" ] || echo "$1" > "$ALLOW"; }
+finish() {
+    umount "$M" 2> /dev/null
+    sync
+    [ -z "$attached" ] || "$UBI" detach || say "the flash could not be let go"
+    [ -z "$loaded" ] || rmmod acm-mlc
+    allow N
+}
+die() { say "STOPPED: $*"; exit 1; }
+trap finish EXIT
+trap 'trap "" PIPE; exit 1' HUP INT TERM PIPE # (PIPE: the connection that started this is gone)
+
+[ "$(id -u)" = 0 ] || die "root's to do"
+[ ! -e /dev/con-ng-flash ] || die "this con-ng runs from the flash: con-update is for it"
+[ -x "$UBI" ] || die "no con-ubi beside this program"
+exec 9>> /run/con-update.lock
+flock -n 9 || die "it is running already"
+[ ! -e $SYSU ] || die "the flash is attached already"
+mtd=$(sed -n 's/^mtd\([0-9]*\): .* "ubi"$/\1/p' /proc/mtd)
+[ -n "$mtd" ] || die "no flash called ubi"
+[ "$(cat "/sys/class/mtd/mtd$mtd/erasesize") $(cat "/sys/class/mtd/mtd$mtd/writesize")" = "2097152 8192" ] || die "not the flash chip this is for"
+
+image() {
+    [ -s "$IMG" ] && [ -s "$D/acm7000.sha256" ] || die "no image, or no acm7000.sha256"
+    size=$(wc -c < "$IMG")
+    sha=$(sed -n 's/^\([0-9a-f]\{64\}\)  acm7000-flash.img$/\1/p' "$D/acm7000.sha256")
+    [ "$(sha256sum < "$IMG" | cut -d' ' -f1)" = "$sha" ] || die "the image is not whole: its SHA-256 is another one"
+    [ "$size" -le $((B_LEBS * LEB)) ] || die "the image is too long: $size bytes"
+}
+# attach Y|N: with writes or without.
+attach() {
+    allow "$1"
+    if [ "$(cat "/sys/class/mtd/mtd$mtd/type")" = mlc-nand ] && [ ! -e /sys/module/ubi/parameters/mlc ] && [ ! -e /sys/module/acm_mlc ]; then
+        insmod "$D/acm-mlc.ko" || die "the module does not load"
+        loaded=yes
+    fi
+    blocks
+    # (after a power cut in a change of the volumes UBI repairs its table first, or does not attach)
+    "$UBI" attach "$mtd" || { [ "$1$mode" = Ninstall ] && return 1; die "the flash cannot be attached$([ "$1" = Y ] || echo " without writing: if something was cut short before, install, back and remove repair that")"; }
+    attached=yes
+    n=0
+    while [ ! -c /dev/ubi0 ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+}
+# The chip's last 8 blocks: 7 in this partition. None may be UBI's, whatever is in them: the boot loader would not see it.
+blocks() {
+    # shellcheck disable=SC2046 # words
+    set -- $("$UBI" bad "$mtd")
+    [ $# = 3 ] && [ "$3" = 7 ] || die "the flash's bad blocks cannot be counted"
+    [ "$2" = "$3" ] || die "the kernel would let the chip's last 8 blocks be used ($2 of the $3 here are kept): they are the bad block tables'"
+    marked=$(cat "/sys/class/mtd/mtd$mtd/bad_blocks") barred=$1
+    [ "$barred" = $((marked + 7)) ] || die "$barred blocks are barred, not the $marked bad ones and the last 7"
+}
+detach() { sync; "$UBI" detach || die "the flash could not be let go"; attached=; }
+field() { echo "$vols" | awk -v i="$1" -v n="$2" '$1 == i { print $n }'; }
+name() { field "$1" 2; }
+# look: the volumes must be Opengear's, with nothing beside them but con-ng's own.
+look() {
+    vols=$("$UBI" list) || die "the volumes cannot be read"
+    # shellcheck disable=SC2046 # words
+    set -- $("$UBI" free)
+    avail=$1
+    bad=$(cat $SYSU/bad_peb_count) spare=$(cat $SYSU/reserved_for_bad)
+    [ "$2" = $LEB ] || die "a block holds $2 bytes, not $LEB"
+    [ "$(field 0 2) $(field 0 3) $(field 1 2) $(field 1 3) $(field 4 2)" = "config_1 ${CON_NG_L0:-33} config_2 ${CON_NG_L1:-33} nvlog" ] || die "volumes 0, 1 and 4 are not Opengear's as they are known"
+    [ "$(field 2 3)" = 130 ] && [ "$(field 3 3)" = 130 ] || die "volumes 2 and 3 are not as they are known"
+    [ "$(field 0 5)$(field 1 5)$(field 2 5)$(field 4 5)" = 0000 ] || die "a volume of Opengear's is marked as half written"
+    [ "$(field 2 4)" -gt 0 ] || die "volume 2 (Opengear's system) is empty"
+    [ -z "$(echo "$vols" | awk '$1 > 7')" ] || die "there are volumes that nobody knows"
+    n5=$(name 5) n6=$(name 6) n7=$(name 7)
+    [ -z "$n6" ] || [ "$n6" = con-ng_boot ] || die "volume 6 is $n6"
+    [ -z "$n7" ] || [ "$n7" = con-ng_settings ] || die "volume 7 is $n7"
+    case "$(name 2) $(name 3) $n5" in
+    "image_1 image_2 " | "image_1 image_2 con-ng_b")
+        [ "$(field 3 5)" = 0 ] && { [ "$(field 3 4)" = 0 ] || "$UBI" trial-left; } || die "volume 3 (image_2) is not empty: $(field 3 4) blocks in use. It is left as it is"
+        state=new ;;
+    "image_1 con-ng_a " | "image_1 con-ng_a con-ng_b") state=begun ;;
+    "factory_1 image_1 con-ng_b") state=on active=3 ;;
+    "factory_1 con-ng_a image_1") state=on active=5 ;;
+    *) die "the names of volumes 2, 3 and 5 are not known together: $(name 2) $(name 3) $n5" ;;
+    esac
+    need=0
+    [ -n "$n5" ] || need=$((need + B_LEBS))
+    [ -n "$n6" ] || need=$((need + BOOT_LEBS))
+    [ -n "$n7" ] || need=$((need + SET_LEBS))
+    [ "$avail" -ge "$need" ] || die "$need free blocks are needed, there are $avail"
+    [ "$bad" = "$barred" ] || die "UBI counts $bad bad blocks, the chip $barred"
+    # (Opengear's kernel keeps 80 blocks less the bad ones in reserve, the boot loader 1 in 100; both attach with less, too)
+    [ $((avail + spare - need)) -ge $((80 - bad)) ] || die "too few blocks would be left for bad ones: $((avail + spare - need))"
+    [ "$bad" -le 60 ] && [ "$spare" -gt 0 ] || die "too many bad blocks: $bad, $spare in reserve"
+}
+show() {
+    echo "$vols" | while read -r a b c d e; do say "  volume $a $b: $c blocks, $d in use$([ "$e" = 0 ] || echo ", half written")"; done
+    say "  $avail free blocks, $need needed; $bad not for use ($marked bad, 7 the bad block tables'); $spare kept for bad ones"
+}
+same() { [ "$("$UBI" read "$1" 0 "$size" 2> /dev/null | sha256sum | cut -d' ' -f1)" = "$sha" ]; }
+# Opengear's volumes, but for nvlog: what is in them must be the same before the names change.
+theirs() { for v in 0 1 2; do "$UBI" used $v || echo "volume $v cannot be read"; done | sha256sum; }
+fresh() { echo 3 > /proc/sys/vm/drop_caches; }
+
+case "$mode" in
+check | dry-run)
+    [ "$mode" = check ] || image
+    attach N
+    look
+    show
+    case $state in
+    new) say "Opengear's system starts; volume 3 is empty: con-ng can be installed" ;;
+    begun) say "Opengear's system starts; con-ng's volumes are there, whole or not: install can be run again" ;;
+    on) say "con-ng is installed: volume $active starts ($("$UBI" head $active))" ;;
+    esac
+    if [ "$mode" = dry-run ] && [ $state != on ]; then
+        say "install would: image of $size bytes, $sha"
+        [ $state = begun ] || say "  0. write, compare and erase a trial in the empty volume 3"
+        [ $state = begun ] || say "  1. call volume 3 con-ng_a"
+        [ -n "$n5" ] || say "  2. make volume 5 con-ng_b, $B_LEBS blocks"
+        [ -n "$n6" ] || say "  2. make volume 6 con-ng_boot, $BOOT_LEBS blocks"
+        [ -n "$n7" ] || say "  2. make volume 7 con-ng_settings, $SET_LEBS blocks"
+        say "  3. write the image into volume 5 and volume 3, and compare both"
+        say "  4. empty volume 7 and copy this system's settings there: $(du -sk "$SETTINGS" | cut -f1) KB"
+        say "  5. begin the record of starts; attach the flash anew and look at everything again"
+        say "  6. change the names: 2 from image_1 to factory_1, 3 to image_1"
+    fi
+    say "nothing was written" ;;
+install)
+    image
+    grep -q " $SETTINGS " /proc/mounts || die "the settings of this system are not there"
+    if attach N; then
+        look
+        [ $state != on ] || die "con-ng is installed already: con-update in it is for updates"
+        detach
+    fi
+    attach Y
+    look
+    [ $state != on ] || die "con-ng is installed already: con-update in it is for updates"
+    "$UBI" used 2 > /dev/null || die "Opengear's system (volume 2) cannot be read whole: it would be no way back"
+    if [ $state = new ]; then
+        say "0. a trial in volume 3, which is empty"
+        before=$(theirs)
+        "$UBI" trial || die "the flash does not take what is written. Nothing but the empty volume 3 was touched"
+        detach
+        attach N
+        look
+        [ $state = new ] && [ "$(field 3 4)" = 0 ] && [ "$(theirs)" = "$before" ] || die "the flash is not the same after the trial"
+        detach
+        attach Y
+        look
+    fi
+    before=$(theirs)
+    [ $state = begun ] || { say "1. volume 3 becomes con-ng_a"; "$UBI" take || die "volume 3 could not be renamed"; }
+    say "2. the new volumes"
+    [ -n "$n5" ] || "$UBI" mkvol 5 con-ng_b $B_LEBS || die "volume 5 could not be made"
+    [ -n "$n6" ] || "$UBI" mkvol 6 con-ng_boot $BOOT_LEBS || die "volume 6 could not be made"
+    [ -n "$n7" ] || "$UBI" mkvol 7 con-ng_settings $SET_LEBS || die "volume 7 could not be made"
+    for v in 5 3; do
+        if same $v; then
+            say "3. volume $v holds this image already"
+        else
+            say "3. writing volume $v"
+            "$UBI" write $v "$size" < "$IMG" || die "volume $v was not written"
+        fi
+    done
+    say "4. the settings"
+    "$UBI" clear 7 && mkdir -p $M && mount -t ubifs ubi0:con-ng_settings $M || die "volume 7 does not mount"
+    (cd "$SETTINGS" && tar -cf - .) | (cd $M && tar -xpf -) || die "the settings were not copied"
+    # (what runs may change them at any time: names and sizes that differ are said, not fatal)
+    sync
+    umount $M || die "volume 7 cannot be let go"
+    say "5. the record of starts, and all of it once more from the flash"
+    mac=$(cat /sys/class/net/eth0/address)
+    [ "$(cat /sys/class/net/eth0/addr_assign_type)" != 1 ] || { say "   (port 1's address is a made-up one: not noted)"; mac=; }
+    # shellcheck disable=SC2086 # two words or none
+    "$UBI" set tries3 0 good3 0 tries5 0 good5 0 fell 0 ${mac:+mac $mac} || die "the record could not be written"
+    detach
+    attach Y
+    look
+    [ $state = begun ] && [ "$need" = 0 ] || die "the volumes are not all there"
+    fresh
+    for v in 5 3; do same $v || die "volume $v does not read back as it was written"; say "   volume $v: compared, $("$UBI" head $v)"; done
+    "$UBI" record > /dev/null || die "the record cannot be read"
+    mount -t ubifs -o ro ubi0:con-ng_settings $M || die "the settings do not mount again"
+    for f in ssh/ssh_host_ed25519_key console/users.json; do
+        [ ! -e "$SETTINGS/$f" ] || cmp -s "$SETTINGS/$f" "$M/$f" || die "the settings were not copied whole: $f"
+    done
+    umount $M
+    [ "$(theirs)" = "$before" ] || die "volumes 0 to 2 are not what they were"
+    say "6. the names"
+    "$UBI" use 3 || die "the names were not changed: Opengear's system starts as before"
+    sync
+    look
+    show
+    [ "$state $active" = "on 3" ] || die "the names are not as they should be"
+    say "DONE: the next start without Erase runs con-ng from the flash" ;;
+back | again)
+    attach Y
+    look
+    if [ "$mode" = back ]; then to=2; else to=3; "$UBI" head 3 > /dev/null || to=5; "$UBI" set tries$to 0 || die "the record could not be written"; fi
+    "$UBI" use $to || die "the names were not changed"
+    look
+    show
+    say "DONE: the next start runs volume $to" ;;
+remove)
+    attach Y
+    look
+    [ $state = new ] && [ -z "$n5$n6$n7" ] && { say "there is nothing of con-ng's"; exit 0; }
+    "$UBI" use 2 || die "the names were not changed"
+    if [ "$(name 3)" != image_2 ]; then "$UBI" clear 3 && "$UBI" give || die "volume 3 could not be emptied"; fi
+    for v in 5 6 7; do [ -z "$(name $v)" ] || "$UBI" rmvol $v || die "volume $v could not be removed"; done
+    look
+    show
+    say "DONE: as before con-ng" ;;
+esac

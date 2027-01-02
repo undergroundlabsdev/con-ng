@@ -104,8 +104,14 @@ func TestSupplyCommand(t *testing.T) {
 	if code, err := supplyCommand(root, []string{"off"}, &out); err == nil || code != 1 {
 		t.Errorf("an argument was taken: %d %v", code, err)
 	}
-	if code, _ := supplyCommand(t.TempDir(), nil, &out); code != 3 {
-		t.Errorf("not known: exit %d, want 3", code)
+	none := t.TempDir()
+	for _, want := range []string{"power supplies: not known on this unit\n", "power supplies: this unit cannot tell their state\n"} {
+		out.Reset()
+		if code, _ := supplyCommand(none, nil, &out); code != 3 || out.String() != want {
+			t.Errorf("exit %d, %q; want 3, %q", code, out.String(), want)
+		}
+		os.MkdirAll(filepath.Join(none, "etc"), 0o755) // then a board without any signal of its supply
+		os.WriteFile(filepath.Join(none, "etc/con-ng-board"), []byte("make=Opengear\nmodel=ACM7004-2\n"), 0o644)
 	}
 	fakeSupplies(t, root, "0", "0")
 	if code, _ := supplyCommand(root, nil, &out); code != 0 {

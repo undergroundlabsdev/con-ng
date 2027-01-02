@@ -77,6 +77,9 @@ NETJOIN=${CON_NG_NET_JOIN:-/usr/lib/con-ng/net-join}
 NEIGH=${CON_NG_NEIGHBOURS:-/usr/libexec/con-ng/con-neighbours}
 DEVTLS=${CON_NG_DEVTLS:-/usr/libexec/con-ng/con-devtls}
 X15=${CON_NG_X15:-/sys/firmware/x15}           # the product block: model and ports
+BOARD=${CON_NG_BOARD_FILE:-/etc/con-ng-board}   # the same for another board, in its image
+STORE=card                                     # in words: the log card; another board's is a USB drive
+[ ! -r "$BOARD" ] || STORE=drive
 ROOTMARK=${CON_NG_ROOT_MARK:-/etc/con-ng-root} # the commit the system was built from
 SYSNET=${CON_NG_SYSNET:-/sys/class/net}
 DHCP_PIDS=${CON_NG_DHCP_PIDS:-/var/run} # udhcpc.IFACE.pid, as ifup starts it
@@ -224,8 +227,8 @@ power_request() {
 # service's own stop and start, as con-logcard eject does it; run apart from this loop (the
 # stop ends this loop between rounds and waits for it) except in a test round.
 logcard_cycle() {
-    why="a log card was put in"
-    [ "$1" = release ] && why="the log card was released"
+    why="a log $STORE was put in"
+    [ "$1" = release ] && why="the log $STORE was released"
     if [ -n "${CON_NG_SYNC_ONCE:-}" ]; then
         "$S70CONSOLE" stop > /dev/null 2>&1
         [ "$1" = release ] && umount -l "$CARD" 2> /dev/null
@@ -270,7 +273,7 @@ logcard() {
         fi
         [ "$(cat "$seenc" 2> /dev/null)" = "gone $dev" ] && return 0
         echo "gone $dev" > "$seenc"
-        logger -t console "the log card $dev was removed without eject; released"
+        logger -t console "the log $STORE $dev was removed without eject; released"
         logcard_cycle release
         return 0
     fi
@@ -293,7 +296,7 @@ logcard() {
     esac
     [ -e "$RUN/logcard.check" ] && echo "$dev" > "$again"
     echo "tried $dev" > "$seenc"
-    logger -t console "a ready card $dev is in: the console service starts again to log to it"
+    logger -t console "a ready $STORE $dev is in: the console service starts again to log to it"
     logcard_cycle mount
 }
 
@@ -355,25 +358,26 @@ uplink_room() {
 }
 
 # ntp: ntpd on the time servers set in the network settings, else those DHCP offered
-# (udhcpc's hook writes $RUN/ntp-dhcp.IFACE); started again when they change or it died;
-# none, none runs. ntpd calls this script on its events: a step or a periodic update
-# writes the hardware clock, so that the next start begins at the right time.
+# (udhcpc's hook writes $RUN/ntp-dhcp.IFACE), else the built-in ones (owner, 2026-12-31;
+# net-apply of the Opengear has the same); started again when they change or it died. ntpd
+# calls this script on its events: a step or a periodic update writes the hardware clock,
+# so that the next start begins at the right time.
+NTP_DEFAULT="0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org"
 ntp() {
     servers=$(cat "$NET/ntp" 2> /dev/null)
     [ -n "$servers" ] || servers=$(cat "$RUN"/ntp-dhcp.* 2> /dev/null)
     servers=$(echo $servers)
+    [ -n "$servers" ] || servers=$NTP_DEFAULT
     pid=$(head -c 16 "$RUN/ntpd.pid" 2> /dev/null)
     case "$pid" in *[!0-9]*) pid="" ;; esac
     # (one that has ended: its number may be another program's by now)
     [ -z "$pid" ] || [ "$(cat "$PROC/$pid/comm" 2> /dev/null)" = ntpd ] || pid=""
     if [ "$servers" = "$(cat "$RUN/ntp.servers" 2> /dev/null)" ]; then
-        [ -z "$servers" ] && return 0
         [ -n "$pid" ] && return 0
     fi
     [ -n "$pid" ] && kill "$pid" 2> /dev/null
     rm -f "$RUN/ntpd.pid"
     echo "$servers" > "$RUN/ntp.servers"
-    [ -n "$servers" ] || return 0
     args=""
     for s in $servers; do args="$args -p $s"; done
     # shellcheck disable=SC2086
@@ -662,6 +666,10 @@ neighbours_pid() {
 
 # neighbours_model: the model the neighbours are told, in "model".
 neighbours_model() {
+    if [ -r "$BOARD" ]; then # (not an SLC)
+        model="$(sed -n 's/^make=//p' "$BOARD") $(sed -n 's/^model=//p' "$BOARD")"
+        return 0
+    fi
     # The SLB models' numbers are the stock firmware's (handoff 007, its customize_web.sh).
     model="Lantronix SLC"
     case "$(cat "$X15/model" 2> /dev/null)" in
@@ -1282,7 +1290,7 @@ settings_copy() {
     d=$CARD/con-ng-settings
     [ -L "$d" ] && return 0
     # (one ls for them all: one for each took a quarter of this loop's time on the SLC16)
-    stamp=$(cd "$STATE" 2> /dev/null && ls -lni users.json ports.json network.json notice.txt tls-key.pem tls-cert.pem crypto.json aaa.json aaa-ca.pem aaa-client.pem mothership-policy.json systems.json system-keys.json mothership-systems.json recovery.json front-panel.json front-panel-restart.json offbox-backup.json snmp.json usb-consoles.json snapshots.json ups.json 2> /dev/null)
+    stamp=$(cd "$STATE" 2> /dev/null && ls -lni users.json ports.json network.json notice.txt tls-key.pem tls-cert.pem crypto.json aaa.json aaa-ca.pem aaa-client.pem mothership-policy.json systems.json system-keys.json mothership-systems.json recovery.json front-panel.json front-panel-restart.json port1.json offbox-backup.json snmp.json usb-consoles.json snapshots.json ups.json 2> /dev/null)
     [ "$stamp" = "$(cat "$d/.copied" 2> /dev/null)" ] && return 0
     if [ "$stamp" != "$(cat "$RUN/settings.pending" 2> /dev/null)" ]; then
         echo "$stamp" > "$RUN/settings.pending"
@@ -1296,7 +1304,7 @@ settings_copy() {
         echo "$stamp" > "$d/.copied"
         ls -1 "$d"/settings-*.tar.gz 2> /dev/null | sort -r | tail -n +21 | while read -r old; do rm -f "$old"; done
     else
-        logger -t console "the settings could not be copied to the log card"
+        logger -t console "the settings could not be copied to the log $STORE"
     fi
 }
 
@@ -1442,10 +1450,17 @@ uid_running() {
 # img_size: the image's size in bytes. room: the log card's free space in KiB.
 img_size() { ls -ln "$SIMG" 2> /dev/null | awk '{ print $5 }'; }
 room() { df -k "$CARD" 2> /dev/null | awk 'NR > 1 { a = $(NF - 2) } END { print a + 0 }'; }
-# logs_room: KiB the port logs may still grow by (LOGS_MAX less what they take now; none past it).
+# logs_most: KiB the port logs may take: LOGS_MAX, or three quarters of a card where that is less (as con-consoled).
+logs_most() {
+    all=$(df -k "$CARD" 2> /dev/null | awk 'NR > 1 { a = $(NF - 4) } END { printf "%d", a * 3 / 4 }')
+    most=$((LOGS_MAX * 1024))
+    [ "${all:-0}" -eq 0 ] || [ "$all" -ge $most ] || most=$all
+    echo "$most"
+}
+# logs_room: KiB the port logs may still grow by (logs_most less what they take now; none past it).
 logs_room() {
     used=$(du -sk "$CARD/con-ng-logs" 2> /dev/null | awk '{ print $1 + 0; exit }')
-    r=$((LOGS_MAX * 1024 - ${used:-0}))
+    r=$(($(logs_most) - ${used:-0}))
     [ "$r" -gt 0 ] || r=0
     echo "$r"
 }
@@ -1460,7 +1475,7 @@ fits() {
     fi
     free=$(room) lr=$(logs_room)
     [ "$free" -ge $(($1 + lr)) ] && return 0
-    why="the log card has $((free / 1024)) MiB free; it needs $(($1 / 1024)) MiB $2 and $((lr / 1024)) MiB for the port logs to grow to their $LOGS_MAX MiB"
+    why="the log $STORE has $((free / 1024)) MiB free; it needs $(($1 / 1024)) MiB $2 and $((lr / 1024)) MiB for the port logs to grow to their $(($(logs_most) / 1024)) MiB"
     return 1
 }
 
@@ -1472,24 +1487,35 @@ fits() {
 # at its size. A resize tried and refused is not tried again for the same cap and size
 # ($RUN/recovery.kept). The card must have room for the image in full, and beside it room
 # for the port logs to grow to their limit (fits): the image is sparse, and a card that
-# fills under it would fail the store's writes as I/O errors, and stop the port logs. A store
+# fills under it would fail the store's writes as I/O errors, and stop the port logs. A new
+# store is smaller than the cap where that much does not fit, 16 MiB at least. A store
 # already at its size is used whatever the room now.
 recovery_image() {
     want=$((R_CAP * 1048576))
     if [ ! -e "$SIMG" ] && [ ! -L "$SIMG" ]; then
         rm -f "$SIMG.new"
+        size=$R_CAP free=0 lr=0
         if ! fits $((R_CAP * 1024)) "for the store"; then
-            recovery_say "the recovery store was not made: $why"
-            return 1
+            # A small one: the store takes what the port logs leave, if that is a store at all.
+            size=$(((free - lr) / 1024))
+            if [ "$size" -lt 16 ]; then
+                recovery_say "the recovery store was not made: $why"
+                return 1
+            fi
         fi
-        if truncate -s "${R_CAP}M" "$SIMG.new" &&
+        if truncate -s "${size}M" "$SIMG.new" &&
             mke2fs -q -F -t ext4 -m 0 -N 1024 -L con-ng-recovery -E root_owner=0:0 "$SIMG.new" > /dev/null 2>&1 &&
             chmod 600 "$SIMG.new" && mv -f "$SIMG.new" "$SIMG"; then
-            logger -t console "the recovery store was made on the log card ($R_CAP MiB)"
+            if [ "$size" = "$R_CAP" ]; then
+                logger -t console "the recovery store was made on the log $STORE ($R_CAP MiB)"
+            else
+                echo "$R_CAP $((size * 1048576))" > "$RUN/recovery.kept"
+                logger -t console "the recovery store was made with $size MiB, not $R_CAP: $why"
+            fi
             return 0
         fi
         rm -f "$SIMG.new"
-        recovery_say "the recovery store could not be made on the log card"
+        recovery_say "the recovery store could not be made on the log $STORE"
         return 1
     fi
     if [ -L "$SIMG" ] || [ ! -f "$SIMG" ]; then
@@ -2073,7 +2099,7 @@ trim_run() {
     echo "$n" > "$RUN/fstrim.$2.failed"
     [ "$n" != 1 ] || logger -t console "$4 could not be trimmed (fstrim): $(head -c 200 "$RUN/fstrim.$1.err")"
     if [ "$n" = 3 ] && [ "$2" = store ]; then
-        echo "the space of deleted files is not given back to the log card: fstrim failed 3 times" |
+        echo "the space of deleted files is not given back to the log $STORE: fstrim failed 3 times" |
             "$BIN" -state "$STATE" recovery-record > /dev/null 2>&1
     fi
 }
@@ -2109,7 +2135,7 @@ trim_job() {
     (
         flock -n 8 || exit 0
         trim_may || exit 0
-        recovery_card && trim_weekly card "$CARD" "the log card's file system"
+        recovery_card && trim_weekly card "$CARD" "the log $STORE's file system"
         trim_may && trim_weekly state "$STATEMNT" "the settings partition"
     ) 8> "$RUN/fstrim.fs.lock"
 }

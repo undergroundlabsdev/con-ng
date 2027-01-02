@@ -20,16 +20,18 @@ CON_NG_CONSOLE_DEPENDENCIES = host-go
 # here with Buildroot's pinned Go. Static (no cgo), soft float (the Au1500 has no FPU),
 # FIPS 140 mode with the certified module v1.0.0 (its entropy comes from the kernel; the
 # newer module's holds 32 MB on this CPU). The dependencies are in console/vendor.
+# (The ACM7000 is ARMv7 with a floating-point unit.)
+CON_NG_CONSOLE_GO_ARCH = $(if $(BR2_arm),GOARCH=arm GOARM=7,GOARCH=mipsle GOMIPS=softfloat)
 CON_NG_CONSOLE_GO_ENV = \
 	$(HOST_GO_COMMON_ENV) \
-	GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 GOFIPS140=v1.0.0
+	GOOS=linux $(CON_NG_CONSOLE_GO_ARCH) CGO_ENABLED=0 GOFIPS140=v1.0.0
 
 # con-uplink, the unit's link to mothership, is built without FIPS mode: the frozen FIPS
 # module has no ML-DSA, and the newer module's costs the unit 32 MB. It carries
 # //go:debug fips140=off itself; every algorithm of the link is fixed by its configuration.
 CON_NG_CONSOLE_UPLINK_GO_ENV = \
 	$(HOST_GO_COMMON_ENV) \
-	GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 GOFIPS140=off
+	GOOS=linux $(CON_NG_CONSOLE_GO_ARCH) CGO_ENABLED=0 GOFIPS140=off
 
 # con-neighbours, LLDP and CDP on the Ethernet ports, does no cryptography: without FIPS mode
 # it is smaller (it runs all the time, in under 3 MB).

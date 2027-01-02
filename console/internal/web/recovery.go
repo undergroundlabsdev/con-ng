@@ -33,6 +33,7 @@ const (
 
 const (
 	noRecoveryStore = "the store is not mounted (no log card, or the service is off)"
+	noDriveStore    = "the store is not mounted (no log drive, or the service is off)"
 	// uploadOverhead is what an upload's request may hold besides the file: the
 	// multipart boundaries and headers.
 	uploadOverhead = 64 << 10
@@ -40,6 +41,9 @@ const (
 	// sends nothing: an open file keeps the store from unmounting.
 	recoveryIdle = time.Minute
 )
+
+// recoverySaid is where console-sync says why there is no store; the tests' own.
+var recoverySaid = recovery.SaidFile
 
 // recoveryUsage is Store.Usage, for a test to make the store full.
 var recoveryUsage = recovery.Store.Usage
@@ -71,7 +75,14 @@ func (s *Server) recoveryMounted() bool {
 // mountedStore is the store, when it is there; false if it has answered.
 func (s *Server) mountedStore(w http.ResponseWriter) (recovery.Store, bool) {
 	if !s.recoveryMounted() {
-		fail(w, http.StatusConflict, noRecoveryStore)
+		why := noRecoveryStore
+		if s.logDrive() {
+			why = noDriveStore
+		}
+		if said := s.RecoveryStore.Absent(recoverySaid); said != "" {
+			why = said
+		}
+		fail(w, http.StatusConflict, why)
 		return recovery.Store{}, false
 	}
 	return *s.RecoveryStore, true

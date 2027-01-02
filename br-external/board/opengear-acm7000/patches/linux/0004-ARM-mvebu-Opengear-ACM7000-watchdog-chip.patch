@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Thu, 31 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ARM: mvebu: keep the Opengear ACM7000's watchdog chip quiet
+
+The board has a watchdog chip that resets it when MPP61 (GPIO bank 1, bit 29;
+"wdt-tickle-pin" in Opengear's device tree) has had no edge for a second or two.
+The boot loader toggles the pin until it jumps to the kernel. Measured on an
+ACM7004-2: without this the unit was reset 0.35 s into the kernel's start, some
+two seconds after that jump. The boot stub toggles the pin first, then the
+decompressor (at each LZMA2 chunk, some 30 ms), then a timer from early_initcall on.
+---
+--- a/arch/arm/mach-mvebu/board-v7.c
++++ b/arch/arm/mach-mvebu/board-v7.c
+@@ -10,6 +10,8 @@
+  */
+ 
+ #include <linux/kernel.h>
++#include <linux/of.h>
++#include <linux/timer.h>
+ #include <linux/init.h>
+ #include <linux/of_address.h>
+ #include <linux/of_fdt.h>
+@@ -208,3 +210,39 @@ DT_MACHINE_START(ARMADA_39X_DT, "Marvell
+ 	.restart	= mvebu_restart,
+ 	.dt_compat	= armada_39x_dt_compat,
+ MACHINE_END
++
++/*
++ * Opengear ACM7000: a watchdog chip resets the board when MPP61 (GPIO bank 1,
++ * bit 29) has had no edge for a second or two; the boot loader leaves it running. The
++ * timer keeps it quiet while the kernel runs; user space has the SoC's watchdog.
++ */
++#define ACM7000_GPIO1		0xd0018140	/* data out; + 4: output enable, 0 = output */
++#define ACM7000_TICKLE		BIT(29)
++
++static void __iomem *acm7000_gpio1;
++static void acm7000_tickle(struct timer_list *t);
++static DEFINE_TIMER(acm7000_timer, acm7000_tickle);
++
++static void acm7000_tickle(struct timer_list *t)
++{
++	unsigned long flags;
++
++	local_irq_save(flags);	/* one CPU; the GPIO driver writes this register too */
++	writel(readl(acm7000_gpio1) ^ ACM7000_TICKLE, acm7000_gpio1);
++	local_irq_restore(flags);
++	mod_timer(&acm7000_timer, jiffies + HZ / 5);
++}
++
++static int __init acm7000_watchdog_init(void)
++{
++	if (!of_machine_is_compatible("opengear,acm7004-2"))
++		return 0;
++	acm7000_gpio1 = ioremap(ACM7000_GPIO1, 8);
++	if (!acm7000_gpio1)
++		return -ENOMEM;
++	writel(readl(acm7000_gpio1 + 4) & ~ACM7000_TICKLE, acm7000_gpio1 + 4);
++	acm7000_tickle(NULL);
++	pr_info("Opengear ACM7000: keeping the board's watchdog chip quiet (MPP61)\n");
++	return 0;
++}
++early_initcall(acm7000_watchdog_init);
+--- a/lib/xz/xz_dec_lzma2.c
++++ b/lib/xz/xz_dec_lzma2.c
+@@ -967,6 +967,13 @@ enum xz_ret xz_dec_lzma2_run(struct xz_d
+ 	while (b->in_pos < b->in_size || s->lzma2.sequence == SEQ_LZMA_RUN) {
+ 		switch (s->lzma2.sequence) {
+ 		case SEQ_CONTROL:
++#if defined(XZ_PREBOOT) && defined(CONFIG_MACH_ARMADA_370)
++			/*
++			 * Opengear ACM7000: a watchdog chip wants an edge on MPP61
++			 * (GPIO bank 1, bit 29) every second or so. A chunk takes some 30 ms.
++			 */
++			*(volatile u32 *)0xd0018140 ^= 1 << 29;
++#endif
+ 			/*
+ 			 * LZMA2 control byte
+ 			 *

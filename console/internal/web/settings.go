@@ -63,6 +63,7 @@ func (s *Server) restoreSettings(w http.ResponseWriter, r *http.Request, user st
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	plan.Port1(files, s.NetDir, s.Port1 != nil)
 	// Until it starts again the service goes on with the accounts, systems and USB consoles
 	// it has: the rights in the files go with the devices in them.
 	s.freeze(true)

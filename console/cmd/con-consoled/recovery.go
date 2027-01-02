@@ -23,6 +23,7 @@ import (
 
 	"con-ng/console/internal/audit"
 	"con-ng/console/internal/auth"
+	"con-ng/console/internal/board"
 	"con-ng/console/internal/netcfg"
 	"con-ng/console/internal/recovery"
 	"con-ng/console/internal/recoverycfg"
@@ -33,7 +34,8 @@ import (
 // card, which console-sync mounts. Without it there is no directory.
 const recoveryFiles = "/mnt/recovery/files"
 
-const noStore = "no store: the log card is not mounted"
+// errNoStore is what openStore says then, with what the store would be on.
+var errNoStore = errors.New("no store")
 
 // The lengths the device account's password may have.
 const (
@@ -65,7 +67,10 @@ func recoveryStore(cfg config) recovery.Store {
 func openStore(cfg config) (recovery.Store, error) {
 	s := recoveryStore(cfg)
 	if fi, err := os.Stat(s.Dir); errors.Is(err, os.ErrNotExist) || err == nil && !fi.IsDir() {
-		return s, errors.New(noStore)
+		if why := s.Absent(filepath.Join(cfg.root, recovery.SaidFile)); why != "" {
+			return s, fmt.Errorf("%w: %s", errNoStore, why)
+		}
+		return s, fmt.Errorf("%w: the %s is not mounted", errNoStore, board.LogStore(cfg.root))
 	} else if err != nil {
 		return s, err
 	}
@@ -270,10 +275,10 @@ func tftpStatus(cfg config, c recoverycfg.Config, msg io.Writer) error {
 		onOff[c.SlowClients], onOff[c.TFTPUpload], onOff[c.SFTPEnabled], password, len(c.SFTPKeys))
 	s, err := openStore(cfg)
 	if err != nil {
-		if err.Error() != noStore {
+		if !errors.Is(err, errNoStore) {
 			return err
 		}
-		fmt.Fprintln(msg, noStore)
+		fmt.Fprintln(msg, err)
 		return nil
 	}
 	used, free, _, err := s.Usage()

@@ -108,7 +108,9 @@ var freeUses = []string{
 	"cmd/con-consoled/main.go command",               // root's programs for an administrator; con-power from the front panel too, but only when the unit does restart
 	"cmd/con-consoled/main.go run",                   // the systems' and keys' changes: administrators' routes
 	"cmd/con-consoled/panel.go event",                // a reset from the front panel
+	"cmd/con-consoled/erasebutton.go event",          // a reset from the Erase button
 	"cmd/con-consoled/panelcmd.go panelCommand",      // con-panel, as root
+	"cmd/con-consoled/port1cmd.go port1Command",      // con-port1, as root
 	"cmd/con-consoled/policy.go policyRecord",        // con-mothership policy, as root
 	"cmd/con-consoled/users.go usersRecord",          // con-users, as root
 	"internal/web/mothership.go putMothershipSwitch", // registered with s.admin for each switch
@@ -116,6 +118,7 @@ var freeUses = []string{
 	"internal/web/offbox.go offboxDone",              // of the off-box backup's handlers, all administrators'
 	"internal/web/recovery.go changeRecovery",        // of putRecovery and putRecoveryKeys
 	"internal/web/ups.go upsChange",                  // the UPS's setting, administrators' alone
+	"internal/web/update.go startUpdate",             // of restartUpdate and startUpdateImage, administrators' alone
 }
 
 // What to do about a call the scan does not like.

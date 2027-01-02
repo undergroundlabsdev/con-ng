@@ -395,6 +395,22 @@ func TestIM4248TrialForTheFirstOnly(t *testing.T) {
 	}
 }
 
+// An ACM7000 has one image and a way back of its own: no trial, and another make's units are refused.
+func TestACM7000NoTrial(t *testing.T) {
+	l := newLab(t, images.ACM7000, 1)
+	l.start()
+	l.run(3 * time.Hour)
+	l.want("done")
+	l.units["dev1"].wants("update", "image", "ask", "final", "drop")
+	for _, other := range []string{images.SLC, images.IM42xx} {
+		l := newLab(t, images.ACM7000, 1)
+		l.units["dev1"].known.Live.Hello.Takes = other
+		if _, err := l.r.Start(l.order1()); err == nil {
+			t.Errorf("an ACM7000's image for %s was accepted", other)
+		}
+	}
+}
+
 func TestAtOnce(t *testing.T) {
 	l := newLab(t, images.SLC, 6)
 	l.start(func(o *Order) { o.AtOnce = 3 })
@@ -754,7 +770,7 @@ func TestStartRefused(t *testing.T) {
 // Mothership ends at each single point, and is started again: the job goes on or stops, and no
 // unit is asked twice for a step.
 func TestEndedAnywhere(t *testing.T) {
-	for _, family := range []string{images.SLC, images.IM42xx} {
+	for _, family := range []string{images.SLC, images.IM42xx, images.ACM7000} {
 		most := 1 << 30
 		for kill := 1; kill <= most; kill++ {
 			l := newLab(t, family, 3)

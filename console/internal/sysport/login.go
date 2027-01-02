@@ -141,8 +141,12 @@ func (m *Manager) TestLogin(ctx context.Context, n int) (res LoginResult) {
 	return LoginResult{OK: true, How: "none"}
 }
 
-// testRefused is a login test's reason when the system refused the login.
-const testRefused = "the system refused the login"
+// testRefused is a login test's reason when the system refused the login; testDropped, when it
+// may have refused it by hanging up.
+const (
+	testRefused = "the system refused the login"
+	testDropped = "the system refused the login, or the connection was lost just after the password was given"
+)
 
 // loginReason is why a login test's client ended, in the unit's words.
 func loginReason(err error) string {
@@ -156,6 +160,8 @@ func loginReason(err error) string {
 		return t
 	case t == reasonRefused:
 		return testRefused
+	case t == reasonDropped:
+		return testDropped
 	case strings.HasPrefix(t, "the system and the unit share no "):
 		return "the unit and the system have no algorithms in common for one kind (" + strings.TrimPrefix(t, "the system and the unit share no ") + "): use First connection"
 	default:

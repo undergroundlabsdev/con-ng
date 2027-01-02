@@ -1082,7 +1082,7 @@ TEST(defer_backstop)
 	static struct resp p;
 	take_apart(&p, &c.got, c.eof);
 	CHECK_INT(p.status, 500);
-	check_body(&p, "the password check did not finish\n");
+	check_body(&p, "the unit did not finish this in time: look again in a minute\n");
 	CHECK_STR(hval(&p, "Content-Type"), "text/plain; charset=utf-8");
 	check_common(&p, true);
 	cli_close(&c);

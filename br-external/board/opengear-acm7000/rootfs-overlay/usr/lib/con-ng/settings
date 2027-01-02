@@ -1,0 +1,148 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The settings of a con-ng that runs from the ACM7000's flash: the UBI volume con-ng_settings (UBIFS), on
+# /var/lib/con-ng; and a copy of them, one block of the volume con-ng_boot, which is only ever replaced as a whole.
+#
+# The flash is MLC: a power cut while one page is written can spoil an earlier page of the same block, which is
+# more than UBIFS is made for. So there is the copy. It is taken when a start is confirmed, once an hour if
+# something changed, and at every restart.
+#
+#   settings mount       /init's: the volume, mounted. One that does not mount is made anew from the copy. Without
+#                        a copy nothing is made and nothing mounted, as on an SLC whose settings are damaged:
+#                        the unit must not come up as a new one, with the password everybody knows. Cut short
+#                        while it fills the volume, it begins again at the next start (the file HALF, or a volume
+#                        with nothing in it).
+#   settings snapshot    the copy, if something changed since the last one (the activity record alone does not count)
+#   settings keep        snapshot, once an hour, for good
+#   settings new         root's: empties the volume and mounts it (a unit whose settings are lost and have no copy)
+UBI=${CON_NG_UBI:-/usr/lib/con-ng/con-ubi}
+MNT=${CON_NG_STATE_MNT:-/var/lib/con-ng}
+MOUNTS=${CON_NG_MOUNTS:-/proc/mounts}
+FLASH=${CON_NG_FLASH_MARK:-/dev/con-ng-flash}
+KMSG=${CON_NG_KMSG:-/dev/kmsg}
+RUN=${CON_NG_RUN:-/run/con-ng}
+OPTS=sync,dirsync,noatime,nodev,nosuid,noexec
+MAX=2000000 # (a block holds 2,080,768 bytes; 512 of them are the first line)
+HALF=$MNT/.half-restored # there while the volume is filled from the copy
+umask 077
+say() { echo "settings: $*"; echo "<5>settings: $*" > "$KMSG" 2> /dev/null; }
+[ -e "$FLASH" ] || { echo "settings: this system runs from RAM"; exit 1; }
+volume() { "$UBI" list | awk -v n="$1" '$2 == n { print $1; exit }'; }
+mounted() { grep -q " $MNT " "$MOUNTS"; }
+mount_it() { mount -t ubifs -o "$OPTS" ubi0:con-ng_settings "$MNT" 2> /dev/null; }
+
+# copy_out FILE: the copy's archive, whole and unharmed, into FILE; else 1.
+copy_out() {
+    b=$(volume con-ng_boot)
+    [ -n "$b" ] && "$UBI" leb-get "$b" 1 > "$1.raw" 2> /dev/null || { rm -f "$1.raw"; return 1; }
+    # shellcheck disable=SC2046 # words
+    set -- "$1" $(head -c 200 "$1.raw" | tr -d '\000\377' | head -n 1)
+    [ "${2:-}" = con-ng-settings ] && [ "${3:-}" = 1 ] || { rm -f "$1.raw"; return 1; }
+    case "${4:-x}" in *[!0-9]* | ????????*) rm -f "$1.raw"; return 1 ;; esac
+    tail -c +513 "$1.raw" | head -c "$4" > "$1"
+    rm -f "$1.raw"
+    [ "$(sha256sum < "$1" | cut -d' ' -f1)" = "${5:-}" ]
+}
+# sum: of what is in the settings, but the activity record.
+sum() { (cd "$MNT" && find . -type f ! -name 'audit.log*' -exec sha256sum {} + 2> /dev/null; find . ! -name 'audit.log*' ! -type f; find . -type f -exec stat -c '%n %u %g %a' {} + | grep -v audit.log) 2> /dev/null | sort | sha256sum | cut -d' ' -f1; }
+
+# pack [tar's arguments]: the settings into $t. A file that cannot be read makes it fail (gzip would close the
+# archive there, and it would look whole); one that the service just replaced may do so once.
+pack() {
+    for try in 1 2 3; do
+        [ $try = 1 ] || sleep 1
+        { tar -C "$MNT" -cf - "$@" 2> "$t.says" || : > "$t.bad"; } | gzip > "$t" # (BusyBox's tar here has no -z)
+        [ -e "$t.bad" ] || { rm -f "$t.says"; return 0; }
+        rm -f "$t.bad"
+    done
+    say "ALERT: no new copy of the settings, the last one stays: $(grep -v 'socket ignored' "$t.says" | head -n 1)"
+    rm -f "$t" "$t.says" "$t.list"
+    return 1
+}
+# One at a time: the hourly one, a shutdown's and key-form's may meet.
+snapshot() {
+    mkdir -p "$RUN"
+    (
+        n=0
+        while ! flock -n 9; do
+            [ $n -lt 30 ] || { say "no copy of the settings: another one does not end"; exit 1; }
+            sleep 1
+            n=$((n + 1))
+        done
+        copy_in
+    ) 9>> "$RUN/settings.lock"
+}
+copy_in() {
+    mounted || return 1
+    [ ! -e "$HALF" ] || return 1
+    # (a reset that is not done yet: what is there is on its way out)
+    [ ! -d "$MNT/console.reset" ] || return 1
+    b=$(volume con-ng_boot)
+    [ -n "$b" ] || return 1
+    new=$(sum)
+    [ "$new" != "$(cat "$RUN/settings.sum" 2> /dev/null)" ] || return 0
+    t=$RUN/settings.copy
+    pack . || return 1
+    n=$(wc -c < "$t")
+    if [ "$n" -gt $MAX ]; then
+        # The activity record is what can be long.
+        (cd "$MNT" && find . ! -type d ! -name 'audit.log*') > "$t.list"
+        pack -T "$t.list" || return 1
+        rm -f "$t.list"
+        n=$(wc -c < "$t")
+    fi
+    if [ "$n" -lt 20 ] || [ "$n" -gt $MAX ] || ! gzip -t "$t" 2> /dev/null; then
+        rm -f "$t"
+        say "no copy of the settings: $n bytes"
+        return 1
+    fi
+    { printf 'con-ng-settings 1 %s %s\n' "$n" "$(sha256sum < "$t" | cut -d' ' -f1)" | dd bs=512 count=1 conv=sync 2> /dev/null; cat "$t"; } > "$t.leb"
+    rm -f "$t" "$RUN/settings.sum" # (what is there is not known to be whole until it is read back)
+    if "$UBI" leb-put "$b" 1 < "$t.leb" && copy_out "$t.back"; then echo "$new" > "$RUN/settings.sum"; rc=0; else say "the copy of the settings could not be written"; rc=1; fi
+    rm -f "$t.leb" "$t.back"
+    return $rc
+}
+
+case "${1:-}" in
+mount)
+    mounted && exit 0
+    id=$(volume con-ng_settings)
+    [ -n "$id" ] || { say "FAILED: the flash has no volume con-ng_settings"; exit 1; }
+    # (/run is mounted later, by init; /dev is a file system in RAM that is there)
+    t=${CON_NG_COPY_FILE:-/dev/con-ng-settings-copy}
+    if mount_it || { sleep 1; mount_it; }; then
+        if [ ! -e "$HALF" ]; then
+            # Empty: new (the installer's, a reset's), or a restore was cut off right after the volume was emptied.
+            if [ -n "$(ls -A "$MNT")" ] || ! copy_out "$t"; then rm -f "$t"; say "mounted"; exit 0; fi
+        fi
+        say "making the settings anew from the copy was cut short: once more"
+        umount "$MNT" || { rm -f "$t"; say "FAILED: the half-made settings cannot be let go"; exit 1; }
+    fi
+    if ! copy_out "$t"; then
+        rm -f "$t"
+        say "FAILED: the settings do not mount, and there is no copy of them. Left as they are; $0 new begins anew"
+        exit 1
+    fi
+    if gzip -t "$t" && "$UBI" clear "$id" && mount_it && : > "$HALF" && sync && gunzip -c "$t" | tar -C "$MNT" -xpf - && sync && rm "$HALF"; then
+        sync
+        rm -f "$t"
+        say "ALERT: the settings did not mount; they were made anew from the last copy"
+        exit 0
+    fi
+    rm -f "$t"
+    umount "$MNT" 2> /dev/null
+    say "FAILED: the settings do not mount, and could not be made anew"
+    exit 1 ;;
+snapshot) snapshot ;;
+keep)
+    while :; do
+        snapshot
+        sleep 3600
+    done ;;
+new)
+    mounted && { echo "settings: they are mounted: con-reset is what empties them" >&2; exit 1; }
+    id=$(volume con-ng_settings)
+    # (The folder: a volume with nothing in it would be filled from an old copy at the next start.)
+    [ -n "$id" ] && "$UBI" clear "$id" && mount_it && mkdir -p "$MNT/console" && sync && say "new and empty: restart the unit (con-power restart)" ;;
+*) echo "usage: settings mount|snapshot|keep|new" >&2; exit 2 ;;
+esac

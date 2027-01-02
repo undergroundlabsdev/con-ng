@@ -300,10 +300,12 @@ $(BUILD)/tests/test_%: tests/test_%.c $(LIB_OBJS) $(REC_OBJS)
 check-build: $(TESTS) $(AAA_TESTS) $(PX_TESTS) $(IL_TESTS) $(WP_TESTS) $(UPS_TESTS) $(AAA_PROGS) $(WP_PROGS) $(UPS_PROGS) $(KEY_TESTS) $(BUILD)/con-key $(BUILD)/con-askpass
 
 # The desktop may preload a library (LD_PRELOAD) ahead of ASan's runtime, which ASan refuses:
-# the tests run without it.
+# the tests run without it. LD_BIND_NOW: every library's functions are looked up at the start, as musl
+# does on the unit. glibc's late lookup, in ASan's runtime too, saves the vector registers on the stack with
+# whatever memcpy left in them, and test_gojson looks for a secret there.
 check:
 	$(MAKE) BUILD=$(BUILD)/check WERROR=-Werror EXTRA_CFLAGS="$(SANITIZE)" EXTRA_LDFLAGS="$(SANITIZE)" check-build
-	env -u LD_PRELOAD CON_AAA=$(abspath $(BUILD)/check) CON_KEY=$(abspath $(BUILD)/check)/con-key sh tests/run.sh $(BUILD)/check/tests
+	env -u LD_PRELOAD LD_BIND_NOW=1 CON_AAA=$(abspath $(BUILD)/check) CON_KEY=$(abspath $(BUILD)/check)/con-key sh tests/run.sh $(BUILD)/check/tests
 
 install: all
 	$(if $(filter %/con-consoled,$(PROGS)),install -D -m 0755 $(BUILD)/con-consoled $(DESTDIR)/usr/sbin/con-consoled)

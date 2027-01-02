@@ -1408,7 +1408,11 @@ func TestStoredDBOfAnotherDeviceIgnored(t *testing.T) {
 
 func TestDBListDrivesLinks(t *testing.T) {
 	e, a := setup(t)
-	b := e.listen("127.0.0.1:0", nil)
+	cert, err := e.ca.ServerCert("ms-b", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := e.listen("127.0.0.1:0", &cert)
 	dir := t.TempDir()
 	e.join(dir, "unit-1", a)
 	r := start(t, dir, newClock(0))
@@ -4665,6 +4669,157 @@ func TestPinnedIDSaved(t *testing.T) {
 	}
 }
 
+// With nothing pinned the unit links only to the mothership at the address it joined, and pins
+// that one's ID, whichever other listed one answers first. After that the others are linked to
+// too, each by the ID of its own entry; one that shows another ID than its entry's is refused.
+func TestOnlyTheJoinedMothershipIsPinned(t *testing.T) {
+	e, a := setup(t)
+	serve := func(id string) *server {
+		cert, err := e.ca.ServerCert(id, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.listen("127.0.0.1:0", &cert)
+	}
+	b, c := serve("ms-id-2"), serve("ms-id-9")
+	dir := t.TempDir()
+	e.join(dir, "unit-1", a)
+	e.update(func(tx *store.Tx, m *store.Meta) error {
+		return errors.Join(tx.Put(store.Mothership{ID: "ms-id-2", Name: "ms-b", Address: b.addr, Role: "secondary"}),
+			tx.Put(store.Mothership{ID: "ms-id-3", Name: "ms-c", Address: c.addr, Role: "secondary"}))
+	})
+	r := start(t, dir, newClock(0))
+	r.waitStatus("the database kept", func(s Status) bool { return s.DBVersion >= 2 })
+	eventually(t, "the database stored", func() bool {
+		_, err := os.Lstat(filepath.Join(dir, "mothership-db.json"))
+		return err == nil
+	})
+	r.stop()
+
+	// joined before IDs, and its own mothership is away: the others are not asked
+	j := joinedOnFile(t, dir)
+	delete(j, "mothership_id")
+	writeJoined(t, dir, j)
+	a.stop(t)
+	before := b.total.Load() + c.total.Load()
+	r = start(t, dir, newClock(0))
+	r.waitStatus("the joined one alone, away", func(s Status) bool {
+		return len(s.Links) == 1 && s.Links[0].Address == a.addr && s.Links[0].Mothership == "ms-a" && s.Links[0].Error != ""
+	})
+	time.Sleep(200 * time.Millisecond)
+	if n := b.total.Load() + c.total.Load(); n != before {
+		t.Fatalf("%d connections to the other motherships with nothing pinned", n-before)
+	}
+	if id := joinedOnFile(t, dir)["mothership_id"]; id != nil {
+		t.Fatalf("pinned %v with the joined mothership away", id)
+	}
+
+	// it is back: pinned, and then the others
+	e.listen(a.addr, nil)
+	st := r.waitStatus("the others, once it is pinned", func(s Status) bool {
+		up := map[string]bool{}
+		for _, l := range s.Links {
+			up[l.Mothership] = l.Connected
+		}
+		return len(s.Links) == 3 && up["ms-a"] && up["ms-b"]
+	})
+	if id := joinedOnFile(t, dir)["mothership_id"]; id != "ms-id-1" {
+		t.Fatalf("pinned %v, want the joined mothership's", id)
+	}
+	r.waitStatus("one with another ID than its entry's refused", func(s Status) bool {
+		for _, l := range s.Links {
+			if l.Mothership == "ms-c" {
+				return !l.Connected && strings.Contains(l.Error, "ms-id-9") && strings.Contains(l.Error, "ms-id-3")
+			}
+		}
+		return false
+	})
+	if n := r.count("mothership's ID pinned"); n != 1 {
+		t.Fatalf("pinned %d times (%+v)", n, st)
+	}
+}
+
+// A unit joined and pinned to the one mothership there is goes on as it was: one link, at the
+// address joined, by the ID pinned, whatever address the kept database gives it; nothing written.
+func TestPinnedToOneMothershipUnchanged(t *testing.T) {
+	e, a := setup(t)
+	dir := t.TempDir()
+	e.join(dir, "unit-1", a)
+	e.update(func(tx *store.Tx, m *store.Meta) error {
+		return tx.Put(store.Mothership{ID: "ms-id-1", Name: "ms-a", Address: "127.0.0.1:1", Role: "primary"})
+	})
+	was, err := os.ReadFile(filepath.Join(dir, "mothership.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // without a database kept, then with one
+		r := start(t, dir, newClock(0))
+		st := r.waitStatus("linked, with the database", func(s Status) bool { return connected(1)(s) && s.DBVersion >= 2 })
+		if l := st.Links[0]; l.Address != a.addr {
+			t.Fatalf("linked to %+v, want %s", l, a.addr)
+		}
+		eventually(t, "the database stored", func() bool {
+			_, err := os.Lstat(filepath.Join(dir, "mothership-db.json"))
+			return err == nil
+		})
+		r.stop()
+		if r.logged("mothership's ID pinned") || r.logged("no longer listed") {
+			t.Fatal("pinned or linked anew")
+		}
+	}
+	if now, _ := os.ReadFile(filepath.Join(dir, "mothership.json")); !bytes.Equal(now, was) {
+		t.Fatalf("mothership.json became %s", now)
+	}
+}
+
+// A change of mothership.json waits for another program's: both are in the file then.
+func TestChangesOfTheEnrolmentWait(t *testing.T) {
+	e, a := setup(t)
+	dir := t.TempDir()
+	e.join(dir, "unit-1", a)
+	j := joinedOnFile(t, dir)
+	delete(j, "mothership_id")
+	writeJoined(t, dir, j)
+	u, en := pinUnit(t, dir)
+	held, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 2)
+	go func() { done <- u.pinID(en, "ms-id-1") }()
+	go func() { done <- SetInternet(dir, true) }()
+	select {
+	case err := <-done:
+		t.Fatalf("a change was made while another program made one (%v)", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	syscall.Flock(int(held.Fd()), syscall.LOCK_UN)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if j := joinedOnFile(t, dir); j["mothership_id"] != "ms-id-1" || j["internet"] != true || j["address"] != a.addr {
+		t.Fatalf("a change was lost: %v", j)
+	}
+	// the address too
+	syscall.Flock(int(held.Fd()), syscall.LOCK_EX)
+	go func() { _, err := SetAddress(dir, "ms.example"); done <- err }()
+	select {
+	case err := <-done:
+		t.Fatalf("the address was changed while another program made a change (%v)", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	syscall.Flock(int(held.Fd()), syscall.LOCK_UN)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The link checks the ID, not the address: a mothership whose certificate names another
 // address is linked to by ID.
 func TestLinkByIDNotAddress(t *testing.T) {
@@ -4951,13 +5106,22 @@ func TestAddressSurvivesDatabasePush(t *testing.T) {
 		link.MothershipEntry{ID: "ms-2", Name: "ms-b", Address: "192.0.2.30:7022", Role: "secondary"})); k != "192.0.2.30:7022,[fd00::1]:7022" {
 		t.Fatalf("another ID: %s", k)
 	}
-	// no ID pinned: the database's
+	// no ID pinned: the address joined alone, whatever the database lists
 	u.en.joined.MothershipID = ""
-	if k := keys(targets(link.MothershipEntry{ID: "ms-1", Name: "ms-a", Address: "192.0.2.24:7022"})); k != "192.0.2.24:7022" {
-		t.Fatalf("nothing pinned: %s", k)
-	}
-	// no ID pinned, a sole entry without an ID: the database's
-	if k := keys(targets(link.MothershipEntry{Name: "ms-a", Address: "192.0.2.24:7022"})); k != "192.0.2.24:7022" {
-		t.Fatalf("nothing pinned, sole entry without an ID: %s", k)
+	a := link.MothershipEntry{ID: "ms-1", Name: "ms-a", Address: "192.0.2.24:7022", Role: "primary"}
+	b := link.MothershipEntry{ID: "ms-2", Name: "ms-b", Address: "[fd00::1]:7022", Role: "secondary"}
+	for what, v := range map[string]struct {
+		ms         []link.MothershipEntry
+		name, role string
+	}{
+		"a sole entry":               {[]link.MothershipEntry{a}, "ms-a", "primary"},
+		"a sole entry without an ID": {[]link.MothershipEntry{{Name: "ms-a", Address: "192.0.2.24:7022", Role: "primary"}}, "ms-a", "primary"},
+		"listed second":              {[]link.MothershipEntry{a, b}, "ms-b", "secondary"},
+		"not listed there":           {[]link.MothershipEntry{a, {ID: "ms-3", Name: "ms-c", Address: "192.0.2.30:7022"}}, "[fd00::1]:7022", "primary"},
+	} {
+		got := targets(v.ms...)
+		if e := got["[fd00::1]:7022"]; len(got) != 1 || e.Name != v.name || e.Role != v.role {
+			t.Errorf("nothing pinned, %s: %+v", what, got)
+		}
 	}
 }

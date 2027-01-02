@@ -27,6 +27,7 @@ judged='con-ng/rootfs-overlay/usr/sbin/con-logcard:check waits, then ignores the
 con-ng/rootfs-overlay/usr/sbin/con-update:exits; cleanup reads nothing
 con-ng/rootfs-overlay/usr/lib/con-ng/fpga-load:exits; tidy reads nothing
 opengear-im42xx/rootfs-overlay/usr/sbin/con-flash:exits; services_back reads nothing
+opengear-acm7000/rootfs-overlay/usr/sbin/con-update:exits; at its end key-form runs, a process of its own
 opengear-im42xx/rootfs-overlay/usr/sbin/con-usb:prepare only: not_wiped reads nothing and exits'
 caught=$(cd "$B" && grep -rE "^[^#]*\btrap +('[^']|\"[^\"]|[a-z_]).*\b(HUP|INT|QUIT|TERM|USR1|USR2|ALRM|CHLD)\b" ./*/rootfs-overlay | sed 's/^\.\///' | cut -d: -f1 | sort -u)
 for f in $caught; do

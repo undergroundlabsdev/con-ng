@@ -1,0 +1,1 @@
+This unit can use its two network sockets as one (Ethernet bonding). net-join, con-consoled and con-update look for this file.

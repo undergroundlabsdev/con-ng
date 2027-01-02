@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -121,6 +122,28 @@ func TestJoinedKept(t *testing.T) {
 	}
 	if apart, _ := FileJSON(joinedUnit("")); strings.Contains(string(apart), "joined") {
 		t.Errorf("apart, and written: %s", apart)
+	}
+}
+
+// The offer is a board's whose image has the file: the ACM7004-2's alone.
+func TestOffersOf(t *testing.T) {
+	root := t.TempDir()
+	if got := OffersOf(root); !slices.Equal(got, SLCOffers) || offered(got, OfferJoined) {
+		t.Errorf("without the file: %v", got)
+	}
+	os.MkdirAll(filepath.Dir(filepath.Join(root, JoinsFile)), 0o755)
+	os.WriteFile(filepath.Join(root, JoinsFile), nil, 0o644)
+	if got := OffersOf(root); !slices.Equal(got, append(slices.Clone(SLCOffers), OfferJoined)) || offered(SLCOffers, OfferJoined) {
+		t.Errorf("with the file: %v, and the SLC's: %v", got, SLCOffers)
+	}
+	boards := "../../../br-external/board"
+	if _, err := os.Stat(boards); err != nil {
+		t.Skip("not in the whole source tree")
+	}
+	for board, want := range map[string]bool{"con-ng": false, "opengear-im42xx": false, "opengear-acm7000": true} {
+		if got := offered(OffersOf(filepath.Join(boards, board, "rootfs-overlay")), OfferJoined); got != want {
+			t.Errorf("%s offers it: %v", board, got)
+		}
 	}
 }
 

@@ -410,3 +410,11 @@ func temperature(c *float64) string {
 	}
 	return fmt.Sprintf("%.1f °C", *c)
 }
+
+// bankText is the bank a unit says it runs from: 1 or 2; 3 and 5 are the volumes of an ACM7000's flash.
+func bankText(n int) string {
+	if n >= 3 {
+		return fmt.Sprintf("volume %d", n)
+	}
+	return fmt.Sprint(n)
+}

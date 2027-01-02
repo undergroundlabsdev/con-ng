@@ -81,9 +81,10 @@ oldkey() { mkdir -p "$T/fs/ssh"; echo OLDKEY > "$T/fs/ssh/ssh_host_ed25519_key";
 MSHIP="mothership.json mothership-ca.pem mothership-key.pem mothership-cert.pem mothership-db.json mothership-tags.json mothership-policy.json mothership-systems.json mothership-restart.json mothership-usb.json mothership-users.json pushed-users.box"
 # front-panel.json: what the front panel is allowed (owner, 2026-12-22), one of the settings: a
 # full reset removes it (both resets allowed again), a users reset keeps it.
+# port1.json: port 1 as an ACM7000's own console, the same: a device port again after a full reset.
 # offbox-backup*.json: where copies of the settings go, and the password and key for it.
 fill() { oldkey; for f in users.json ports.json network.json network.good.json network.confirm audit.log audit.log.1 audit.log.keep audit.log.keep.1 tls-key.pem tls-cert.pem notice.txt tls-key.pem.prev tls-cert.pem.prev \
-        recovery.json front-panel.json offbox-backup.json offbox-backup-secret.json offbox-backup-status.json snmp.json snmp-keys.json snapshots.json ups.json ups-sealed.json ups-again user-rights.json usb-consoles.json usb-consoles-ids.json systems-ids.json usb-logs-held.json aaa.json aaa-ca.pem aaa-client.pem aaa-key.new.pem ldap-kept.json $MSHIP; do echo x > "$T/state/$f"; done
+        recovery.json front-panel.json port1.json offbox-backup.json offbox-backup-secret.json offbox-backup-status.json snmp.json snmp-keys.json snapshots.json ups.json ups-sealed.json ups-again user-rights.json usb-consoles.json usb-consoles-ids.json systems-ids.json usb-logs-held.json aaa.json aaa-ca.pem aaa-client.pem aaa-key.new.pem ldap-kept.json $MSHIP; do echo x > "$T/state/$f"; done
     echo x > "$T/root/network.good.json"; echo x > "$T/root/root.hash"; : > "$T/calls"
     mkdir -p "$T/run/console"; echo x > "$T/run/console/ldap-keys.json"; echo x > "$T/run/console/other"; }
 # No real sync: it saves the whole machine's files, and took 12 s and more on a build machine at
@@ -270,12 +271,12 @@ grep -q 'half done.*run con-reset again' "$T/out" && grep -q '^logger .*half don
 rm -f "$T/bin/mkdir" "$T/full"
 # With no reset begun, --finish does nothing.
 fill; run "" "--finish"
-[ "$(ls "$T/state" | wc -l)" = 47 ] && [ ! -s "$T/calls" ] || fail "--finish with nothing begun: $(cat "$T/calls")"
+[ "$(ls "$T/state" | wc -l)" = 48 ] && [ ! -s "$T/calls" ] || fail "--finish with nothing begun: $(cat "$T/calls")"
 # A reset writes to no bank: con-reset does not know their partitions.
 grep -q 'sda1}\|sda5\|blockdev' "$tool" && fail "con-reset knows a bank's partition"
 
 fill; run no ""
-[ "$(ls "$T/state" | wc -l)" = 47 ] || fail "not confirmed: something was removed"
+[ "$(ls "$T/state" | wc -l)" = 48 ] || fail "not confirmed: something was removed"
 grep -q '^reboot\|^S70' "$T/calls" && fail "not confirmed: something was done"
 fill; mkdir -p "$T/root/net-good"; echo x > "$T/root/net-good/interfaces"; run reset ""
 [ -z "$(ls "$T/state")" ] || fail "a full reset kept: $(ls "$T/state" | tr '\n' ' ')"
@@ -312,7 +313,7 @@ mkdir "$T/elsewhere-up"; echo k > "$T/elsewhere-up/key"; ln -s "$T/elsewhere-up"
 [ ! -L "$T/fs/uplink" ] && [ -e "$T/elsewhere-up/key" ] || fail "a link in the place of con-uplink's directory"
 rm -rf "$T/fs/console.reset"
 fill; run reset users
-[ "$(LC_ALL=C ls "$T/state" | tr '\n' ' ')" = "aaa-ca.pem aaa-client.pem aaa-key.new.pem aaa.json audit.log audit.log.1 audit.log.keep audit.log.keep.1 front-panel.json mothership-ca.pem mothership-cert.pem mothership-db.json mothership-key.pem mothership-policy.json mothership-restart.json mothership-systems.json mothership-tags.json mothership-usb.json mothership.json network.confirm network.good.json network.json notice.txt offbox-backup-secret.json offbox-backup-status.json offbox-backup.json ports.json recovery.json snapshots.json snmp-keys.json snmp.json systems-ids.json tls-cert.pem tls-cert.pem.prev tls-key.pem tls-key.pem.prev ups-again ups-sealed.json ups.json usb-consoles-ids.json usb-consoles.json usb-logs-held.json " ] ||
+[ "$(LC_ALL=C ls "$T/state" | tr '\n' ' ')" = "aaa-ca.pem aaa-client.pem aaa-key.new.pem aaa.json audit.log audit.log.1 audit.log.keep audit.log.keep.1 front-panel.json mothership-ca.pem mothership-cert.pem mothership-db.json mothership-key.pem mothership-policy.json mothership-restart.json mothership-systems.json mothership-tags.json mothership-usb.json mothership.json network.confirm network.good.json network.json notice.txt offbox-backup-secret.json offbox-backup-status.json offbox-backup.json port1.json ports.json recovery.json snapshots.json snmp-keys.json snmp.json systems-ids.json tls-cert.pem tls-cert.pem.prev tls-key.pem tls-key.pem.prev ups-again ups-sealed.json ups.json usb-consoles-ids.json usb-consoles.json usb-logs-held.json " ] ||
     fail "a users reset removed more than the users: $(ls "$T/state" | tr '\n' ' ')"
 [ -e "$T/run/console/ldap-keys.json" ] && fail "a users reset kept the SSH keys from LDAP"
 [ -e "$T/run/console/other" ] || fail "a users reset removed what else the service keeps in memory"
@@ -328,7 +329,7 @@ fill; run "" "-y"
 [ -e "$T/run/console/ldap-keys.json" ] && fail "a full reset kept the SSH keys from LDAP"
 fill; run reset nonsense
 grep -q 'usage' "$T/out" || fail "an unknown argument: no usage"
-[ "$(ls "$T/state" | wc -l)" = 47 ] || fail "an unknown argument: something was removed"
+[ "$(ls "$T/state" | wc -l)" = 48 ] || fail "an unknown argument: something was removed"
 # From the front panel (con-consoled panel runs it with CON_NG_RESET_FROM=panel): the log says
 # so, and the activity record, which a full reset removes with the rest, starts again with the
 # line that says the reset came from the front panel (in the record's own form, from "panel").
@@ -375,7 +376,54 @@ printf '#!/bin/sh\necho "S70console $*" >> "%s/calls"\n' "$T" > "$T/bin/S70conso
 CON_NG_RESET_FROM=elsewhere; fill; run "" "-y"
 [ -z "$(ls "$T/state")" ] || fail "an unknown CON_NG_RESET_FROM: a record was made: $(ls "$T/state")"
 grep -q 'from the front panel' "$T/calls" && fail "an unknown CON_NG_RESET_FROM: logged as the panel's"
+# From the Erase button of a unit that has one: in its own words.
+CON_NG_RESET_FROM=erase; fill; run "" "-y"
+for f in audit.log audit.log.keep; do
+    grep -Eqx '[0-9: -]{19} - panel factory reset from the Erase button \(con-reset -y\): the record starts again' "$T/state/$f" || fail "from the Erase button: the new $f: $(cat "$T/state/$f" 2>&1)"
+done
+grep -q '^logger .*factory reset (con-reset, from the Erase button)' "$T/calls" || fail "from the Erase button: not logged as such: $(cat "$T/calls")"
+grep -q 'front panel' "$T/calls" "$T/state/audit.log" && fail "the Erase button's reset speaks of a front panel"
+grep -q 'Let go of' "$T/calls" && fail "a button that is let go: spoken of"
+# The button pressed when the restart comes (the boot loader would start its network recovery): waited for, and said;
+# for a bounded time.
+cp "$T/bin/reboot" "$T/reboot.real"
+printf '#!/bin/sh\n[ -e "%s/run/erase-pressed" ] && echo held >> "%s/calls"\necho "reboot $*" >> "%s/calls"\n' "$T" "$T" "$T" > "$T/bin/reboot"
+for from in erase ""; do
+    fill; : > "$T/run/erase-pressed"; export CON_NG_RESET_FROM=$from CON_NG_LETGO_WAIT=30
+    ( while ! grep -q 'Let go of' "$T/calls"; do sleep 0.1; done; sleep 1; grep -q '^reboot' "$T/calls" && echo early >> "$T/calls"; rm "$T/run/erase-pressed" ) & helper=$!
+    run "" "-y"; wait $helper
+    [ "$rc" = 0 ] && grep -q '^reboot' "$T/calls" && ! grep -qx 'held\|early' "$T/calls" || fail "the button pressed at the restart (from '$from'): exit $rc, $(cat "$T/calls")"
+    grep -q '^logger .*Let go of the Erase button: the restart waits for it (at most 30 s)' "$T/calls" || fail "the wait for the button is not in the log: $(cat "$T/calls")"
+done
+fill; : > "$T/run/erase-pressed"; export CON_NG_LETGO_WAIT=2
+run "" "-y"
+[ "$rc" = 0 ] && grep -qx held "$T/calls" && grep -q '^logger .*still reads pressed: restarting all the same' "$T/calls" || fail "a button that stays pressed: exit $rc, $(cat "$T/calls")"
+rm -f "$T/run/erase-pressed"; mv "$T/reboot.real" "$T/bin/reboot"
+unset CON_NG_RESET_FROM CON_NG_LETGO_WAIT
+# A unit of another make (con-ng-board), whose settings are a volume on its flash. From RAM (no mark of the flash) a
+# full reset is refused, by hand and from the button, and nothing is touched, the master key least of all; a reset of
+# the users goes on. From the flash with settings that do not mount: made new by usr/lib/con-ng/settings, and
+# never the SLC's partition, though the table of a USB drive at /dev/sda looks like the SLC card's.
+printf '#!/bin/sh\necho "settings $*" >> "%s/calls"\n[ ! -e "%s/settings-fail" ] || exit 1\necho "ubi0 %s/fs ubifs rw 0 0" > "%s/mounts"\n' "$T" "$T" "$T" "$T" > "$T/bin/settings"; chmod +x "$T/bin/settings"
+: > "$T/board"; export CON_NG_BOARD="$T/board" CON_NG_FLASH_MARK="$T/flash-mark" CON_NG_SETTINGS="$T/bin/settings"
+for from in "" erase; do
+    fill; export CON_NG_RESET_FROM=$from; run reset "-y"
+    [ "$rc" = 1 ] && [ "$(ls "$T/state" | wc -l)" = 48 ] && ! grep -q '^con-key\|^reboot\|^S70console\|^ssh-keygen' "$T/calls" || fail "from RAM (from '$from'): exit $rc, $(cat "$T/calls")"
+    grep -q '^logger .*refused.*runs from RAM' "$T/calls" || fail "from RAM: not in the log"
+done
 unset CON_NG_RESET_FROM
+grep -q 'Nothing was changed' "$T/out" "$T/calls" || fail "from RAM: not said"
+fill; run reset users; [ "$rc" = 0 ] && [ ! -e "$T/state/users.json" ] || fail "from RAM, users: exit $rc"
+: > "$T/flash-mark"
+fill; run reset ""; [ "$rc" = 0 ] && grep -q '^reboot' "$T/calls" && ! grep -q '^settings' "$T/calls" || fail "from the flash, mounted: exit $rc, $(cat "$T/calls")"
+fill; rm -rf "$T/state"; mkdir "$T/state"; : > "$T/mounts"; CON_NG_RESET_FROM=erase; export CON_NG_RESET_FROM; run "" "-y"; unset CON_NG_RESET_FROM
+[ "$rc" = 0 ] && [ "$(grep -o '^settings new\|^ssh-keygen\|^con-key reset\|^reboot' "$T/calls" | tr '\n' ,)" = "settings new,ssh-keygen,con-key reset,reboot," ] || fail "settings that do not mount on another make's flash: exit $rc, $(cat "$T/calls")"
+grep -q '^mke2fs\|^mount' "$T/calls" && fail "another make's unit: /dev/sda was touched: $(cat "$T/calls")"
+[ ! -e "$T/fs/console.reset" ] && grep -q 'from the Erase button' "$T/state/audit.log" || fail "settings made new: $(ls -A "$T/fs") $(cat "$T/state/audit.log" 2>&1)"
+fill; : > "$T/mounts"; : > "$T/settings-fail"; run "" "-y"
+[ "$rc" = 1 ] && ! grep -q '^con-key\|^reboot\|^mke2fs' "$T/calls" || fail "settings that cannot be made new: exit $rc, $(cat "$T/calls")"
+rm -f "$T/settings-fail" "$T/state"/audit.log*; echo "/dev/sda2 $T/fs ext4 rw 0 0" > "$T/mounts"
+export CON_NG_BOARD="$T/none" # (the SLC again)
 # A state that cannot be mounted (damaged past e2fsck's repair): on the new layout, where
 # partition 2 is the state's own (told by the partition table, not by the partition's own
 # label, which may be what is damaged), a factory reset makes it again, empty, with the FPGA
@@ -647,16 +695,22 @@ reset_whole() { # WHAT: wholly reset
     [ -e "$T/newkey" ] || fail "$1: the master key is still the old one"
 }
 as_it_was() { (cd "$D" && find . | LC_ALL=C sort) | cmp -s - "$T/whole"; }
-for from in "" panel; do
+for from in "" panel erase; do
     export CON_NG_RESET_FROM=$from
     i=1
     while cardfill; cutrun $i "$tool" -y; do
         what="cut $i${from:+ ($from)}, before $(cat "$T/cutat")"
         nextstart; [ "$(cat "$T/out")" = "state: already mounted" ] || fail "$what: the start says $(cat "$T/out")"
         as_it_was || reset_whole "$what"
+        # (once it is marked where the reset came from, its finish says so)
+        case "$from$(cat "$D/console/audit.log" 2> /dev/null)" in
+        erase*"from the front panel"* | panel*"from the Erase button"*) fail "$what: the record names the other one: $(cat "$D/console/audit.log")" ;;
+        *"Erase button"*finished*) told=yes ;;
+        esac
         i=$((i + 1)); [ $i -lt 200 ] || break
     done
     [ $i -gt 10 ] && [ $i -lt 200 ] || fail "cuts: $i steps seen"
+    [ "$from" != erase ] || [ "${told:-}" = yes ] || fail "a reset from the Erase button, cut and finished, never says where it came from"
     reset_whole "not cut"
 done
 CON_NG_RESET_FROM=

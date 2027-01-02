@@ -86,6 +86,9 @@ func rightsFixture(t *testing.T) *fixture {
 	f.directory(t, func(context.Context, bool, []byte) ([]byte, error) { return nil, errors.New("no directory here") })
 	f.srv.Update = &fakeUpdater{st: sysupdate.State{Running: 2, Target: 1, Next: 2, Ready: true}}
 	heldUpdate(t, f)
+	f.srv.Port1 = &Port1{Root: t.TempDir()}
+	os.Mkdir(filepath.Join(f.srv.Port1.Root, "dev"), 0o755)
+	os.WriteFile(filepath.Join(f.srv.Port1.Root, "dev/con-ng-flash"), nil, 0o644)
 	// USB-1, unplugged, and a new adapter: by the manager, no requests (some tests make the
 	// server's handler anew, with nothing of the first still running).
 	u := addUSB(t, f)
@@ -133,6 +136,7 @@ func changes(t *testing.T) []changing {
 		{method: "POST", path: "/api/network/confirm", body: `{"id":"1"}`},
 		{method: "POST", path: "/api/network/router", body: `{"ip":"192.0.2.1","mac":"02:00:00:00:00:bb","by":"eth1"}`},
 		{method: "PUT", path: "/api/panel", body: `{"factory_reset":true,"reset_users":true}`},
+		{method: "PUT", path: "/api/port1", body: `{"console":false}`},
 		{method: "POST", path: "/api/power", body: `{"action":"restart"}`},
 		{method: "PUT", path: "/api/ups", body: `{"entries":[]}`},
 		{method: "PUT", path: "/api/ups/1/password", body: `{"password":"hush-hush"}`},
@@ -203,6 +207,7 @@ func longer() []changing {
 		{method: "POST", path: "/api/ports/104/open/allow", body: `{"address":"192.0.2.9"}`, port: true},
 		{method: "DELETE", path: "/api/ports/104/open", port: true},
 		{method: "POST", path: "/api/update/restart", body: ` `},
+		{method: "POST", path: "/api/update/image/write", body: `{"sha256":"x"}`},
 		{method: "POST", path: "/api/ports/3/tags", body: `{"tags":[7]}`, port: true},
 		{method: "POST", path: "/api/ports/3/findspeed", body: ` `, port: true},
 	}

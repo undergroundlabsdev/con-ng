@@ -6,6 +6,8 @@
 #define TFIX_DIR "mship"
 #include "tfix.h"
 
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 
 #include "enrol.h"
@@ -342,6 +344,28 @@ TEST(files)
 	CHECK_INT(enrol_load(dir, &en, err, sizeof err), 1);
 	CHECK_INT(enrol_internet(dir, true, err, sizeof err), -1);
 	CHECK_STR(err, "this unit has not joined a mothership");
+	gone(dir);
+}
+
+/* mothership.json is held by another program that changes it: nothing is written over its change. */
+TEST(changes_wait_for_another)
+{
+	const char *dir = enrolled();
+	char err[600] = "", a[LNK_ADDR_MAX];
+	int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	REQUIRE(fd >= 0 && flock(fd, LOCK_EX) == 0);
+	CHECK_INT(enrol_internet(dir, true, err, sizeof err), -1);
+	CHECK(strstr(err, " is being changed by another program: try again") != NULL);
+	CHECK_INT(enrol_pin(dir, "abc123", err, sizeof err), 1); /* the next link tries again */
+	REQUIRE(flock(fd, LOCK_UN) == 0);
+	CHECK_INT(enrol_pin(dir, "abc123", err, sizeof err), 0);
+	REQUIRE(flock(fd, LOCK_EX) == 0);
+	CHECK_INT(enrol_address(dir, "ms.example", a, err, sizeof err), -1);
+	REQUIRE(flock(fd, LOCK_UN) == 0);
+	CHECK_INT(enrol_internet(dir, true, err, sizeof err), 0);
+	joined_is(dir, "{\"address\":\"192.0.2.10\",\"internet\":true,\"mothership_id\":\"abc123\",\"name\":\"unit-7\",\"zeta\":[1, 2]}\n");
+	CHECK(flock(fd, LOCK_EX | LOCK_NB) == 0); /* let go each time */
+	close(fd);
 	gone(dir);
 }
 

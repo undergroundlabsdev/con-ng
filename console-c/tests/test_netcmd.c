@@ -218,7 +218,7 @@ TEST(addresses)
 			"  IPv6: automatic; router advertisements not accepted\n"
 			"  address now: none\n"
 			"DNS servers: those DHCP gives\n"
-			"time servers: those DHCP gives, else pool.ntp.org\n"
+			"time servers: those DHCP gives, else 0, 1 and 2.pool.ntp.org\n"
 			"syslog server: none\n"
 			"static routes: none\n"
 			"neighbours: LLDP sent on no port, CDP sent on no port\n"

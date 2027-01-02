@@ -5,6 +5,9 @@ units reach it by (port 7022). This page shows how to install it on a Linux serv
 script, `install.sh`, how to upgrade it, and how to remove it. How to use it is in
 `user-guide.md`, sections 6.1 to 6.3.
 
+**All commands on this page are typed on the server**, the Linux machine that runs mothership: at its own screen, or from your PC
+(Linux, Mac or Windows) after `ssh USER@SERVER`. None of them runs on your PC itself, or on a con-ng unit.
+
 ## What you need
 
 - A 64-bit x86 (amd64) Linux server with systemd. Debian 13 is tested. Other systems with

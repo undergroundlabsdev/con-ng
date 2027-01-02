@@ -1,0 +1,144 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Updates con-ng on the flash of an ACM7000, as root (an administrator: doas con-update ...). There are two copies of it,
+# in volumes 3 and 5; the one called image_1 is what the boot loader starts. Opengear's own system stays in volume 2.
+#
+#   con-update status
+#   con-update image SHA256 < acm7000-flash.img
+#                         writes the copy that does not run, and compares it. The next start stays as it is.
+#   con-update boot       the next start runs the other copy (then: con-power restart). Three starts
+#                         in a row that are not good, and the unit goes back by itself.
+#   con-update stay       takes that back: the next start runs the copy that runs now
+#   con-update factory    the next start runs Opengear's system, with its own settings. con-ng stays on the
+#                         flash; from there "con-ubi use 3" brings it back (the program is copied to the unit by hand,
+#                         from /usr/lib/con-ng/con-ubi), or a con-ng started from RAM does.
+#
+# Logins stored encrypted with the unit's master key (con-key) are put in clear before a copy that cannot read them
+# can be started, and encrypted again once both can (usr/lib/con-ng/key-form).
+#
+# An image is written only while a start that was confirmed runs: the running copy is the way back.
+#
+# While eth0 and eth1 are bonded (Failover, LACP) in the confirmed settings, "boot" is refused, with exit code 3, for a
+# copy that does not know that, and "factory" always: such a system runs eth0 alone, and a switch may block a plain
+# port that is in an LACP group. "one-socket" behind the command is the second yes.
+#:
+# Volumes 0, 1, 2 and 4 are Opengear's. The kernel (ubi.protect) and con-ubi refuse to write them.
+case "${1:-}" in help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;; esac
+UBI=${CON_NG_UBI:-/usr/lib/con-ng/con-ubi}
+FLASH=${CON_NG_FLASH_MARK:-/dev/con-ng-flash}
+RUN=${CON_NG_RUN:-/run/con-ng}
+LOCK=${CON_NG_LOCK:-/run/con-update.lock}
+KEEP=${CON_NG_UPDATE_FILE:-/run/con-update.img}
+KEYFORM=${CON_NG_KEYFORM:-/usr/lib/con-ng/key-form}
+KEYLOCK=${CON_NG_KEY_LOCK:-$RUN/con-key.lock}
+GOOD=${CON_NG_NET_GOOD:-/var/lib/con-ng/network.good.json}
+MAXBYTES=36000000
+die() { echo "con-update: $*" >&2; logger -t con-update "$*" 2> /dev/null; exit 1; }
+[ "${CON_NG_UID:-$(id -u)}" = 0 ] || die "this is root's to do: doas con-update"
+[ -e "$FLASH" ] || die "this con-ng runs from RAM: the installer puts it on the flash"
+act=$("$UBI" active) || die "the volumes on the flash cannot be read"
+runs=$(cat "$FLASH")
+case "$runs" in
+3) other=5 ;;
+5) other=3 ;;
+*) die "it is not known which volume runs" ;;
+esac
+umask 077
+lock() {
+    exec 9>> "$LOCK" || die "no lock"
+    flock -n 9 || die "another con-update is running"
+    mkdir -p "$RUN"
+    exec 8>> "$KEYLOCK" || die "no lock"
+    flock -n 8 || die "con-key is at work: try again when it has ended"
+    CON_NG_KEY_LOCKED=yes
+    export CON_NG_KEY_LOCKED
+}
+# logins ARGS...: what key-form has to say of it goes to the user; what forbids it ends this.
+logins() {
+    said=$("$KEYFORM" "$@" 2>&1) || die "$said. Nothing was changed"
+    [ -z "$said" ] || echo "$said"
+}
+what() { "$UBI" head "$1" 2> /dev/null | cut -d' ' -f2- | grep . || echo "no whole con-ng"; }
+# apart VOLUME NAME: what happens to the two bonded sockets if its system, NAME, starts, into $why; 1 if there is nothing to
+# say. (An image that knows of them has the line joins-1 in its text at 512, as key-form.board reads it.)
+apart() {
+    case "$(sed -n 's/.*"joined": *"\([a-z]*\)".*/\1/p' "$GOOD" 2> /dev/null | head -n 1)" in
+    failover) how=Failover ;;
+    lacp) how="LACP (LAG)" ;;
+    *) return 1 ;;
+    esac
+    [ "$1" = 2 ] || ! "$UBI" read "$1" 512 512 2> /dev/null | tr -d '\000' | grep -qx joins-1 || return 1
+    why="eth0 and eth1 are bonded, with $how, and $2 does not know that: it runs eth0 alone"
+    [ "$how" = Failover ] || why="$why. A switch may block a plain port that is in an LACP group: then the unit cannot be reached over the network until the group is taken away there"
+}
+[ $# -lt 2 ] || [ "$1" = image ] || [ "$#/$1/$2" = 2/boot/one-socket ] || [ "$#/$1/$2" = 2/factory/one-socket ] || set -- usage
+case "${1:-}" in
+status)
+    echo "runs:       volume $runs, con-ng $(head -n 1 /etc/con-ng-root)"
+    if [ -e "$RUN/boot-confirmed" ]; then echo "this start: confirmed"; else echo "this start: not confirmed yet"; fi
+    for v in 3 5; do
+        if [ $v = "$act" ]; then n="next start"; else n="other copy"; fi
+        echo "volume $v:   $n: $(what $v)"
+    done
+    [ "$act" != 2 ] || echo "next start: Opengear's system (volume 2)"
+    "$UBI" record | sed 's/^tries\(.\) /starts of volume \1 not confirmed: /; s/^good\(.\) 1/volume \1 had a good start/; /^good\|^fell/d' ;;
+image)
+    want=$(printf '%s' "${2:-}" | tr 'A-F' 'a-f')
+    case "$want" in *[!0-9a-f]* | '') die "usage: con-update image SHA256 < acm7000-flash.img" ;; esac
+    [ ${#want} = 64 ] || die "a SHA-256 has 64 digits"
+    [ "$act" = "$runs" ] || die "another system is chosen for the next start: con-update stay first"
+    [ -e "$RUN/boot-confirmed" ] || die "this start is not confirmed yet (it takes a minute or two after a start): the other copy is the way back, and stays"
+    lock
+    trap 'rm -f "$KEEP"' EXIT
+    trap 'exit 1' HUP INT TERM
+    # What the web UI and mothership know of an image they had written does not hold for this one (their helper
+    # keeps that right itself: CON_NG_KEEP_MARKS).
+    [ -n "${CON_NG_KEEP_MARKS:-}" ] || rm -f "$RUN/update/image.json" || die "the web UI's note in $RUN/update could not be removed"
+    head -c $((MAXBYTES + 1)) > "$KEEP" || die "no room in memory for the image"
+    n=$(wc -c < "$KEEP")
+    [ "$n" -le $MAXBYTES ] || die "too long for an image"
+    [ "$(sha256sum < "$KEEP" | cut -d' ' -f1)" = "$want" ] || die "what arrived ($n bytes) does not have this SHA-256: nothing was written"
+    logins incoming "$other" image "$KEEP"
+    trap 'rm -f "$KEEP"; "$KEYFORM" look > /dev/null 2>&1' EXIT # (the other copy is another one now, or none)
+    echo "writing volume $other: $n bytes"
+    "$UBI" write "$other" "$n" < "$KEEP" || die "volume $other was not written whole: it is not started. This system stays"
+    # From the flash, not from what the kernel still has of it.
+    echo 3 > /proc/sys/vm/drop_caches 2> /dev/null
+    if [ "$("$UBI" read "$other" 0 "$n" | sha256sum | cut -d' ' -f1)" != "$want" ]; then
+        "$UBI" clear "$other"
+        die "volume $other does not read back as it was written: it was emptied. This system stays"
+    fi
+    logger -t con-update "volume $other: $(what "$other") written and compared"
+    ! apart "$other" "the system written" || echo "con-update: WARNING: $why."
+    echo "volume $other: $(what "$other"): written and compared. Next: con-update boot, then con-power restart" ;;
+startable) # for the web UI, each time its page is opened: nothing is changed, and nothing goes to the log
+    [ "$(what "$other")" != "no whole con-ng" ] || { echo "con-update: volume $other holds no whole con-ng" >&2; exit 1; } ;;
+boot | stay | factory)
+    lock
+    if [ "$1" = factory ]; then
+        to=2 its="Opengear's system"
+    elif [ "$1" = stay ]; then
+        to=$runs
+    else
+        to=$other its="volume $other's system"
+        [ "$(what "$to")" != "no whole con-ng" ] || die "volume $to holds no whole con-ng"
+    fi
+    # (the copy that runs is not asked about: nothing changes)
+    if [ "$1" != stay ] && apart "$to" "$its"; then
+        if [ "${2:-}" != one-socket ]; then
+            echo "con-update: REFUSED: $why. To choose it all the same: con-update $1 one-socket"
+            echo "con-update: nothing was written"
+            exit 3
+        fi
+        echo "con-update: WARNING: $why."
+    fi
+    if [ "$1" = boot ]; then
+        logins boot "$to"
+        "$UBI" set "tries$to" 0 || die "the record of starts could not be written"
+    fi
+    "$UBI" use "$to" || die "the choice was not changed"
+    sync
+    logger -t con-update "the next start runs volume $to"
+    if [ $to = 2 ]; then echo "the next start runs Opengear's system: con-power restart"; else echo "the next start runs volume $to, $(what "$to"): con-power restart"; fi ;;
+*) echo "usage: con-update status | image SHA256 < FILE | boot [one-socket] | stay | factory [one-socket]" >&2; exit 2 ;;
+esac

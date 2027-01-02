@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"con-ng/console/internal/auth"
+	"con-ng/console/internal/board"
 	"con-ng/console/internal/safefile"
 	"con-ng/console/internal/settings"
 )
@@ -85,6 +86,8 @@ func settingsRestore(cfg config, path string, chosen []string, msg io.Writer) er
 			release()
 			return nil, nil, err
 		}
+		b, ok := board.Read(cfg.root)
+		plan.Port1(files, cfg.state, ok && b.Port1)
 		return plan, release, nil
 	}
 	// Refused before the service is touched, if it is to be refused.

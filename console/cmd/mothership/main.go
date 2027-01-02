@@ -574,6 +574,14 @@ func renameSelf(cfg config, out io.Writer) error {
 	return nil
 }
 
+// copyFS copies the database to look at it; the tests put another in its place.
+var copyFS = os.CopyFS
+
+// isFull: err is a filesystem without room, or an account's share of it used up.
+func isFull(err error) bool {
+	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
+}
+
 // checkMothershipState refuses, before anything is deleted, a directory that is not a
 // mothership's state: every file init makes must be there, and the database must open and
 // hold the mothership's own record (as serving finds it).
@@ -598,11 +606,18 @@ func checkMothershipState(dir string) error {
 	}
 	defer os.RemoveAll(tmp)
 	copyDir := filepath.Join(tmp, dbDir)
-	if err := os.CopyFS(copyDir, os.DirFS(filepath.Join(dir, dbDir))); err != nil {
+	noRoom := func(err error) error {
+		return fmt.Errorf("%s has no room for a copy of the database, which is looked at there first (%w): nothing changed; make room, or name another directory in TMPDIR", os.TempDir(), err)
+	}
+	if err := copyFS(copyDir, os.DirFS(filepath.Join(dir, dbDir))); isFull(err) {
+		return noRoom(err)
+	} else if err != nil {
 		return notState("the database cannot be read: " + err.Error())
 	}
 	db, err := store.Open(copyDir)
-	if err != nil {
+	if isFull(err) {
+		return noRoom(err)
+	} else if err != nil {
 		return notState("the database does not open: " + err.Error())
 	}
 	defer db.Close()

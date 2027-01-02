@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: con-ng <con-ng@build>
+Date: Thu, 31 Dec 2026 00:00:00 +0000
+Subject: [PATCH] misc: the Opengear ACM7000's key flash
+
+The two places in the boot loader's SPI flash that hold con-ng's master key.
+The sources are in the con-ng project (br-external/board/opengear-acm7000/linux-overlay)
+and are copied into the tree after the patches.
+---
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -5,6 +5,14 @@
+ 
+ menu "Misc devices"
+ 
++config ACM_KEYFLASH
++	bool "Opengear ACM7000 key flash"
++	depends on ARCH_MVEBU || COMPILE_TEST
++	help
++	  /dev/acm-keyflash: two blocks of the boot loader's SPI flash, for
++	  con-ng's master key. Nothing else of that chip can be reached. The
++	  chip is sent nothing until the device is used.
++
+ config SENSORS_LIS3LV02D
+ 	tristate
+ 	depends on INPUT
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -3,6 +3,7 @@
+ # Makefile for misc devices that really don't fit anywhere else.
+ #
+ 
++obj-$(CONFIG_ACM_KEYFLASH)	+= acm-keyflash.o acm-keyflash-core.o
+ obj-$(CONFIG_IBM_ASM)		+= ibmasm/
+ obj-$(CONFIG_IBMVMC)		+= ibmvmc.o
+ obj-$(CONFIG_AD525X_DPOT)	+= ad525x_dpot.o

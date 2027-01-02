@@ -24,6 +24,8 @@ body.term footer { display: flex; gap: .6rem; justify-content: flex-end; padding
 button.on { background: var(--accent); color: var(--accent-ink); }
 /* Its switch for slow paste. */
 .keymenu .pasteslow { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1.2rem; }
+.keymenu .lineends { display: flex; flex-wrap: wrap; gap: .3rem 1.2rem; }
+.keymenu .lineends label,
 .keymenu .pasteslow label { display: inline-flex; align-items: center; gap: .4rem; margin: 0; }
 .keymenu .pasteslow input { width: auto; margin: 0; }
 .keymenu .pasteslow input[type="number"] { width: 6rem; }

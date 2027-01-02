@@ -3,7 +3,8 @@
 # The log card: a PC card (ATA flash) in one of the unit's two PC-card slots, or on the
 # models with USB ports (49-97, by the product block's model: /sys/firmware/x15/model,
 # handoff 007) a USB stick, where the port logs are kept. SLOT is bottom (or 0) or top (or
-# 1); on a USB model U1 (or 0) or U2 (or 1), the root hub's ports 1 and 2. As root on the unit:
+# 1); on a USB model U1 (or 0) or U2 (or 1), the root hub's ports 1 and 2. On an ACM7004-2 it is
+# a USB drive of 256 MB or more in one of the sockets U1 to U4, called the log drive. As root on the unit:
 #
 #   con-logcard status [SLOT]   each slot: a card or none, ready, mounted
 #   con-logcard format [SLOT]   make the card ready: ONE filesystem (ext4 with a journal:
@@ -35,7 +36,8 @@
 # is named SOCKET.FUNCTION (drivers/pcmcia/ds.c), socket 0 the bottom slot, 1 the top. The
 # internal CF card (pata_platform) is never touched. On a USB model the card is a disk with
 # an ancestor driven by usb-storage, a USB interface named BUS-PORT:CONFIG.INTERFACE; the
-# PC-card drivers are not loaded there, and on other models no USB disk is ever taken.
+# PC-card drivers are not loaded there, and on other models no USB disk is ever taken. On the
+# ACM7004-2 the four sockets are the ports of one hub, whose name con-ng-board has (usbhub).
 # The surroundings come from variables so that tests/test_con_ng_logcard.sh can replace them.
 case "${1:-}" in help | -h | --help) sed '1,2d; /^#:/,$d; s/^# \{0,1\}//' "$0"; exit 0 ;; esac
 SYSBLOCK=${CON_NG_SYSBLOCK:-/sys/block}
@@ -48,14 +50,19 @@ MOUNTS=${CON_NG_MOUNTS:-/proc/mounts}
 S70=${CON_NG_S70:-/etc/init.d/S70console}
 SYNC=${CON_NG_CONSOLE_SYNC:-/usr/lib/con-ng/console-sync}
 X15=${CON_NG_X15:-/sys/firmware/x15}
+BOARD=${CON_NG_BOARD:-/etc/con-ng-board} # a board that is not an SLC (none there)
 USBDEVS=${CON_NG_USBDEVS:-/sys/bus/usb/devices}
 RUN=${CON_NG_RUN:-/run/con-ng}
 CHECK=$RUN/logcard.check # while a card is checked and mounted: "PID DEVICE", for the other commands
 TRIED=$RUN/logcard.tried # the device the last mount tried (none: no file), for console-sync
 LABEL=con-ng-logs
 
-# usb: this unit is one of the models with USB ports (49-97).
-usb() { m=$(cat "$X15/model" 2> /dev/null); [ -n "$m" ] && [ "$m" -ge 49 ] 2> /dev/null && [ "$m" -le 97 ]; }
+# usb: this unit is one of the models with USB ports (49-97), or a board whose con-ng-board says so.
+usb() {
+    if [ -r "$BOARD" ]; then grep -qx 'usb=yes' "$BOARD"; return; fi
+    m=$(cat "$X15/model" 2> /dev/null)
+    [ -n "$m" ] && [ "$m" -ge 49 ] 2> /dev/null && [ "$m" -le 97 ]
+}
 
 # cards: one line "SOCKET DEVICE" for each card in a slot.
 cards() {
@@ -70,11 +77,12 @@ cards() {
                 break
             fi
             if [ "${drv##*/}" = usb-storage ] && [ "$U" = yes ]; then
-                n=${p##*/}           # BUS-PORT:CONFIG.INTERFACE
-                n=${n#*-}; n=${n%%[.:]*}
+                n=${p##*/}           # BUS-PORT:CONFIG.INTERFACE (behind a hub: BUS-PORT.PORT:...)
+                if [ -z "$HUB" ]; then n=${n#*-}; else n=${n#"$HUB".}; fi
+                n=${n%%[.:]*}
                 # A card reader's empty slot is a disk of size 0: no drive.
                 [ "$(cat "$d/size" 2> /dev/null)" = 0 ] && break
-                case "$n" in 1 | 2) echo "$((n - 1)) $DEVDIR/${d##*/}" ;; esac
+                case "$HUB:$n" in *:[12] | ?*:[34]) echo "$((n - 1)) $DEVDIR/${d##*/}" ;; esac
                 break
             fi
             p=${p%/*}
@@ -108,10 +116,20 @@ usbname() {
 
 # socket_of WORD: the socket a slot word names (nothing for a word that names none).
 socket_of() {
-    case "$1" in
-    bottom | 0 | u1 | U1) echo 0 ;;
-    top | 1 | u2 | U2) echo 1 ;;
+    case "$HUB:$1" in
+    :bottom | :0 | *:u1 | *:U1) echo 0 ;;
+    :top | :1 | *:u2 | *:U2) echo 1 ;;
+    ?*:u3 | ?*:U3) echo 2 ;;
+    ?*:u4 | ?*:U4) echo 3 ;;
     esac
+}
+
+# among WORD SOCKET...: their names: "U1 and U2", "U1, U2, U3 or U4".
+among() {
+    w=$1 l=""
+    shift
+    while [ $# -gt 1 ]; do l="$l${l:+, }$(slotname "$1")"; shift; done
+    echo "$l $w $(slotname "$1")"
 }
 
 # card_in SOCKET: the card's device in that slot, or nothing.
@@ -120,7 +138,8 @@ card_in() { cards | while read -r s d; do [ "$s" = "$1" ] && echo "$d"; done | h
 find_card() {
     wait=$WAIT
     if [ "$U" = yes ]; then
-        modprobe ohci-platform > /dev/null 2>&1
+        # The USB host is a module on an SLC, the disks' driver on the other board.
+        if [ -z "$HUB" ]; then modprobe ohci-platform > /dev/null 2>&1; else modprobe sd_mod > /dev/null 2>&1; fi
         modprobe usb-storage > /dev/null 2>&1
         # A stick takes a few seconds to come up; with no USB host at all, none will.
         [ -e "$USBDEVS/usb1" ] || wait=0
@@ -150,7 +169,7 @@ old() { l=$(labelof "$1"); for o in $OLDLABELS; do [ "$l" = "$o" ] && { echo "$o
 # own check. Where it cannot be added (no room left on the card) it is mounted as it is.
 journal() {
     tune2fs -l "$1" 2> /dev/null | grep -q '^Filesystem features:.*has_journal' && return 0
-    tune2fs -O has_journal "$1" > /dev/null 2>&1 && logger -t console "the log card $1 was given a journal"
+    tune2fs -O has_journal "$1" > /dev/null 2>&1 && logger -t console "the log $C $1 was given a journal"
     return 0
 }
 
@@ -197,9 +216,9 @@ in_use() {
     # that is cannot be told (the other slot's mounted log card does not stop it).
     on_mnt=$(awk -v m="$MNT" '$2 == m { print $1 }' "$MOUNTS" 2> /dev/null)
     if grep -q "^$1 " "$MOUNTS" 2> /dev/null || { mountpoint -q "$MNT" && { [ -z "$on_mnt" ] || [ "$on_mnt" = "$1" ]; }; }; then
-        echo "the card is mounted: stop the console service first (/etc/init.d/S70console stop) and umount $MNT"
+        echo "the $C is mounted: stop the console service first (/etc/init.d/S70console stop) and umount $MNT"
     elif [ "$(checking)" = "$1" ]; then
-        echo "the card is being checked: wait until that is done (con-logcard status), or stop the console service first (/etc/init.d/S70console stop)"
+        echo "the $C is being checked: wait until that is done (con-logcard status), or stop the console service first (/etc/init.d/S70console stop)"
     fi
 }
 
@@ -217,13 +236,17 @@ check() {
     trap '' TERM INT HUP
     if [ -n "$ended" ]; then
         wait "$fsck_pid" # the first wait ended with the signal
-        echo "the check of the log card was stopped; not mounted"
+        echo "the check of the log $C was stopped; not mounted"
         exit 1
     fi
     return $rc
 }
 
-usage() { echo "usage: con-logcard status [SLOT] | format [SLOT] | eject [SLOT]   (SLOT: bottom, top, 0 or 1; on a USB model U1, U2)" >&2; exit 2; }
+usage() {
+    if [ -n "$HUB" ]; then echo "usage: con-logcard status [SOCKET] | format [SOCKET] | eject [SOCKET]   (SOCKET: U1 to U4)" >&2
+    else echo "usage: con-logcard status [SLOT] | format [SLOT] | eject [SLOT]   (SLOT: bottom, top, 0 or 1; on a USB model U1, U2)" >&2; fi
+    exit 2
+}
 
 # power_down SOCKET: the slot's card switched off (the kernel's card_eject): it is gone
 # until it is pulled and put in again, or the unit restarts.
@@ -239,8 +262,14 @@ power_down() {
     [ -e "$SOCKETS/pcmcia_socket$1" ] && echo 1 > "$SOCKETS/pcmcia_socket$1/card_eject"
 }
 
-U=no CARDWORD=card
+# HUB: the USB hub whose ports are the unit's sockets ("" on an SLC: the root hub's are). C, P: what is
+# put in, and into what, in words.
+U=no CARDWORD=card C=card P=slot SLOTS="0 1" HUB=""
 usb && U=yes CARDWORD="USB drive"
+if [ -r "$BOARD" ]; then # (not an SLC)
+    HUB=$(sed -n 's/^usbhub=//p' "$BOARD")
+    C=drive P=socket SLOTS="0 1 2 3"
+fi
 want=""
 if [ -n "${2:-}" ]; then
     want=$(socket_of "$2")
@@ -251,20 +280,20 @@ case "${1:-}" in
 status)
     find_card
     found=1
-    for s in 0 1; do
+    for s in $SLOTS; do
         [ -n "$want" ] && [ "$s" != "$want" ] && continue
         dev=$(card_in $s)
-        if [ -z "$dev" ]; then echo "$(slotname $s) slot: no $CARDWORD"
-        elif grep -q "^$dev $MNT " "$MOUNTS" 2> /dev/null; then echo "$(slotname $s) slot: the log card ($dev), mounted on $MNT: $(df -h "$MNT" | tail -n 1)"; found=0
+        if [ -z "$dev" ]; then echo "$(slotname $s) $P: no $CARDWORD"
+        elif grep -q "^$dev $MNT " "$MOUNTS" 2> /dev/null; then echo "$(slotname $s) $P: the log $C ($dev), mounted on $MNT: $(df -h "$MNT" | tail -n 1)"; found=0
         elif [ "$(checking)" = "$dev" ]; then
-            echo "$(slotname $s) slot: the log card ($dev), being checked: the ports' logs are kept, and go to it when that is done"; found=0
+            echo "$(slotname $s) $P: the log $C ($dev), being checked: the ports' logs are kept, and go to it when that is done"; found=0
         elif ! ready "$dev"; then
             # Only root can read a card's label (blkid): for anyone else an unreadable label is
             # not a card that is not ready, and no advice to format (which loses its logs).
-            if [ "$(id -u)" != 0 ]; then echo "$(slotname $s) slot: a card ($dev), its label cannot be read without root: doas con-logcard status says whether it is ready"
-            else echo "$(slotname $s) slot: a card ($dev), not ready for logs: con-logcard format $(slotname $s) makes it ready"
+            if [ "$(id -u)" != 0 ]; then echo "$(slotname $s) $P: a $C ($dev), its label cannot be read without root: doas con-logcard status says whether it is ready"
+            else echo "$(slotname $s) $P: a $C ($dev), not ready for logs: con-logcard format $(slotname $s) makes it ready"
             fi
-        else echo "$(slotname $s) slot: the log card ($dev), ready, not mounted"; found=0
+        else echo "$(slotname $s) $P: the log $C ($dev), ready, not mounted"; found=0
         fi
     done
     exit $found
@@ -272,43 +301,43 @@ status)
 ready)
     # The device of a card ready for logs, if one is in (the bottom slot's first), without
     # waiting, loading drivers or touching the card: console-sync asks this every round.
-    for s in 0 1; do
+    for s in $SLOTS; do
         d=$(card_in $s)
         [ -n "$d" ] && ready "$d" && { echo "$d"; exit 0; }
     done
     exit 1
     ;;
 mount)
-    mountpoint -q "$MNT" && { echo "the log card is mounted already"; exit 0; }
+    mountpoint -q "$MNT" && { echo "the log $C is mounted already"; exit 0; }
     one_at_a_time
-    mountpoint -q "$MNT" && { echo "the log card is mounted already"; exit 0; }
+    mountpoint -q "$MNT" && { echo "the log $C is mounted already"; exit 0; }
     rm -f "$TRIED"
-    if ! find_card; then echo "no log card"; exit 1; fi
+    if ! find_card; then echo "no log $C"; exit 1; fi
     dev=""
-    for s in 0 1; do
+    for s in $SLOTS; do
         d=$(card_in $s)
         [ -n "$d" ] && ready "$d" && { dev=$d; break; }
     done
-    if [ -z "$dev" ]; then echo "no card is ready for logs: con-logcard format makes one ready"; exit 1; fi
+    if [ -z "$dev" ]; then echo "no $C is ready for logs: con-logcard format makes one ready"; exit 1; fi
     echo "$dev" > "$TRIED"
     trap 'rm -f "$CHECK"' EXIT
     echo "$$ $dev" > "$CHECK"
     if was=$(old "$dev"); then
-        e2label "$dev" "$LABEL" > /dev/null 2>&1 || { echo "the log card ($was) could not be relabelled $LABEL; not mounted"; exit 1; }
-        logger -t console "the log card $dev was relabelled $LABEL (it was $was)"
+        e2label "$dev" "$LABEL" > /dev/null 2>&1 || { echo "the log $C ($was) could not be relabelled $LABEL; not mounted"; exit 1; }
+        logger -t console "the log $C $dev was relabelled $LABEL (it was $was)"
     fi
     check "$dev"
     rc=$?
     if [ $rc -ge 4 ]; then
-        logger -t console "the log card $dev needs a repair e2fsck could not make (status $rc): not mounted"
-        echo "the log card could not be repaired; not mounted"
+        logger -t console "the log $C $dev needs a repair e2fsck could not make (status $rc): not mounted"
+        echo "the log $C could not be repaired; not mounted"
         exit 1
     fi
     journal "$dev"
-    mount -t ext4 -o noatime,nodev,nosuid,noexec "$dev" "$MNT" || { echo "the log card does not mount"; exit 1; }
+    mount -t ext4 -o noatime,nodev,nosuid,noexec "$dev" "$MNT" || { echo "the log $C does not mount"; exit 1; }
     if [ -L "$MNT/con-ng-logs" ] || { [ -e "$MNT/con-ng-logs" ] && [ ! -d "$MNT/con-ng-logs" ]; }; then
         umount "$MNT" 2> /dev/null
-        echo "the log card holds something other than a folder where the logs go; not used"
+        echo "the log $C holds something other than a folder where the logs go; not used"
         exit 1
     fi
     for o in $OLDLABELS; do
@@ -338,7 +367,7 @@ mount)
     chown -h consoled:console "$MNT/con-ng-logs"
     # What the ports printed is for the group console, as each port's folder in it.
     [ -L "$MNT/con-ng-logs" ] || chmod 0750 "$MNT/con-ng-logs"
-    echo "the log card ($dev) is mounted on $MNT"
+    echo "the log $C ($dev) is mounted on $MNT"
     ;;
 format)
     find_card
@@ -352,9 +381,9 @@ format)
     elif [ "$U" = yes ]; then
         s=$(cards | cut -d' ' -f1 | sort -u)
         case "$s" in
-        '') echo "no USB drive in U1 or U2"; exit 1 ;;
-        0 | 1) dev=$(card_in "$s") ;;
-        *) echo "USB drives in U1 and U2: say which, con-logcard format U1 (or U2)"; exit 1 ;;
+        '') echo "no USB drive in $(among or $SLOTS)"; exit 1 ;;
+        [0-3]) dev=$(card_in "$s") ;;
+        *) echo "USB drives in $(among and $s): say which, con-logcard format $(slotname "${s%%[!0-3]*}") (or $(slotname "${s##*[!0-3]}"))"; exit 1 ;;
         esac
     else
         n=$(cards | wc -l)
@@ -366,6 +395,12 @@ EOC
     fi
     if [ "$U" = yes ]; then
         [ "$(disks_in "$s")" = 1 ] || { echo "$(slotname "$s") shows more than one disk (a card reader, or a hub with several drives): put in one USB drive alone"; exit 1; }
+    fi
+    if [ -n "$HUB" ]; then
+        # The port logs take three quarters of a small drive (con-consoled): what is left has the snapshots, the
+        # settings' copies and the journal. (234 MiB: what is sold as 256 MB has it.)
+        size=$(cat "$SYSBLOCK/${dev##*/}/size" 2> /dev/null)
+        [ "${size:-0}" -ge 480000 ] || { echo "the USB drive in $(slotname "$s") is too small for the port logs ($((${size:-0} / 2048)) MiB): put in one of 256 MB or more"; exit 1; }
     fi
     why=$(in_use "$dev")
     [ -z "$why" ] || { echo "$why"; exit 1; }
@@ -393,16 +428,16 @@ EOC
     opts=""
     [ "$U" = yes ] && opts="-J size=32 -N 65536"
     # shellcheck disable=SC2086 # opts is words
-    mke2fs -j $opts -b 4096 -L "$LABEL" -m 0 "$dev" > /dev/null || { echo "the card could not be made ready"; exit 1; }
-    logger -t console "the log card $dev was made ready (con-logcard format)"
+    mke2fs -j $opts -b 4096 -L "$LABEL" -m 0 "$dev" > /dev/null || { echo "the $C could not be made ready"; exit 1; }
+    logger -t console "the log $C $dev was made ready (con-logcard format)"
     exec 7<&-
     if card_used; then
-        echo "Done: the card is ready. It is used once the log card in use now is out (con-logcard eject)."
+        echo "Done: the $C is ready. It is used once the log $C in use now is out (con-logcard eject)."
     else
         # console-sync sees a ready card within a few seconds, and starts the service again for it;
         # what it remembers of the card is of before.
         rm -f "$RUN/console-sync.card"
-        echo "Done: the card is ready. The console service starts again within seconds and logs to it."
+        echo "Done: the $C is ready. The console service starts again within seconds and logs to it."
     fi
     ;;
 eject)
@@ -416,15 +451,15 @@ eject)
     [ -n "$on_mnt" ] && mounted_s=$(cards | while read -r s d; do [ "$d" = "$on_mnt" ] && echo "$s"; done | head -n 1)
     if [ -n "$want" ] && [ "$want" != "$mounted_s" ]; then
         # A card that is not the mounted log card: only powered down.
-        [ -n "$(card_in "$want")" ] || { echo "no card in the $(slotname "$want") slot"; exit 1; }
+        [ -n "$(card_in "$want")" ] || { echo "no $C in the $(slotname "$want") $P"; exit 1; }
         at=""
         [ "$U" = yes ] && at=$(cards | while read -r s d; do [ "$s" = "$want" ] && mounted_as "$d"; done | head -n 1)
         [ -z "$at" ] || { echo "the USB drive in $(slotname "$want") is mounted on $at: umount $at first"; exit 1; }
         power_down "$want"
-        echo "the card in the $(slotname "$want") slot may be pulled now"
+        echo "the $C in the $(slotname "$want") $P may be pulled now"
         exit 0
     fi
-    [ -n "$mounted_s" ] || { echo "no log card is mounted (con-logcard status)"; exit 1; }
+    [ -n "$mounted_s" ] || { echo "no log $C is mounted (con-logcard status)"; exit 1; }
     if [ "$U" = yes ]; then
         # Every disk of the port goes with it: not one that is mounted elsewhere (behind a hub).
         at=$(cards | while read -r s d; do [ "$s" = "$mounted_s" ] && [ "$d" != "$on_mnt" ] && mounted_as "$d"; done | head -n 1)
@@ -436,7 +471,7 @@ eject)
     "$SYNC" recovery-stop > /dev/null 2>&1 < /dev/null
     if [ -n "$(checking)" ]; then
         "$S70" start > /dev/null 2>&1
-        echo "the log card is still being checked or mounted; try again"
+        echo "the log $C is still being checked or mounted; try again"
         exit 1
     fi
     sync
@@ -446,15 +481,15 @@ eject)
         n=$((n + 1))
         if [ $n -ge 3 ]; then
             "$S70" start > /dev/null 2>&1
-            echo "the log card could not be unmounted; it stays in use"
+            echo "the log $C could not be unmounted; it stays in use"
             exit 1
         fi
         sleep 1
     done
     power_down "$mounted_s"
-    logger -t console "the log card $on_mnt was ejected (con-logcard eject)"
+    logger -t console "the log $C $on_mnt was ejected (con-logcard eject)"
     "$S70" start > /dev/null 2>&1
-    echo "the log card in the $(slotname "$mounted_s") slot may be pulled now; the port logs are off until a ready card is put in (it is found within seconds)"
+    echo "the log $C in the $(slotname "$mounted_s") $P may be pulled now; the port logs are off until a ready $C is put in (it is found within seconds)"
     ;;
 *) usage ;;
 esac

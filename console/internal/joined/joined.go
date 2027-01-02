@@ -301,12 +301,17 @@ func (s State) Lines() []string {
 	return out
 }
 
-// Before is what is said to whoever is about to join them; "" for taking them apart.
-func Before(mode string) string {
+// Before is what is said to whoever is about to join them; "" for taking them apart. port1: the unit has no
+// console but on its port 1, if that is set to be it, and no front panel (board.Board's Port1).
+func Before(mode string, port1 bool) string {
 	if mode == "" {
 		return ""
 	}
-	text := "eth1 is no longer an emergency port: if the network fails, only the serial console (and the front panel) are left. " +
+	left := "only the serial console (and the front panel) are left. "
+	if port1 {
+		left = "only the console on port 1, if port 1 is set to be it (con-port1), and a factory reset with the Erase button are left. "
+	}
+	text := "eth1 is no longer an emergency port: if the network fails, " + left +
 		"eth1's own address and DHCP server go away; the unit is reached at eth0's address. " +
 		"The network is away for about a minute."
 	if mode == netcfg.JoinedLACP {

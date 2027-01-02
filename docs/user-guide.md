@@ -18,19 +18,24 @@ shows where the two differ most; [features.md](features.md) has the whole list.
 |---|---|---|
 | first login | `admin` / `admin` | `root` / `default` |
 | commands on the unit | an administrator, with `doas` | `root`; there is no `doas` |
-| port logs | the log card (section 7) | the internal USB drive (section 11.3); without it, memory |
+| port logs | the log card (section 7) | the internal USB drive (section 11.3); without it, memory. ACM7004-2: a USB drive in one of its sockets (section 7) |
 | the unit's own serial console | 9600 baud | 115200 baud |
 | way back in | front panel (section 9) | Erase button (section 11.1) |
 | where the system is | two banks on the CF card (section 10) | the flash, and a second image on the internal USB drive (section 11) |
 
 Other documents: how to install, for the [SLC](../installer/slc/README.md) and for the
-[Opengear](../installer/opengear/README.md); [what is new](release-notes.md); how to install a
+[Opengear](../installer/opengear/README.md) (the ACM7004-2 has [its own guide](../installer/opengear/ACM7004-2.md)); [what is new](release-notes.md); how to install a
 [mothership](mothership-install.md); how to build it, in the top-level [README](../README.md).
 This guide describes the source it lies beside: a published release may have less, and the
 release notes say what.
 
 Names used here are examples: the unit is `con-ng.example.lan`, the administrator `admin` (on a
 new Opengear `root`).
+
+**Where the commands go.** Commands that start with `con-` or `doas` are typed **on the unit**: log in with SSH, or at its serial
+console. Commands that start with `ssh` are typed **on your PC**, and are the same on Linux, Mac and Windows. Where a command belongs
+elsewhere, or differs from one system to the next, the line above it says so. [Where to type the commands](commands-on-your-pc.md) has
+the details, such as a SHA-256 sum on each system. On Windows use the Command Prompt, not PowerShell.
 
 ## 1. First start
 
@@ -73,7 +78,7 @@ new Opengear `root`).
   a new key: the activity record has an ALERT that says so and where the old file is kept, and your SSH client
   warns that the key has changed.
 - The unit asks the time servers you set (**⚙ Settings → Network → DNS and time**, up to 3), else those
-  that DHCP offers. The Opengear asks `pool.ntp.org` when it has neither; the SLC then asks nobody.
+  that DHCP offers. With neither, it asks `0.pool.ntp.org`, `1.pool.ntp.org` and `2.pool.ntp.org`.
 - The unit's clock, its logs and every time you enter are in UTC. There is no time zone setting.
 
 ## 2. The web UI
@@ -127,9 +132,12 @@ new Opengear `root`).
   switch (highlighted when on: text selected with the mouse goes to the clipboard without
   Ctrl+C; one setting for the browser); **💾** downloads the scrollback as a text file.
 - **View ▾**: the text size (kept for each port; the menu stays open, so A− or A+ can be
-  pressed several times) and the **colours**: one scheme for all terminals and, if wanted,
+  pressed several times), the **line ends** (kept for each port, both off unless set) and the **colours**: one scheme for all terminals and, if wanted,
   one for a port of its own (default, green on black, amber on black, white on black,
   black on white, Solarized dark and light, Ocean, Novel). These are kept in the browser.
+  *Implicit CR in every LF*: for a device whose lines run down the screen like stairs, such as some
+  boot loaders. *Implicit LF in every CR*: for one whose lines overwrite each other; a CR that has its LF
+  already gets no second one. Both change only the screen, from that moment on: not what the device gets, nor the port's log.
 - **Keys ▾** (each terminal, and the pop-out window), for the keys a browser will not pass
   on and for devices that have gone sideways:
   - *Send a break to the device* (the pop-out window also has a Send break button);
@@ -197,7 +205,7 @@ new Opengear `root`).
     is deleted, when room is needed (the oldest of the port that has the most), when its system or USB console is removed,
     and on the Opengear at a factory reset. On the SLC's log card it stays through a factory reset, as the port logs do;
     `con-logcard format` removes both. It is in no backup of the settings.
-  - They are on the log card or the internal USB drive, beside the port logs. Without one they are in memory: shorter,
+  - They are on the log card (an ACM7004-2's log drive) or the internal USB drive, beside the port logs. Without one they are in memory: shorter,
     fewer, and lost at a restart. On an IM4248 none is begun there while memory is short.
   - A busy device can send more than a snapshot has room for. Then its middle is left out, which the text says, and the
     last 8 KiB are always there. The *Snapshots* tab says how far one reaches.
@@ -359,6 +367,20 @@ the whole change waits for Confirm; and while another change waits for it, they 
   server already: the two would answer each other's clients. Its leases are in the system log, and forgotten at a
   restart. A con-ng from before this setting runs with every other network setting and without the DHCP server; a
   network change made there drops it from the settings.
+- **Ethernet bonding** (ACM7004-2 only; General tab, or `con-net bond off|failover|lacp`; off unless set): eth0 and eth1 work as
+  one, with eth0's settings, so the unit keeps its network when a cable, a switch port or a switch fails.
+  - **Failover** needs nothing of the switch, and the two cables may go to two switches. Both must lead to the same network and the same
+    router: eth1 is used only while the gateway known from eth0 answers there.
+  - **LACP (LAG)** needs an LACP group of the two ports on the switch. In this order: set it here, then make the group, then confirm. The
+    switch must let a port of the group work alone ("no lacp suspend-individual", "LACP fallback" or "individual"); if it cannot, use
+    Failover. A static group without LACP cuts the unit off.
+  - **eth1 is no longer an emergency port** then: its address and its DHCP server are not used until the bond is taken apart.
+  - The network is away for about a minute at the change. It is on trial for at least 4 minutes (LACP: 6) and then undone, as any change.
+    Meanwhile the unit tries both cables. If one of them did not answer, *Confirm* asks once more (`con-net confirm one-socket`): that is how
+    to keep a bond with one cable only.
+  - `con-net show` and the page say which socket is used, and what was found at each. A socket that loses its link is an alert.
+  - **An older con-ng, and Opengear's own system, do not know it** and use eth0 alone. `con-update boot` and `factory` then ask for a second
+    yes (`one-socket` behind the command): with LACP the switch may block a plain port.
 - **Routes**: up to 16 static routes, IPv4 and IPv6: a network (`198.51.100.0/24`,
   `2001:db8:1::/48`), the gateway that leads there, and the socket the gateway is on. The default
   route is not one of them: it is the socket's gateway. (Two halves, `0.0.0.0/1` and `128.0.0.0/1`,
@@ -440,7 +462,8 @@ algorithm, so no weaker than it).
 - **Copies on the log card** (SLC): with a log card in, a copy is also kept on it whenever the settings change (the
   newest 20): `doas con-settings list`, `backup`, `restore FILE` (with `systems-settings`, `systems-rights`,
   `usb-settings`, `usb-rights` after it for what else is wanted; the service is stopped while it writes, and starts
-  again by itself). The Opengear keeps copies on its internal USB drive (section 11.3).
+  again by itself). The ACM7004-2 does the same on its log drive (section 7); the IM4200 keeps copies on its
+  internal USB drive (section 11.3).
 - **Copies on a server**: the same backup sent off the unit, on a schedule or on demand (section 9.1).
 - **An older con-ng refuses** a backup from a unit whose SNMP traps (`snmp.json`) or USB consoles
   (`usb-consoles.json`) were ever set, or that holds systems (section 2.1), a login servers' rule that it cannot read
@@ -451,6 +474,12 @@ algorithm, so no weaker than it).
   activity record: factory reset, reset users and restart at the front panel (section 9; `doas con-panel` sets the
   same). The Opengear has the first only, for its Erase button (section 11.1). They are part of the backup, and a
   factory reset turns them on again.
+- **Serial port 1 as the unit's own console** (Opengear ACM7004-2 only; same tab, or `doas con-port1 console`): off by
+  default. On, port 1 has a login prompt at 115200 8N1 from the next restart on, and is no device port: the web page, SSH
+  and `con-attach` say so. **A device wired to port 1 gets that prompt as typed input: take it off first.**
+  Administrators log in there with their own password, root does not. The kernel's messages do not go there, nor does the
+  line that says when it is safe to unplug. Turning it off takes effect at the next restart too. It is in the backup, but a
+  backup of another unit, or of before a factory reset, never turns it on; a factory reset turns it off.
 
 ### Settings: Alerts, SNMP traps (SLC)
 
@@ -555,8 +584,11 @@ with, its password or a key, and the old algorithms it needs) and is then used a
   (with the time). It tries again once its password is set or cleared, its key or the key
   under that name changes, its address, SSH port or user name changes, an administrator's
   *Test connection* logs in (each click is one attempt), or the console service starts
-  again (one attempt; refused, it holds again). After **other failures** (no answer, the
-  connection lost) typing or opening it again tries again, but no sooner than 5 seconds,
+  again (one attempt; refused, it holds again). Some devices hang up on a wrong password in
+  place of saying so: a connection that ends after the unit gave the password and before the
+  login was done stops it in the same way, and the people are told that the login was
+  refused, *or the connection was lost just after the password was given*. After **other
+  failures** (no answer, the connection lost) typing or opening it again tries again, but no sooner than 5 seconds,
   then 15 seconds, 60 seconds and then 5 minutes after the last of the failures in a row
   (the people are told how long is left); a connection that works starts the count again.
 - **Access**: a user given *all ports* does not get the systems. Each user is given each
@@ -851,7 +883,7 @@ Keep at least one administrator of the unit's own in any case. The unit's own us
 
 ## 4. SSH
 
-- **To a serial port**: `ssh -p 3001 bob@con-ng.example.lan` is port 1, 3002 port 2 and so on, up
+- **To a serial port**, from your PC (Linux, Mac or Windows): `ssh -p 3001 bob@con-ng.example.lan` is port 1, 3002 port 2 and so on, up
   to 3016 on 16 ports and 3048 on 48 (each port's TCP port can be changed in its settings); USB-1 is 3201. You land directly on the
   device. To leave: `~.` at the start of a line (OpenSSH's own escape). (`Ctrl-]` twice leaves only a session
   that `con-attach` was started for by hand.)
@@ -859,7 +891,7 @@ Keep at least one administrator of the unit's own in any case. The unit's own us
   PuTTY has *Special Command → Break*). What you type next comes after the break, so `~B` then `h` is SysRq
   help on a Linux box. A script should use the command below instead: what it sends in one go with `~B` can reach
   the device on the wrong side of the break. If the break cannot be sent, a line says why.
-- **By command**, for scripts or beside an open session:
+- **By command**, typed on your PC, for scripts or beside an open session:
 
   | command | what it sends |
   |---|---|
@@ -875,7 +907,7 @@ Keep at least one administrator of the unit's own in any case. The unit's own us
   it; ended with Ctrl-C meanwhile, it is not sent later. Each command that was sent is in the activity record,
   with who and from where, and everybody at the port sees who sent a SysRq or hung up. Who may only watch a port
   cannot send any of them. A system reached by SSH has no break, and no system has DTR.
-- **To the unit itself** (administrators): `ssh admin@con-ng.example.lan` (port 22).
+- **To the unit itself** (administrators), from your PC: `ssh admin@con-ng.example.lan` (port 22).
 - The login notice (section 5) is shown before the password.
 - **How many at once, to the ports**: 32 sessions on the SLC, 8 on the Opengear, all ports together. Many terminals
   opened at once from one computer log in a few at a time; the others wait for their turn by themselves.
@@ -949,6 +981,8 @@ neither needs a right. By task; *both* means both makes:
 | `con-net listen eth0\|eth1 on\|off` | SLC | listen for neighbours by LLDP and CDP (with rollback; on unless set; listening sends nothing); refused with less than 128 MB of memory |
 | `con-net dns IP...\|off` | SLC | the DNS servers (with rollback) |
 | `con-net ntp SERVER...\|off` / `syslog HOST[:PORT]\|off` / `hostname NAME` | SLC | other settings (kept at once). The name of a setting alone shows it |
+| `con-net bond off\|failover\|lacp` | ACM7004-2 | Ethernet bonding: eth0 and eth1 as one (with rollback; off unless set; section 2, *Settings: Network*) |
+| `con-net learn-router [MAC]` | ACM7004-2 | bonded, and another device answers at the gateway's address: which, and by which socket; with its MAC address: it is the router from now on |
 | `con-net rollback MINUTES` | SLC | the rollback time: 2, 4, 6, 8 or 10 minutes (kept at once; applies from the next change) |
 | `con-net confirm` | both | keep the network change that is on trial, this or one of the web UI's (else it is rolled back after the rollback time). A change made a moment ago is waited for, up to 20 seconds, until it is applied; *not applied yet: try again* means that nothing was confirmed, *the change is undone, not confirmed* that it came too late |
 | `tcpdump`, `traceroute`, `ethtool` | SLC | look at the network from the unit |
@@ -977,6 +1011,7 @@ neither needs a right. By task; *both* means both makes:
 | `con-ups` | both | what the UPSes say (section 9.2.1) |
 | `con-power check` | both | whether either can be done now, or why not |
 | `con-panel` / `con-panel factory-reset on\|off` | both | what the front panel (SLC) or the Erase button (Opengear) is allowed; the SLC has `reset-users` and `restart` too (sections 9 and 11.1) |
+| `con-port1` / `console` / `device` | ACM7004-2 | serial port 1: what it is now and after the next restart; the unit's own console (asks first, `-y` leaves the question out), or a device port |
 | `con-supply` | SLC | the power supplies: ok, failed, unstable, or *one supply, not monitored*; exit code 2 for a failed or unstable supply, 3 for not known (no `doas` needed; section 6.4) |
 
 **Settings: copies, master key, reset**
@@ -997,6 +1032,8 @@ neither needs a right. By task; *both* means both makes:
 | `con-update status` | SLC | which bank runs, whether this start is confirmed, whether the other bank can be started, and the words to update with now (section 10) |
 | `con-update kernel2\|rootfs2\|kernel1\|rootfs1 SHA256 < FILE` / `con-update boot 1\|2` | SLC | write bank 2 or bank 1 (the running bank is refused); choose the bank the next start runs (section 10) |
 | `con-update no-way-back` / `no-way-back off` | SLC | let an update go on although nothing is kept to go back to, for an hour (section 10) |
+| `con-update status` / `image SHA256 < FILE` / `boot` / `stay` | ACM7004-2 | the two copies of con-ng in its flash: which runs; write the other one; choose it for the next start; take that choice back (section 11.2) |
+| `con-update factory` | ACM7004-2 | the next start runs Opengear's own system |
 | `con-flash status` | Opengear | what the flash holds, what runs, where the settings are |
 | `con-flash state` | Opengear | the same in short, a line each, for scripts |
 | `con-flash install` | Opengear | con-ng to the flash, once ([install guide](../installer/opengear/README.md)) |
@@ -1011,7 +1048,7 @@ neither needs a right. By task; *both* means both makes:
 
 | command | on | what it does |
 |---|---|---|
-| `con-logcard status\|format\|eject [bottom\|top]` | SLC | the log card (section 7); `U1` or `U2` on the USB models |
+| `con-logcard status\|format\|eject [bottom\|top]` | SLC | the log card (section 7); `U1` or `U2` on the USB models; `U1` to `U4` on the ACM7004-2, where it is a USB drive |
 
 The rest of the Opengear's network settings, and a backup to your computer, are in its web UI.
 
@@ -1195,6 +1232,8 @@ validate it: update them to test21 or later first (directly, not through mothers
   at power-on; section 11.2), which nobody can do from mothership. The flash is not written without a
   whole second image on the drive to go back to, and the way past that check (`con-flash no-way-back`) does
   not count for mothership.
+  *On an ACM7004-2* (one image, `acm7000-flash.img`, for it alone) it goes as on the SLC: the unit writes the volume of its
+  flash that does not run (section 11.2), and restarts into it in the window, without a trial. A unit that runs con-ng from RAM takes none.
 - **Ports on mothership**: a port opens as a terminal window on mothership's front page
   (section 6.2), from the Branches tree, a bookmark, a constellation's page or the device's
   page. The device's page lists the unit's ports (asked of the unit, and again every 5 s
@@ -1476,7 +1515,8 @@ On mothership:
 
 ### 6.4 Power supplies (SLC)
 
-The Opengear does not tell the state of its power supplies: con-ng has nothing for it there.
+The Opengear does not tell the state of its power supplies: con-ng has nothing for it there. (On the ACM7004-2
+`con-supply` says so: *this unit cannot tell their state*.)
 
 > **Not tested on hardware.** What the signals mean, and which models have them, is read from
 > the stock firmware's code. Nobody has yet pulled a cord on a unit with two supplies running
@@ -1583,6 +1623,19 @@ This section is about the SLC. **On the Opengear** the port logs are on the inte
 is prepared (section 11.3), at most 3000 MB, the oldest days going first. Without the drive they
 are in memory: a few last screens for each port, gone at a restart. Section 7.1 holds for both makes.
 
+**On an ACM7004-2** this section holds, with a USB drive in the log card's place, called the **log drive**: nothing
+is logged to the unit's own flash, so without the drive the ports are not logged.
+
+- It goes into any of the four USB sockets, which `con-logcard` calls `U1` to `U4`, straight into the unit, one
+  drive a socket. The other sockets can hold console adapters (section 2.2).
+- **Prepare it once** (everything on it is lost; the drive is named, and you type `format`): `doas con-logcard
+  format U3`; with one drive in, the socket may be left out. It must be a drive of 256 MB or more.
+- It keeps the port logs, 3000 MB at most and no more than three quarters of the
+  drive (the oldest days go first), the snapshots, the copies of the settings and the
+  recovery store.
+- A drive that con-logcard has not prepared is never mounted or written.
+- Before pulling it: `doas con-logcard eject`. A factory reset does not wipe it.
+
 - A PC card (ATA flash, or a CompactFlash card in a PC-card adapter) in either PC-card
   slot keeps the port logs: one file a day per port, 512 MiB in all at most (past that the
   oldest days go), read in each port's **Log** panel.
@@ -1688,10 +1741,11 @@ or `con-tftp`).
   use the web or sftp for that. A store holds about 1000 files at most (past that a write
   fails as "disk full"); one whose size was raised after it was made holds more, in
   proportion.
-- **On the Opengear** the store is a partition of its own on the internal USB drive, so `con-usb prepare`
+- **On the Opengear IM4200** the store is a partition of its own on the internal USB drive, so `con-usb prepare`
   comes first. It needs no room beside the port logs. The device account takes at most
   3 logins at once, 2 from one address. A factory reset deletes the store's files there. What
-  is said below of the card, its room and its eject is the SLC's.
+  is said below of the card, its room and its eject is the SLC's, and the ACM7004-2's: there the card is the
+  log drive (section 7), and the port logs' limit 3000 MB.
 - **The log card is required, and the store On.** The store is one file on the card,
   `con-ng-recovery.img`, mounted only while the store is on and the card is mounted: to
   list or preload files, turn it on first (with no socket chosen, nothing on the network
@@ -1733,7 +1787,8 @@ or `con-tftp`).
   give the setup. In short:
   (On the Opengear there is no `doas`: give the key to `root` in step 2, set `DEPLOY_CONNG_USER=root`,
   and leave `doas` out in step 4.)
-  1. on the acme.sh machine: `ssh-keygen -t ed25519 -N "" -f ~/.ssh/conng_acme`;
+  Steps 1, 3, 4, 5 and 6 are typed on the acme.sh machine (Linux or Mac):
+  1. `ssh-keygen -t ed25519 -N "" -f ~/.ssh/conng_acme`;
   2. in **⚙ Users**: an administrator `acme` with that public key, then log in as `acme`
      once and change its password (until then it may not use `doas`);
   3. copy the hook to `~/.acme.sh/deploy/conng.sh`;
@@ -1784,7 +1839,7 @@ What follows this setting: the unit's web server, port 443 on IPv4 and IPv6, eve
 unit itself makes do not follow it: the link to mothership always has TLS 1.3 with AES-256 and
 SecP384r1MLKEM1024; the outside password check over TLS has its own rules (section 2).
 
-To check it from another machine (OpenSSL 3.5 or later), each of these must fail:
+To check it **from a Linux PC** (OpenSSL 3.5 or later; a Mac needs the one from Homebrew, Windows a Linux under WSL), each of these must fail:
 
     openssl s_client -connect UNIT:443 -tls1_3 -ciphersuites TLS_AES_128_GCM_SHA256 < /dev/null
     openssl s_client -connect UNIT:443 -tls1_2 -cipher AES128 < /dev/null
@@ -2189,14 +2244,14 @@ loader does not use, as 72 hex digits. Nothing on the unit writes them.
   unit. A write that fails or is cut off leaves the running bank as it was; write again.
   The SHA-256 proves that the file is the one the manifest names; it does not prove who made
   it. The release's manifest is signed: check the signature on your own computer
-  before you copy the sums (`installer/slc/README.md` in the source says how).
+  before you copy the sums ([how, on Linux, Mac and Windows](../installer/slc/README.md#verifying-a-release)).
 - **Back to the former system**: while nothing has been written since the unit started, the same tab has **Go back: restart into bank N**,
   if that bank holds a kernel and a system that can be started; otherwise it says why not. By command: steps 2 and 3 below.
-- **An update by command** goes to the bank the unit is not running (`doas con-update status` says
+- **An update by command** (typed on the unit; first copy the two files there, from your PC: `ssh admin@UNIT "cat > /tmp/NAME" < FILE`) goes to the bank the unit is not running (`doas con-update status` says
   which runs, and the words to use now), in three steps:
   1. write that bank's kernel and system: for bank 2 `doas con-update kernel2 SHA256
      < uImage` and `doas con-update rootfs2 SHA256 < system.squashfs`, for bank 1 `kernel1`
-     and `rootfs1` (from a workstation with the build VM, `tools/slc-push.sh` with the same
+     and `rootfs1` (from a Linux PC with this repository and the build VM, `tools/slc-push.sh` with the same
      names does it). The files and their SHA-256 are in the
      release's `manifest` (`kernel` and `system` lines);
   2. `doas con-update boot N`, N that bank's number: the next start runs it (it checks that
@@ -2255,7 +2310,7 @@ loader does not use, as 72 hex digits. Nothing on the unit writes them.
 - This system's kernel needs the 16 MB kernel partitions of this layout: a unit with the
   stock card layout is converted by writing it a whole card (`tools/make-card.sh` from the
   old card's image, then `tools/card-image-write.sh`), not by an update.
-- `tools/make-card.sh` makes a whole card image with this layout from a build and an old
+- On a Linux PC, `tools/make-card.sh` makes a whole card image with this layout from a build and an old
   card's image; `tools/card-image-write.sh` writes it to the card in a USB reader.
 
 ## 11. The Opengear: button, updates, drive
@@ -2300,6 +2355,16 @@ activity record and in the web UI.
 | top blinks, bottom on | the console service does not run, or a reset failed |
 
 The LEDs of the network sockets are the hardware's own.
+
+**On an ACM7004-2** the button works the same way, but nothing is said at a serial console: all four sockets are device ports. The
+steps are in the log, the activity record and the web UI, and its lights show them: *Power* is the top LED of the table, *Heartbeat* the
+bottom one (running: Power on, Heartbeat beats). The other lights:
+
+| Light | meaning |
+|---|---|
+| Serial | flashes while bytes go to or from a device port |
+| Service | the link to a mothership: on while it is up, blinking while the unit has joined one and there is no link, off when it has not joined |
+| signal (four) | off |
 
 ### 11.2 An update from the web page
 
@@ -2350,6 +2415,23 @@ checked whole before anything is written.
 - `con-usb prepare` does not start while an image is being sent, and none is taken while it runs. It waits up to
   30 s for the page to be done; an image whose sending ends in that time is refused, and has to be sent again.
 - By command, as root: `con-flash stage FILE`, `con-flash update --staged`, `con-flash state`.
+
+**On an ACM7004-2** the flash holds two copies of con-ng, in volumes 3 and 5, and an update is one file, `acm7000-flash.img`. It is
+written to the volume that does not run, so a power cut meanwhile does no harm.
+
+1. **⚙ Settings → Update**: choose the file, paste its SHA-256, press **Send and write to volume N**. Nobody's session ends, and the next
+   start stays as it is. The unit takes only an image made for it, compares the SHA-256, and reads the volume back.
+2. **Restart into volume N**: the page first says who is on the ports. Every session ends, and the page is gone for a few minutes.
+
+- **If the new system does not start well**, the unit goes back to the other copy by itself after three starts that nothing confirmed.
+- **Go back: restart into volume N** is there while nothing has been written since the unit started: the other volume then
+  still holds the system before.
+- **An update is refused** while the present start is not confirmed (a minute or two after a start), and while another system is chosen for
+  the next start by command (`con-update stay` takes that back). There is no way past that on this unit.
+- While con-ng runs from RAM the tab is not there: the installer puts con-ng on the flash first.
+- By command, on the unit, with the file copied to it first: `doas con-update image SHA256 < acm7000-flash.img`, `doas con-update boot`, `doas con-power restart`;
+  `doas con-update status` shows both volumes.
+- The settings are not touched.
 
 ### 11.3 The internal USB drive
 

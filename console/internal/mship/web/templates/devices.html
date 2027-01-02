@@ -8,7 +8,7 @@
 <table class="ports devices">
 <thead><tr><th>Name</th><th>Model</th><th>Version</th><th>Bank</th><th>Link</th><th>Health</th><th>Alerts</th><th>Branch</th></tr></thead>
 <tbody>
-{{range .Rows}}<tr><td><a href="/d/{{.ID}}">{{.Name}}</a></td><td>{{.Model}}</td><td>{{.Version}}</td><td>{{if .Version}}{{.Bank}}{{end}}</td><td>{{.State}}{{if .Internet}} <span class="inet">via Internet</span>{{end}}</td><td>{{.Health}}</td><td>{{if .Alerts}}<a href="/alerts?device={{.ID}}" class="alertcount bad">{{.AlertsText}}</a>{{else}}<span class="dim">none</span>{{end}}</td><td>{{.Branch}}</td></tr>
+{{range .Rows}}<tr><td><a href="/d/{{.ID}}">{{.Name}}</a></td><td>{{.Model}}</td><td>{{.Version}}</td><td>{{if .Version}}{{bank .Bank}}{{end}}</td><td>{{.State}}{{if .Internet}} <span class="inet">via Internet</span>{{end}}</td><td>{{.Health}}</td><td>{{if .Alerts}}<a href="/alerts?device={{.ID}}" class="alertcount bad">{{.AlertsText}}</a>{{else}}<span class="dim">none</span>{{end}}</td><td>{{.Branch}}</td></tr>
 {{end}}</tbody>
 </table>
 {{else}}<p class="dim">No devices to show.</p>{{end}}

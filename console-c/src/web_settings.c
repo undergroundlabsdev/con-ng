@@ -135,6 +135,7 @@ static void backup_settings(struct web_call *c)
 	}
 	b->call = c;
 	web_defer_with(c, backup_gone, b);
+	c->late = "the backup was not made in time: try again in a moment";
 }
 
 /* ---- the restore ---- */
@@ -452,6 +453,8 @@ static void restore_settings(struct web_call *c)
 	c->ctx->restore = r;
 	r->call = c;
 	web_defer_with(c, restore_gone, r);
+	/* (it is cancelled then, unless its files are being moved already) */
+	c->late = "the restore did not answer in time, and it is not known whether it was done: look again in a minute";
 }
 
 int web_settings_start_reason(const char *state, char *err, size_t errlen)

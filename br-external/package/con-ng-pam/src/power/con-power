@@ -249,7 +249,7 @@ who_must_save() {
     due_bad=""
     mkdir "$DUE" 2> /dev/null || return 1
     must service "the console service did not say that it saved its last changes and log lines"
-    [ "$(cat "$RUN/logcard.state" 2> /dev/null)" != checking ] || must logs "the log card was still being checked: the port logs since the start are lost"
+    [ "$(cat "$RUN/logcard.state" 2> /dev/null)" != checking ] || must logs "the log $(if [ -e /etc/con-ng-board ]; then echo drive; else echo card; fi) was still being checked: the port logs since the start are lost"
     if [ -e "$SBIN/con-flash" ]; then
         [ -e "$RUN/usb/logs-on" ] || must logs "the port logs were only in memory and are lost"
         case "$(cat "$RUN/settings-source" 2> /dev/null)" in

@@ -54,7 +54,9 @@ func (b *banks) WriteJob(ctx context.Context, kind, sum, with string, size int64
 	progress(int64(len(got)))
 	b.writes = append(b.writes, kind)
 	w := &sysupdate.Written{Bank: b.st.Target, SHA256: sum, With: with}
-	if kind == sysupdate.Kernel {
+	if kind == sysupdate.Image {
+		b.st.Image, b.st.Ready = w, with == ""
+	} else if kind == sysupdate.Kernel {
 		b.st.Kernel, b.st.Rootfs = w, nil
 	} else {
 		b.st.Rootfs, b.st.Ready = w, b.st.Kernel != nil

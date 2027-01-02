@@ -201,7 +201,7 @@ func (s *Server) newUpdateView(w http.ResponseWriter, r *http.Request, status in
 	render(w, status, "update-new.html", map[string]any{"Me": s.viewerOf(me), "Title": "Update units", "Image": im, "Units": units, "Error": errText,
 		"Code": s.totpOn(me), "Now": stamp(now), "From": val("from", now.Format(windowForm)), "Until": val("until", now.Add(4*time.Hour).Format(windowForm)),
 		"Settle": val("settle", "30"), "AtOnce": val("at_once", "1"), "MaxAtOnce": updates.MaxAtOnce, "Idle": !r.PostForm.Has("from") || r.PostFormValue("idle") == "yes",
-		"IM4248": im.Family == images.IM42xx})
+		"IM4248": im.Family == images.IM42xx, "ACM7000": im.Family == images.ACM7000})
 }
 
 func btoi(b bool) int {

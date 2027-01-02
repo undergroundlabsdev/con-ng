@@ -53,3 +53,6 @@ if grep -q '^BR2_CON_NG_PUBLIC_RELEASE=y' "${BR2_CONFIG:-/nonexistent}" 2>/dev/n
     rmdir "$target/usr/share/con-ng/fpga" 2>/dev/null || true
 fi
 
+# Buildroot's seedrng script keeps its seed in /var/lib/seedrng, which is read-only here: it kept nothing and said so
+# at every start and stop. The kernel's generator fills by itself.
+rm -f "$target/etc/init.d/S01seedrng"

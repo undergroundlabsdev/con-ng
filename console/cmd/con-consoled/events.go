@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"con-ng/console/internal/audit"
+	"con-ng/console/internal/board"
 	"con-ng/console/internal/events"
 	"con-ng/console/internal/portcfg"
 	"con-ng/console/internal/portset"
@@ -37,21 +38,19 @@ func takeStartReason(state string) string {
 	return strings.TrimSpace(os.Getenv(startReasonEnv))
 }
 
-// unitVersion and unitBank read the system's version and bank as con-uplink does.
+// unitVersion and unitBank read the system's version and bank (an ACM7000's volume) as con-uplink does.
 func unitVersion(root string) string {
 	b, _ := os.ReadFile(filepath.Join(root, "etc/con-ng-root"))
 	v, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
 	return v
 }
 
-func unitBank(root string) int {
-	b, _ := os.ReadFile(filepath.Join(root, "proc/cmdline"))
-	for _, w := range strings.Fields(string(b)) {
-		if w == "x15.bank=1" {
-			return 1
-		}
+func unitBank(root string) string {
+	name, n := board.Running(root)
+	if n == 0 {
+		return "from RAM"
 	}
-	return 2
+	return fmt.Sprintf("%s %d", name, n)
 }
 
 // coldStart says whether this start of the service is the unit's own start: no reason was
@@ -69,7 +68,7 @@ func serviceStarted(ring *events.Ring, root, reason string) {
 	if v == "" {
 		v = "unknown version"
 	}
-	text := fmt.Sprintf("the service started: %s, bank %d", v, unitBank(root))
+	text := fmt.Sprintf("the service started: %s, %s", v, unitBank(root))
 	if reason != "" {
 		text += ", " + reason
 	}

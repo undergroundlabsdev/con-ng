@@ -3,7 +3,8 @@
 What a hardware test of the patch and the installer takes, as learned on an SLC16 with stock
 6.2 and with stock 5.4. Both installed con-ng end to end. Proven on hardware:
 256 MB dual-bank cards only. 512 MB cards are tested on Lantronix's image in emulation only;
-the two 512 MB cards tried were counterfeit (blank IDE identity, an impossible size).
+neither 512 MB card tried started in the SLC16's internal socket. One gave a blank IDE identity and an impossible size (probably
+counterfeit); the other, a genuine SanDisk SDCFJ-512 with Lantronix's own image on it, hung the boot loader at "Bus 0:". The cause is not known.
 
 ## Stock firmware, the starting point
 

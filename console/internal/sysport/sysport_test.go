@@ -87,7 +87,7 @@ func fakeSSH() int {
 		}
 	}
 	mode, _, _ := strings.Cut(host, ".")
-	if !slices.Contains(args, "PasswordAuthentication=no") && mode != "changed" && mode != "typechanged" && mode != "forged" && mode != "permforged" && mode != "badopt" && mode != "noauth" && mode != "noanswer" {
+	if !slices.Contains(args, "PasswordAuthentication=no") && mode != "changed" && mode != "typechanged" && mode != "forged" && mode != "permforged" && mode != "badopt" && mode != "noauth" && mode != "noanswer" && mode != "lostearly" {
 		out, _ := exec.Command(os.Getenv("SSH_ASKPASS"), "netops@"+host+"'s password: ").Output()
 		rec.Password = string(out)
 		out, err := exec.Command(os.Getenv("SSH_ASKPASS"), "netops@"+host+"'s password: ").Output()
@@ -118,6 +118,16 @@ func fakeSSH() int {
 		}
 	case "noanswer": // nothing answers at the address
 		fmt.Fprintln(os.Stderr, "ssh: connect to host "+host+" port 22: Connection refused")
+		return 255
+	case "hangup", "lostearly": // the system hangs up: after the password (many do on a wrong one), or before it was asked
+		fmt.Fprintln(os.Stderr, "Connection closed by 192.0.2.1 port 22")
+		return 255
+	case "toomany": // it says so, in words of its own
+		fmt.Fprintln(os.Stderr, "Received disconnect from 192.0.2.1 port 22:2: Too many authentication failures")
+		return 255
+	case "lostlater": // the login is done, and the connection lost before the system wrote anything
+		fmt.Fprintln(os.Stderr, `sshconnect2.c:ssh_userauth2():482 (bin=ssh, pid=71): Authenticated to 192.0.2.1 ([192.0.2.1]:22) using "password".`)
+		fmt.Fprintln(os.Stderr, "Connection closed by 192.0.2.1 port 22")
 		return 255
 	case "badopt": // the client refuses an option it was given, and ends
 		fmt.Fprintln(os.Stderr, "command-line line 0: Bad configuration option: frobnicate")

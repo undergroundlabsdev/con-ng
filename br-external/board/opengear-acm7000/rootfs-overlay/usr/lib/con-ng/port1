@@ -1,0 +1,31 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Port 1 as the unit's own console, for /init at a start from the flash, once the settings are mounted: if the
+# setting says so (con-port1), and only then, it
+#   - writes the inittab with the login on port 1 (ttyS0) to DEV/con-ng-inittab;
+#   - makes the console service's port 1 the processor's own UART, which goes to no socket, as at a start from RAM;
+#   - makes DEV/con-ng-port1-console, which tells the console service and start-watch, with the port's name in it;
+# and ends with 0. Else, or if any of it fails, with 1: then port 1 is a device port, and nothing was written to it.
+#
+# The kernel's messages do not go there: which ports it writes to is fixed by its boot arguments, and those are the
+# image's. So it is the login alone, and what is said in a start or at the end of a shutdown is not seen on port 1.
+#
+# The setting's file is one of two texts (console/internal/port1); none, another text, a link: a device port. So is
+# a factory reset that was cut short, whose end is done later in this start.
+DEV=${CON_NG_DEV:-/dev}
+MNT=${CON_NG_STATE_MNT:-/var/lib/con-ng}
+INITTAB=${CON_NG_INITTAB:-/etc/inittab}
+f=$MNT/console/port1.json
+[ ! -d "$MNT/console.reset" ] || exit 1
+[ -f "$f" ] && [ ! -L "$f" ] || exit 1
+[ "$(head -c 64 "$f" 2> /dev/null)" = '{"console": true}' ] || exit 1
+grep -q '^ttyS0:.*getty' "$INITTAB" && sed '/ remount,rw /d' "$INITTAB" > "$DEV/con-ng-inittab" || exit 1
+node() { rm -f "$DEV/ttyM0"; mknod -m 0600 "$DEV/ttyM0" c 4 "$1" && chown consoled "$DEV/ttyM0"; }
+if node 68 && echo ttyS0 > "$DEV/con-ng-port1-console"; then
+    echo "port1: port 1 is the unit's own console (con-port1)"
+    exit 0
+fi
+rm -f "$DEV/con-ng-port1-console"
+node 64
+echo "port1: port 1 could not be made the unit's console: it stays a device port"
+exit 1

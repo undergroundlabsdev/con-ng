@@ -95,6 +95,7 @@ type system struct {
 	cur      session
 	place    bool // it has one of the places (takeFor)
 	refused  time.Time
+	dropped  bool      // refused by hanging up, or lost just then (endDropped)
 	changed  time.Time // when the system last showed another host key than the accepted one (zero: it has not since)
 	fails    int
 	failedAt time.Time

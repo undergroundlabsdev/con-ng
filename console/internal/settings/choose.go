@@ -18,6 +18,7 @@ import (
 	"con-ng/console/internal/mpolicy"
 	"con-ng/console/internal/netcfg"
 	"con-ng/console/internal/panelcfg"
+	"con-ng/console/internal/port1"
 	"con-ng/console/internal/portlabel"
 	"con-ng/console/internal/safefile"
 	"con-ng/console/internal/sysport"
@@ -197,7 +198,7 @@ func Make(files map[string][]byte, dir string, ports int, trial string, c Choice
 		}
 	}
 	p.Notes = slices.Concat(p.whole(out, dir, mine, its), p.Notes)
-	if note := joinedNote(files["network.json"], netcfg.SLCOffers); note != "" {
+	if note := joinedNote(files["network.json"], netcfg.Offers); note != "" {
 		p.Notes = append(p.Notes, note)
 	}
 	if noOwn && aaa.LDAPOn {
@@ -271,6 +272,34 @@ func Make(files map[string][]byte, dir string, ports int, trial string, c Choice
 		}
 	}
 	return p, nil
+}
+
+// Port1 adds port 1 as the unit's console to the plan, as the backup (files) has it; offered: this unit has
+// that setting. It is turned on only from this unit's own backup: what is wired to another unit's port
+// 1 says nothing of this one's, and a device there would get a login prompt. Without it in the backup
+// the unit's own stays.
+func (p *Plan) Port1(files map[string][]byte, dir string, offered bool) {
+	was, there := port1Of(files[Manifest])
+	is, err := port1.Load(dir)
+	if !there || was == is && err == nil {
+		return
+	}
+	mine := UnitID(dir)
+	switch {
+	case !offered:
+		if was {
+			p.Notes = append(p.Notes, "Not restored: port 1 as the unit's own console, which this unit does not offer")
+		}
+		return
+	case was && (mine == "" || mine != unitOf(files[Manifest])):
+		p.Notes = append(p.Notes, "Port 1 is the unit's own console in the backup, but that is another unit's setting, or from before a factory reset: port 1 stays a device port. Turn it on by hand if no device is on it")
+		return
+	case was:
+		p.Notes = append(p.Notes, "From the next restart of the unit on, port 1 is its own console: a device on it would get a login prompt")
+	case is:
+		p.Notes = append(p.Notes, "From the next restart of the unit on, port 1 is a device port again")
+	}
+	p.files = slices.Insert(p.files, 0, File{port1.File, port1.Encode(was)})
 }
 
 // whole says what the restore means for the unit as a whole: whose backup it is (mine and its:

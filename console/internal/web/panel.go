@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"con-ng/console/internal/audit"
+	"con-ng/console/internal/erase"
 	"con-ng/console/internal/panelcfg"
 	"con-ng/console/internal/safefile"
 )
@@ -21,7 +23,7 @@ const DefaultPanelStatus = "/run/con-ng/front-panel-status.json"
 // started, done or failed), as con-consoled panel writes it.
 type PanelEvent struct {
 	Action string    `json:"action"` // "factory reset", "reset users" or "restart"
-	State  string    `json:"state"`  // holding, cancelled, refused, running, done or failed
+	State  string    `json:"state"`  // armed, holding, release, cancelled, refused, running, done or failed
 	Text   string    `json:"text"`   // what the panel said, in words
 	Left   int       `json:"left,omitempty"`
 	At     time.Time `json:"at"`
@@ -31,7 +33,9 @@ type PanelEvent struct {
 // again every second while it lasts, a reset runs for minutes at most (the unit restarts),
 // the rest is news for a minute.
 var panelShown = map[string]time.Duration{
+	"armed":     erase.WindowTime + time.Second, // (the Erase button's, and "release": as long as it may still be held)
 	"holding":   10 * time.Second,
+	"release":   erase.HeldTime - erase.HoldTime + time.Second,
 	"running":   15 * time.Minute,
 	"cancelled": time.Minute,
 	"refused":   time.Minute,
@@ -71,8 +75,12 @@ func (s *Server) panelEvent(w http.ResponseWriter, r *http.Request, user string)
 func (s *Server) getPanel(w http.ResponseWriter, r *http.Request, user string) {
 	c, err := panelcfg.Load(filepath.Join(s.NetDir, panelcfg.File))
 	if err != nil {
+		whose := "the front panel's"
+		if slices.Contains(s.offers(), OfferErase) {
+			whose = "the Erase button's"
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"factory_reset": c.FactoryReset, "reset_users": c.ResetUsers, "restart": c.Restart,
-			"error": "the front panel's settings could not be read (" + err.Error() + "): what that file keeps is allowed until they are saved again"})
+			"error": whose + " settings could not be read (" + err.Error() + "): what that file keeps is allowed until they are saved again"})
 		return
 	}
 	writeJSON(w, http.StatusOK, c)
@@ -102,6 +110,10 @@ func (s *Server) putPanel(w http.ResponseWriter, r *http.Request, user string) {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.record(r, audit.AdminChange, user, "front panel settings: "+c.String())
+	what := "front panel settings: " + c.String()
+	if slices.Contains(s.offers(), OfferErase) {
+		what = c.EraseButton()
+	}
+	s.record(r, audit.AdminChange, user, what)
 	writeJSON(w, http.StatusOK, c)
 }

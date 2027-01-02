@@ -2,7 +2,7 @@
 
 // Package images keeps the con-ng images that mothership sends to its units (design 15): in the
 // state directory, images/ID/ with "kernel" and "rootfs" (the SLC family) or "image" (the
-// IM4248), and info.json. Nothing here says who built an image: the SHA-256, worked out while it
+// IM4248, and the ACM7000), and info.json. Nothing here says who built an image: the SHA-256, worked out while it
 // comes, is for the eye and for damage on the way. The real check of an image is the unit's.
 //
 // An image is put there in parts: Begin says what will come, Put takes each part. The folder
@@ -31,13 +31,15 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"con-ng/console/internal/flashimage"
 	"con-ng/console/internal/safefile"
 )
 
 // The families of units, as in a unit's hello (link.Hello.Takes).
 const (
-	SLC    = "slc"
-	IM42xx = "im42xx"
+	SLC     = "slc"
+	IM42xx  = "im42xx"
+	ACM7000 = flashimage.Family
 )
 
 const (
@@ -69,15 +71,18 @@ func Kinds(family string) []string {
 	switch family {
 	case SLC:
 		return []string{"kernel", "rootfs"}
-	case IM42xx:
+	case IM42xx, ACM7000:
 		return []string{"image"}
 	}
 	return nil
 }
 
 func maxOf(family string) int64 {
-	if family == IM42xx {
+	switch family {
+	case IM42xx:
 		return MaxIM42xx
+	case ACM7000:
+		return flashimage.Max
 	}
 	return MaxPart
 }
@@ -269,7 +274,7 @@ func (s *Store) Remove(id string) error {
 func (s *Store) Begin(by, family, label string, knows bool, sizes map[string]int64) (string, error) {
 	kinds := Kinds(family)
 	if kinds == nil {
-		return "", errors.New("the family is slc or im42xx")
+		return "", errors.New("the family is slc, im42xx or acm7000")
 	}
 	if err := ValidLabel(label); err != nil {
 		return "", err
@@ -358,7 +363,7 @@ func (s *Store) Put(id, kind string, r io.Reader, may func() error) (im Image, w
 		return Image{}, false, fmt.Errorf("the %s comes next", kinds[len(u.Parts)])
 	}
 	dir := filepath.Join(s.dir, coming+id)
-	sum, err := take(filepath.Join(dir, kind), kind, u.sizes[kind], r)
+	sum, err := take(filepath.Join(dir, kind), u.Family, kind, u.sizes[kind], r)
 	if err != nil {
 		return Image{}, false, err
 	}
@@ -403,12 +408,12 @@ func (s *Store) dropLocked() {
 
 // take writes a part, whose head is looked at before the first byte is written, and gives its
 // SHA-256.
-func take(path, kind string, size int64, r io.Reader) (sum string, err error) {
+func take(path, family, kind string, size int64, r io.Reader) (sum string, err error) {
 	head := make([]byte, headLen)
 	if _, err := io.ReadFull(r, head); err != nil {
 		return "", broken(err)
 	}
-	if err := checkHead(kind, size, head); err != nil {
+	if err := checkHead(family, kind, size, head); err != nil {
 		return "", err
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -441,8 +446,12 @@ func take(path, kind string, size int64, r io.Reader) (sum string, err error) {
 func broken(err error) error { return fmt.Errorf("the file did not come whole: %w", err) }
 
 // checkHead looks at how a part begins: a U-Boot kernel, a squashfs or ext2 system, an IM4248's
-// image.bin.
-func checkHead(kind string, size int64, h []byte) error {
+// image.bin, an ACM7000's acm7000-flash.img (which begins with the same number, and says what it is).
+func checkHead(family, kind string, size int64, h []byte) error {
+	if family == ACM7000 {
+		_, err := flashimage.Version(h, size)
+		return err
+	}
 	ok, what := false, ""
 	switch kind {
 	case "kernel":
@@ -453,7 +462,7 @@ func checkHead(kind string, size int64, h []byte) error {
 		ok = bytes.HasPrefix(h, []byte("hsqs")) || h[1080] == 0x53 && h[1081] == 0xef
 	case "image":
 		what = "image for the IM4248"
-		ok = bytes.HasPrefix(h, []byte{0x45, 0x3d, 0xcd, 0x28})
+		ok = bytes.HasPrefix(h, []byte{0x45, 0x3d, 0xcd, 0x28}) && !flashimage.Is(h)
 	}
 	if !ok {
 		return errors.New("this is not a con-ng " + what)

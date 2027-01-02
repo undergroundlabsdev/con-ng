@@ -90,6 +90,9 @@ test("status-without-bank: no bank in the line unless offered", () => {
   assert.deepEqual(L.statusParts(status, has(["temperature", "logcard"])), ["up 3d", "42 °C", "mem 20%", "log card 55% free"]);
   assert.deepEqual(L.statusParts(status, has(["bank"])), ["bank 2", "up 3d", "mem 20%"]);
   assert.deepEqual(L.statusParts({ uptime: "1h", mem_used_pct: 5 }, has([])), ["up 1h", "mem 5%"]);
+  // An ACM7000 runs from a volume of its flash, or from RAM.
+  assert.deepEqual(L.statusParts({ volume: 3, uptime: "1h" }, has(["bank"])), ["volume 3", "up 1h"]);
+  assert.deepEqual(L.statusParts({ volume: 0, uptime: "1h" }, has(["bank"])), ["up 1h"]);
   // The power supplies, only when the unit tells them.
   assert.deepEqual(L.statusParts({ uptime: "1h", supplies: { kind: "single", monitored: false, text: "one supply, not monitored" } }, has([])),
     ["one supply, not monitored", "up 1h"]);
@@ -112,6 +115,14 @@ test("texts: no-ports and no-storage follow what is offered", () => {
   assert.equal(L.noPortsText(false, has([])), "You have not been given any ports yet: ask an administrator.");
   assert.equal(L.noStorageText(has(["logcard"])), "This unit has no log storage yet: the logs will be kept on the log card once it is in use.");
   assert.equal(L.noStorageText(has([])), "The unit has no log storage: the logs are not kept.");
+});
+
+test("log-drive: an ACM7004-2's words are of a USB drive", () => {
+  const drive = has(["logcard", "log-drive"]);
+  assert.deepEqual(L.statusParts({ logs: "checking" }, drive), ["log drive being checked"]);
+  assert.deepEqual(L.statusParts({ logs: "on", logcard: { free_pct: 5 } }, drive), ["log drive 5% free"]);
+  assert.equal(L.noStorageText(drive), "This unit has no log storage yet: the logs will be kept on the log drive once it is in use.");
+  assert.match(L.snapshotState({ count: 1, where: "storage", bytes: 1, most: 2 }, drive), /^1 kept on the log drive: /);
 });
 
 test("doas-text: the role option's text is today's with doas offered, without the clause otherwise", () => {

@@ -160,6 +160,28 @@ echo 'BR2_PACKAGE_X=y' >> "$repo/br-external/configs/og_defconfig"
 if ogstate > /dev/null; then fail "other board: its changed defconfig accepted"; fi
 expect ok "the SLC's guard ignores the other defconfig"
 
+# 7c2. A board that builds on another one's overlay (the ACM7000 on the SLC's), with a base configuration of its own:
+#      a file gone from either overlay, the other's post-build script and the configuration count.
+acm=$repo/br-external/board/acm
+mkdir -p "$acm/rootfs-overlay/etc"
+printf 'CONFIG_ACM=y\n' > "$acm/linux.fragment"; printf 'CONFIG_BASE=y\n' > "$acm/linux.defconfig"
+p='$(BR2_EXTERNAL_CON_NG_PATH)/board'
+printf 'BR2_LINUX_KERNEL=y\nBR2_ROOTFS_OVERLAY="%s/con-ng/rootfs-overlay %s/acm/rootfs-overlay"\n' "$p" "$p" > "$repo/br-external/configs/acm_defconfig"
+acmguard() { CON_NG_BOARD=acm CON_NG_DEFCONFIG=acm_defconfig "$guard" "$@" 2>/dev/null; }
+acmout=$work/acmout; mkdir -p "$acmout/build/linux-custom"; : > "$acmout/build/linux-custom/.stamp_built"
+printf 'x\n' > "$board/rootfs-overlay/etc/shared"
+acmguard --record "$acmout" "$repo"
+[ "$(acmguard "$acmout" "$repo")" = ok ] || fail "two overlays: just recorded"
+rm "$board/rootfs-overlay/etc/shared"
+if acmguard "$acmout" "$repo" > /dev/null; then fail "two overlays: a file gone from the other board's is not seen"; fi
+acmguard --record "$acmout" "$repo"
+printf '# more\n' >> "$board/post-build.sh"
+if acmguard "$acmout" "$repo" > /dev/null; then fail "two overlays: the other board's post-build script is not seen"; fi
+acmguard --record "$acmout" "$repo"
+printf 'CONFIG_BASE=m\n' > "$acm/linux.defconfig"
+[ "$(acmguard "$acmout" "$repo")" = kernel-changed ] || fail "the board's own base configuration is not seen"
+record; expect ok "after the board with two overlays"
+
 # 7d. Packages count only for the board whose defconfig enables them: a package only the
 #     other board enables (its files and its line in Config.in) does not touch the SLC's
 #     record, and the other way round. One with no symbol of its own counts for both.

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +72,23 @@ func TestPanelSettingsAPI(t *testing.T) {
 	}
 }
 
+// A unit with the Erase button: its words, where the unit has written "front panel" for the SLC.
+func TestPanelSettingsEraseButton(t *testing.T) {
+	f := setup(t)
+	f.srv.Offers = append(slices.Clone(AllOffers), OfferErase)
+	f.login(t)
+	if resp, body := f.send(t, "PUT", "/api/panel", `{"factory_reset":false,"reset_users":true}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("off: %d %s", resp.StatusCode, body)
+	}
+	if got, _ := audit.Tail(f.srv.AuditPath, 5, ""); !strings.HasSuffix(got, " Erase button: factory reset not allowed\n") {
+		t.Errorf("recorded: %s", got)
+	}
+	os.WriteFile(filepath.Join(f.srv.NetDir, panelcfg.File), []byte("nope"), 0o600)
+	if _, body := f.get(t, "/api/panel"); !strings.Contains(body, `"error":"the Erase button's settings could not be read`) {
+		t.Errorf("damaged: %s", body)
+	}
+}
+
 // What the front panel is doing, for the page's banner (everyone logged in): the panel's
 // last event while it is fresh, from the file root's panel writes.
 func TestPanelEventAPI(t *testing.T) {
@@ -120,7 +138,11 @@ func TestPanelEventAPI(t *testing.T) {
 		{"failed", 30 * time.Second, true},
 		{"failed", 2 * time.Minute, false},
 		{"something", time.Second, false},
-		{"holding", -time.Minute, false}, // ahead of the clock
+		{"holding", -time.Minute, false},  // ahead of the clock
+		{"armed", 30 * time.Second, true}, // the Erase button's
+		{"armed", 32 * time.Second, false},
+		{"release", 50 * time.Second, true},
+		{"release", 52 * time.Second, false},
 	} {
 		write(PanelEvent{Action: "factory reset", State: c.state, Text: "Factory reset in 3 s", Left: 3, At: now.Add(-c.age)})
 		e := event()
