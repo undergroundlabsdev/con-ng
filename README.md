@@ -4,7 +4,7 @@
 
 Replacement firmware for old console servers: a maintained system instead of the landfill. It runs on
 
-- the **Lantronix SLC and SLB** models with the X15 main board,
+- the **Lantronix SLC** models with the X15 main board, and the **SLB** models with it (untested),
 - the **Opengear IM4200** series (new in 1.0.0-rc1), and
 - the **Opengear ACM7004-2** (new in 1.0.1-rc1).
 
@@ -33,7 +33,7 @@ Not affiliated with Lantronix or Opengear. SLC is a trademark of Lantronix, Inc.
 [full feature table](docs/features.md) marks with a star what is tested in software only, and has the details. The IM4200 has only 48 MB of memory, so it runs
 a low-RAM version of con-ng, and a few features have not been added to that yet.
 
-| | Lantronix SLC / SLB | Opengear IM4200 | Opengear ACM7004-2 |
+| | Lantronix SLC / SLB (SLB untested) | Opengear IM4200 | Opengear ACM7004-2 |
 |---|---|---|---|
 | **SERIAL PORTS** | | | |
 | Web terminal; several people on a port; watch only | Yes | Yes | Yes |
@@ -87,6 +87,8 @@ a low-RAM version of con-ng, and a few features have not been added to that yet.
   SLC48. con-ng finds their I/O boards at each start and numbers the ports on from one
   board to the next. On such a unit, keep a copy of its card first, and report what
   `slc-fpga id` and the boot line `fpga: loaded ...` say.
+- **Untested:** the SLB models with the X15 main board. con-ng is written to know the SLB882's board,
+  but has never run on an SLB, and it has no control of an SLB's power outlets. Keep a copy of its card first.
 - Other Lantronix models are different hardware and are not handled.
 
 **Opengear**

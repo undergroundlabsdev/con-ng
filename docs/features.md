@@ -6,7 +6,7 @@ For 1.0.1-rc1. The [release notes](release-notes.md) say what is new since 0.1.0
 A star (*) marks what has been tested in software but **not yet tried on that make's hardware**.
 The ACM7004-2 runs the SLC's software, so much of what is starred there has been tried on an SLC.
 
-| | Lantronix SLC / SLB (X15 board) | Opengear IM4200 | Opengear ACM7004-2 |
+| | Lantronix SLC / SLB (X15 board; SLB untested) | Opengear IM4200 | Opengear ACM7004-2 |
 |---|---|---|---|
 | **PORTS** | | | |
 | web terminal, several people on a port, watch only | yes | yes* (the web UI and a device on a USB console are tried, a device on a serial port is not) | yes* (the web UI is tried, and the ports without a device) |

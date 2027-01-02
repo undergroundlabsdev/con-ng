@@ -8,7 +8,7 @@ something goes wrong.
 
 **One guide for both makes:**
 
-- **SLC**: the Lantronix SLC and SLB models with the X15 main board (tested on an SLC16);
+- **SLC**: the Lantronix SLC and SLB models with the X15 main board (tested on an SLC16; no SLB has been tried);
 - **Opengear**: the Opengear IM4200 series (tested on an IM4248-2-DAC-X2).
 
 What is said without a name holds for both. What holds for one make only says so. The table
